@@ -343,7 +343,7 @@ def test_a_disputed_read_back_is_settled_by_the_model_not_handed_to_a_person(cha
         ),
     )
     assert chat.loop.results[-1][0].startswith("unchanged: what they said")
-    assert "Set asks_field to readback" in chat.loop.results[-1][0]
+    assert "asks_field to readback" in chat.loop.results[-1][0]
     assert result.state is State.IN_PROGRESS
     assert (
         result.reply
@@ -393,3 +393,22 @@ def test_the_loop_stops_early_when_the_reply_is_a_fixed_message(store):
     other = LoopChat(store, LoopOptions(early_stop=True))
     other.say("sí", [save(Field.LICENCE, "sí")], reply("¿Dónde vives?", "city"))
     assert not other.loop.stopped_early[-1]
+
+
+def test_one_message_uses_one_read_back_attempt_however_many_answers_it_restates(chat):
+    to_read_back(chat)
+    # "sí, todo correcto: soy Juan, vivo en Madrid, ..." restates five answers in one message.
+    calls = [save(f, s_) for f, s_ in ANSWERS[:5]]
+    chat.say("todo correcto, repito todo", calls, reply("¿Qué quieres cambiar?", "readback"))
+    assert chat.record.reask_counts.get("readback") == 1
+
+
+def test_a_confirmation_that_restates_answers_still_qualifies_in_the_same_message(chat):
+    to_read_back(chat)
+    result = chat.say(
+        "sí, todo correcto, soy Juan Pérez",
+        [save(Field.NAME, "Juan Pérez"), ("resolve_confirmation", {"answer": "yes"})],
+        reply("Hecho.", None),
+    )
+    assert result.state is State.QUALIFIED
+    assert "If they are confirming the read-back" in chat.loop.results[-1][0]

@@ -11,6 +11,7 @@ decisions are made by the helpers in turn.py.
 """
 
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date
@@ -202,6 +203,7 @@ class _Run:
     today: date
     saved: set[Field] = field(default_factory=set)  # one save per field per message
     resolved: bool = False
+    readback_counted: bool = False  # a failed read-back counts once per message, however many calls
 
 
 def _reset_reply(plan: _Plan) -> None:
@@ -290,7 +292,12 @@ def _save_answer(run: _Run, args: dict[str, Any]) -> str:
             f"{current.value}: {held.value}."
         )
         if plan.pending_field == READBACK:
-            message += " " + _readback_not_confirmed(run, "no")
+            _readback_not_confirmed(run, "no")  # counted once, and the reply stays model-written
+            message += (
+                " If they are confirming the read-back, call resolve_confirmation with yes. If "
+                "they dispute it, say what is recorded and ask what exactly should change; set "
+                "asks_field to readback."
+            )
         return message
     _apply_one(plan, fields, current, said, result)
     _finalize(run)
@@ -301,12 +308,15 @@ def _readback_not_confirmed(run: _Run, verdict: str) -> str:
     """The read-back was not confirmed. The model settles it; a person is the last resort."""
     plan = run.plan
     attempts = plan.reasks.get(READBACK, 0)
+    if run.readback_counted:  # already counted for this message: do not count it again
+        attempts -= 1
     if attempts >= READBACK_MAX_ATTEMPTS:
         plan.new_state, plan.reason = State.NEEDS_REVIEW, Reason.UNVALIDATED_FIELD
         plan.reply_id = "close_needs_review"
         plan.pending_field = None
         return _describe(run)
     plan.reasks[READBACK] = attempts + 1
+    run.readback_counted = True
     plan.pending_field = READBACK
     plan.reply_id = "readback_correct" if verdict == "no" else "readback_unclear"
     return (
@@ -383,6 +393,7 @@ def run_loop_turn(
 
     # The safety net: a plain read of the same message runs alongside the loop, so any answer
     # the model heard but did not save can be caught afterwards by code.
+    started = time.monotonic()
     pool: ThreadPoolExecutor | None = None
     reading = None
     if options.rescue:
@@ -421,7 +432,13 @@ def run_loop_turn(
     rescued: list[str] = []
     if reading is not None and pool is not None:
         try:
-            update = reading.result(timeout=10)
+            # Never wait past the message deadline for the safety net.
+            left = (
+                10.0
+                if options.deadline_s is None
+                else options.deadline_s - (time.monotonic() - started)
+            )
+            update = reading.result(timeout=max(left, 0.2))
         except Exception:  # noqa: BLE001 - the net is best effort
             update = None
         pool.shutdown(wait=False)
