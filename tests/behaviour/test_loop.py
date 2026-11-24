@@ -29,7 +29,7 @@ class LoopChat:
         if final is not None:
             self.loop.script.append((calls or [], final))
         self._n += 1
-        result = handle_turn(self.deps, self.id, text, f"m{self._n}")
+        result = handle_turn(self.deps, self.id, text, f"{self.id}-m{self._n}")
         assert not self.llm.unexpected
         return result
 
@@ -318,20 +318,78 @@ def test_the_safety_net_does_not_touch_fields_the_model_saved_or_rejected(store)
     assert result.stats and result.stats["rescued"] == []
 
 
-def test_the_read_back_hands_over_to_a_person_after_two_failed_corrections(chat):
-    # Seen with simulated candidates: "la fecha está mal" repeated until the turn limit.
-    answers = [
-        (Field.LICENCE, "sí"), (Field.CITY, "Madrid"), (Field.AVAILABILITY, "tiempo completo"),
-        (Field.SCHEDULE, "mañanas"), (Field.EXPERIENCE_YEARS, "2"),
-        (Field.EXPERIENCE_PLATFORM, "Glovo"), (Field.START_DATE, "la semana que viene"),
-        (Field.NAME, "Juan Pérez"),
-    ]  # fmt: skip
-    for field, said in answers:
+ANSWERS = [
+    (Field.LICENCE, "sí"), (Field.CITY, "Madrid"), (Field.AVAILABILITY, "tiempo completo"),
+    (Field.SCHEDULE, "mañanas"), (Field.EXPERIENCE_YEARS, "2"),
+    (Field.EXPERIENCE_PLATFORM, "Glovo"), (Field.START_DATE, "la semana que viene"),
+    (Field.NAME, "Juan Pérez"),
+]  # fmt: skip
+
+
+def to_read_back(chat) -> None:
+    for field, said in ANSWERS:
         chat.say(said, [save(field, said)], reply("Siguiente.", "wrong"))
+
+
+def test_a_disputed_read_back_is_settled_by_the_model_not_handed_to_a_person(chat):
+    # Seen with simulated candidates: "yo dije la semana que viene, no el 30 de noviembre".
+    to_read_back(chat)
+    result = chat.say(
+        "la fecha está mal, yo dije la semana que viene",
+        [save(Field.START_DATE, "la semana que viene")],
+        reply(
+            "Lo tengo apuntado como el lunes 30 de noviembre. ¿Prefieres otro día concreto?",
+            "readback",
+        ),
+    )
+    assert chat.loop.results[-1][0].startswith("unchanged: what they said")
+    assert "Set asks_field to readback" in chat.loop.results[-1][0]
+    assert result.state is State.IN_PROGRESS
+    assert (
+        result.reply
+        == "Lo tengo apuntado como el lunes 30 de noviembre. ¿Prefieres otro día concreto?"
+    )
+    done = chat.say(
+        "vale, así está bien", [("resolve_confirmation", {"answer": "yes"})], reply("Hecho.", None)
+    )
+    assert done.state is State.QUALIFIED
+
+
+def test_a_read_back_question_the_model_writes_must_name_the_read_back(chat):
+    to_read_back(chat)
+    result = chat.say(
+        "no",
+        [("resolve_confirmation", {"answer": "no"})],
+        reply("¿Qué dato quieres cambiar?", "city"),  # wrong field: replaced by the fixed line
+    )
+    assert result.reply == ES["readback_correct"]
+    ok = chat.say(
+        "no",
+        [("resolve_confirmation", {"answer": "no"})],
+        reply("¿Qué dato quieres cambiar?", "readback"),
+    )
+    assert ok.reply == "¿Qué dato quieres cambiar?"
+
+
+def test_a_person_steps_in_only_as_a_last_resort_after_five_failed_attempts(chat):
+    to_read_back(chat)
     no = ("resolve_confirmation", {"answer": "no"})
-    first = chat.say("la fecha está mal", [no], reply("¿Qué quieres corregir?", None))
-    second = chat.say("la fecha está mal", [no], reply("¿Qué quieres corregir?", None))
-    assert first.state is second.state is State.IN_PROGRESS
-    third = chat.say("la fecha está mal", [no], reply("Vale.", None))
-    assert third.state is State.NEEDS_REVIEW and third.reply == ES["close_needs_review"]
-    assert chat.record.outcome_reason.value == "unvalidated_field"
+    for _ in range(5):
+        assert chat.say("mal", [no], reply("¿Qué cambio?", "readback")).state is State.IN_PROGRESS
+    sixth = chat.say("mal", [no], reply("Vale.", None))
+    assert sixth.state is State.NEEDS_REVIEW and sixth.reply == ES["close_needs_review"]
+
+
+def test_the_loop_stops_early_when_the_reply_is_a_fixed_message(store):
+    chat = LoopChat(store, LoopOptions(early_stop=True))
+    done = chat.say(
+        "no tengo carnet",
+        [save(Field.LICENCE, "no tengo carnet")],
+        reply("Lo siento.", None),
+    )
+    assert chat.loop.stopped_early[-1] and done.state is State.DISQUALIFIED
+    assert done.reply == ES["close_no_licence"]
+    # An ordinary question does not stop the loop: the model still writes that reply.
+    other = LoopChat(store, LoopOptions(early_stop=True))
+    other.say("sí", [save(Field.LICENCE, "sí")], reply("¿Dónde vives?", "city"))
+    assert not other.loop.stopped_early[-1]

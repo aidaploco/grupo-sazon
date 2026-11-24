@@ -143,6 +143,8 @@ class AnthropicLLM:
         max_rounds: int,
         volatile: str = "",
         deadline_s: float | None = None,
+        stats: LoopStats | None = None,
+        should_stop: Callable[[], bool] | None = None,
     ) -> tuple[LoopReply, LoopStats]:
         """A manual tool loop. Thinking stays on: with it off the model skipped tool calls."""
         wire: list[Any] = [
@@ -170,9 +172,10 @@ class AnthropicLLM:
         else:
             system_arg = f"{system}\n\n{volatile}" if volatile else system
         output_config: Any = {**_REPLY_FORMAT, **({"effort": self._effort} if self._effort else {})}
-        stats = LoopStats()
+        stats = stats if stats is not None else LoopStats()
         started = time.monotonic()
         for _ in range(max_rounds):
+            stats.seconds = time.monotonic() - started
             client = self._client
             if deadline_s is not None:
                 remaining = deadline_s - (time.monotonic() - started)
@@ -226,6 +229,10 @@ class AnthropicLLM:
                     }
                 )
             wire.append({"role": "user", "content": results})
+            if should_stop is not None and should_stop():
+                stats.seconds = time.monotonic() - started
+                return LoopReply(reply="", asks_field=None, language="es"), stats
+        stats.seconds = time.monotonic() - started
         raise LLMError("the model did not finish within the allowed rounds")
 
     def compose(self, *, system: str, messages: list[HistoryItem]) -> tuple[LoopReply, LoopStats]:

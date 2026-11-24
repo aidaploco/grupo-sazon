@@ -77,23 +77,39 @@ class ScriptedToolLoop:
         self.tools_offered: list[list[str]] = []
         self.systems: list[str] = []
         self.deadlines: list[float | None] = []
+        self.stopped_early: list[bool] = []
         self.messages_seen: list[list] = []
 
     def run_tools(
-        self, *, system, messages, tools, execute, max_rounds, volatile="", deadline_s=None
+        self,
+        *,
+        system,
+        messages,
+        tools,
+        execute,
+        max_rounds,
+        volatile="",
+        deadline_s=None,
+        stats=None,
+        should_stop=None,
     ):
         self.systems.append(system + volatile)
         self.deadlines.append(deadline_s)
         self.messages_seen.append(messages)
         self.tools_offered.append([t.name for t in tools])
         calls, reply = self.script.pop(0)
-        stats = LoopStats(model_calls=1 + bool(calls))
+        stats = stats if stats is not None else LoopStats()
+        stats.model_calls = 1 + bool(calls)
         outputs = []
         for name, args in calls:
             output = execute(name, args)
             outputs.append(output)
             stats.tool_calls.append((name, args, output))
         self.results.append(outputs)
+        self.stopped_early.append(False)
+        if should_stop is not None and calls and should_stop():
+            self.stopped_early[-1] = True
+            return LoopReply(reply="", asks_field=None, language="es"), stats
         if isinstance(reply, Exception):
             raise reply
         return reply, stats

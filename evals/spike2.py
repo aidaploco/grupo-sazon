@@ -90,7 +90,7 @@ def make_arm(arm: str, store: PgStore, key: str) -> ArmSetup:
     if arm == "loopC":
         sonnet = AnthropicLLM(key, SONNET, timeout=10.0, max_retries=0, effort="medium", cache=True)
         small = AnthropicLLM(key, HAIKU)  # consent judge and the safety-net read
-        options = LoopOptions(cache_friendly=True, deadline_s=8.0, rescue=True)
+        options = LoopOptions(cache_friendly=True, deadline_s=8.0, rescue=True, early_stop=True)
         return ArmSetup(
             Deps(store, small, clock, tool_llm=sonnet, loop_options=options),
             [(SONNET, sonnet), (HAIKU, small)],

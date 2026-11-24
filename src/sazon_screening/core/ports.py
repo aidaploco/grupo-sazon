@@ -98,6 +98,9 @@ class LoopOptions:
     cache_friendly: bool = False  # stable prompt + volatile part kept apart, all tools always
     deadline_s: float | None = None  # hard wall-clock limit per message, then the fixed line
     rescue: bool = False  # a parallel read catches answers the model heard but did not save
+    early_stop: bool = (
+        False  # stop as soon as the outcome is a fixed message the model cannot change
+    )
 
 
 @dataclass
@@ -120,13 +123,17 @@ class ToolLoop(Protocol):
         max_rounds: int,
         volatile: str = "",
         deadline_s: float | None = None,
+        stats: LoopStats | None = None,
+        should_stop: Callable[[], bool] | None = None,
     ) -> tuple[LoopReply, LoopStats]:
         """Let the model call `tools` (each call runs `execute`) until it returns a reply.
 
         `system` is the stable prompt and `volatile` the part that changes every turn, kept
         apart so an adapter can cache the stable prefix. `deadline_s` is a wall-clock limit
         for the whole call. Raises when the model gives no usable reply within `max_rounds`
-        or the deadline.
+        or the deadline. `stats` is filled in as the loop runs, so a caller still has what happened
+        when it raises. After each round of tool calls, `should_stop()` true ends the loop at
+        once with an empty reply: the caller already knows what will be sent.
         """
         ...
 
