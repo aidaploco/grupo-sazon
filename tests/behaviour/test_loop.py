@@ -299,9 +299,16 @@ def test_the_safety_net_saves_an_answer_the_model_heard_but_did_not_save(store):
     result = chat.say("sí tengo carnet", [], reply("¡Genial! ¿Y dónde vives?", "city"))
     assert chat.values() == {Field.LICENCE: True}
     assert result.stats and result.stats["rescued"] == ["licence"]
-    assert (
-        result.reply == ES["ask_city"]
-    )  # pending moved on, so the model's text is checked and fixed
+    assert result.reply == "¡Genial! ¿Y dónde vives?"  # it asked the right next question anyway
+
+
+def test_when_the_net_catches_a_miss_a_reply_asking_the_old_question_is_replaced(store):
+    chat = LoopChat(store, LoopOptions(rescue=True))
+    chat.llm.updates.append(update((Field.LICENCE, "sí tengo carnet")))
+    result = chat.say("sí tengo carnet", [], reply("¿Tienes carnet de conducir?", "licence"))
+    assert chat.values() == {Field.LICENCE: True}
+    assert result.reply == ES["ask_city"]  # never ask again what we now hold
+    assert result.stats and result.stats["reply_source"] == "canonical:gate:wrong_field"
 
 
 def test_the_safety_net_does_not_touch_fields_the_model_saved_or_rejected(store):
