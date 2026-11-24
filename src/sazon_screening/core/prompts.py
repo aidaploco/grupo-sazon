@@ -20,6 +20,9 @@ _FIELD_HELP = {
 }
 
 
+FIELD_HELP = _FIELD_HELP
+
+
 def extraction_system_prompt(context: CandidateContext) -> str:
     fields = "\n".join(f"- {f.value}: {help_}" for f, help_ in _FIELD_HELP.items())
     known = "\n".join(f"- {f.value}: {v.raw}" for f, v in context.fields.items()) or "(nothing yet)"

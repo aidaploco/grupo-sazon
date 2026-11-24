@@ -8,15 +8,21 @@ Everything is synchronous: the web layer runs handlers in a threadpool, the cons
 and the evals are plain loops, and a sync store keeps the transaction code readable.
 """
 
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict
 
 from sazon_screening.core.models import (
     CandidateContext,
     CommitResult,
     ConversationRecord,
+    HistoryItem,
     InboundResult,
+    Lang,
     MessageRecord,
     TurnCommit,
     TurnUpdate,
@@ -63,3 +69,49 @@ class MessagingChannel(Protocol):
     name: str
 
     def send(self, conversation_id: UUID, text: str) -> None: ...
+
+
+# --- the tool loop (spike) -------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ToolSpec:
+    name: str
+    description: str
+    input_schema: dict[str, Any]
+
+
+class LoopReply(BaseModel):
+    """What the model hands back when it is done calling tools."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    reply: str
+    asks_field: str | None  # the field the reply asks about, so code can check it
+    language: Lang
+
+
+@dataclass
+class LoopStats:
+    model_calls: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    seconds: float = 0.0
+    tool_calls: list[tuple[str, dict[str, Any], str]] = field(default_factory=list)
+
+
+class ToolLoop(Protocol):
+    def run_tools(
+        self,
+        *,
+        system: str,
+        messages: list[HistoryItem],
+        tools: list[ToolSpec],
+        execute: Callable[[str, dict[str, Any]], str],
+        max_rounds: int,
+    ) -> tuple[LoopReply, LoopStats]:
+        """Let the model call `tools` (each call runs `execute`) until it returns a reply.
+
+        Raises when the model gives no usable reply within `max_rounds`.
+        """
+        ...

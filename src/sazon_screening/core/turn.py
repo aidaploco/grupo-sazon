@@ -11,7 +11,7 @@ checks on model drafts, the sweeper and English arrive in later milestones.
 
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -37,7 +37,7 @@ from sazon_screening.core.models import (
     TurnUpdate,
 )
 from sazon_screening.core.outcomes import RULES, Next, Outcome, decide
-from sazon_screening.core.ports import LLM, Clock, Store
+from sazon_screening.core.ports import LLM, Clock, Store, ToolLoop
 from sazon_screening.core.states import TERMINAL, Reason, State
 from sazon_screening.core.validation import Result, validate
 
@@ -64,6 +64,8 @@ class Deps:
     store: Store
     llm: LLM
     clock: Clock
+    # Spike: when set, turns after consent run as a bounded tool loop (core/loop.py).
+    tool_llm: ToolLoop | None = None
 
 
 @dataclass(frozen=True)
@@ -71,6 +73,7 @@ class TurnResult:
     reply: str | None  # None: nothing to send (a duplicate of a turn still in flight)
     state: State
     duplicate: bool = False
+    stats: dict[str, Any] | None = None  # how the turn ran: calls, tokens, reply source
 
 
 @dataclass
@@ -88,6 +91,9 @@ class _Plan:
     reply_id: str | None = None
     reply_vars: dict[str, str] = field(default_factory=dict)
     reply_text: str | None = None  # a composed line (the read-back) rather than a lookup
+    flagged: bool = False
+    language: Lang | None = None  # set by the loop, from the model's read of the message
+    stats: dict[str, Any] = field(default_factory=dict)
 
 
 def _lang(code: Lang) -> Lang:
@@ -153,9 +159,9 @@ def handle_turn(
         commit_and_text = _run_turn(deps, record, inbound, text)
         if commit_and_text is None:
             break
-        commit, reply = commit_and_text
+        commit, reply, stats = commit_and_text
         if deps.store.commit_turn(commit).ok:
-            return TurnResult(reply, commit.new_state or record.state)
+            return TurnResult(reply, commit.new_state or record.state, stats=stats)
     record = deps.store.get_conversation(conversation_id)
     return TurnResult(line("fallback", _lang(record.language)), record.state)
 
@@ -165,7 +171,7 @@ def handle_turn(
 
 def _run_turn(
     deps: Deps, record: ConversationRecord, inbound: InboundResult, text: str
-) -> tuple[TurnCommit, str] | None:
+) -> tuple[TurnCommit, str, dict[str, Any]] | None:
     lang = _lang(record.language)
     plan = _Plan(reasks=dict(record.reask_counts), notes=list(record.notes))
     language = record.language
@@ -176,6 +182,13 @@ def _run_turn(
         plan.reply_id = "already_closed"
     elif record.consented_at is None:
         _consent(deps, record, text, plan)
+    elif deps.tool_llm is not None:
+        from sazon_screening.core.loop import run_loop_turn  # spike: avoids an import cycle
+
+        run_loop_turn(deps, record, inbound, text, plan)
+        if plan.language is not None:
+            language = plan.language
+            lang = _lang(language)
     else:
         reader = _Reader(deps, record, inbound, text)
         _decide(deps, record, reader, text, plan)
@@ -197,16 +210,17 @@ def _run_turn(
         language=language,
         reask_counts=plan.reasks,
         notes=plan.notes,
+        flagged=plan.flagged,
         field_writes=plan.writes,
         inbound_message_id=inbound.message_id,
         outbound=OutboundMessage(
             body=reply,
             line_id=plan.reply_id,
-            language=lang,
+            language=language,
             delivery_key=f"{record.id}:turn:{inbound.turn}",
         ),
     )
-    return commit, reply
+    return commit, reply, plan.stats
 
 
 class _Reader:
@@ -262,7 +276,7 @@ def _consent(deps: Deps, record: ConversationRecord, text: str, plan: _Plan) -> 
     if verdict == "yes":
         plan.consented = True
         plan.reasks.pop("consent", None)
-        _ask_next(record, plan, {})
+        _ask_next(plan, {})
     elif verdict == "no" or asked_before >= 1:
         # An answer we cannot read twice is treated as no: without a clear yes we have
         # no consent, so we stop and store nothing.
@@ -285,21 +299,7 @@ def _decide(
     # out-of-area confirmation, and the read-back.
     pending_kind, _, pending_value = (record.pending_outcome or "").partition(":")
     if pending_kind in ("confirm_city", "out_of_area"):
-        verdict = judge(deps.llm, text)
-        if pending_kind == "confirm_city" and verdict == "yes":
-            _store(plan, fields, Field.CITY, pending_value, pending_value, "ok")
-            _ask_next(record, plan, fields)
-        elif pending_kind == "out_of_area" and verdict == "yes":
-            known = fields.get(Field.NAME)
-            if known is not None and known.status is FieldStatus.VALID:
-                # They moved to an out-of-area city after giving their name: no need to ask.
-                _close_out_of_area(plan, fields, pending_value, str(known.value))
-            else:
-                plan.pending_outcome = f"out_of_area_name:{pending_value}"
-                plan.pending_field = Field.NAME.value
-                plan.reply_id = "ask_name_out_of_area"
-        else:  # "no" or unclear: our reading was wrong or the answer was unreadable
-            _fail(plan, fields, Field.CITY, _NO_ANSWER[Field.CITY])
+        _resolve_confirmation(plan, fields, pending_kind, pending_value, judge(deps.llm, text))
         return
 
     if pending_kind == "out_of_area_name":
@@ -342,6 +342,30 @@ def _decide(
     _apply(record, update, plan, fields, today)
 
 
+def _resolve_confirmation(
+    plan: _Plan,
+    fields: dict[Field, FieldValue],
+    kind: str,
+    value: str,
+    verdict: str,
+) -> None:
+    """A yes/no we asked for: the near-miss city, or the out-of-area confirmation."""
+    if kind == "confirm_city" and verdict == "yes":
+        _store(plan, fields, Field.CITY, value, value, "ok")
+        _ask_next(plan, fields)
+    elif kind == "out_of_area" and verdict == "yes":
+        known = fields.get(Field.NAME)
+        if known is not None and known.status is FieldStatus.VALID:
+            # They moved to an out-of-area city after giving their name: no need to ask.
+            _close_out_of_area(plan, fields, value, str(known.value))
+        else:
+            plan.pending_outcome = f"out_of_area_name:{value}"
+            plan.pending_field = Field.NAME.value
+            plan.reply_id = "ask_name_out_of_area"
+    else:  # "no" or unclear: our reading was wrong or the answer was unreadable
+        _fail(plan, fields, Field.CITY, _NO_ANSWER[Field.CITY])
+
+
 def _apply(
     record: ConversationRecord,
     update: TurnUpdate,
@@ -364,23 +388,7 @@ def _apply(
             today=today,
             confident=proposal.confidence != "low" and not proposal.ambiguous,
         )
-        already = fields.get(current)
-        if already is not None:
-            # A field we already hold. A validated, different value is a correction. A
-            # result that would end the conversation or needs a yes/no counts too, because
-            # "no tengo carnet" at the read-back must disqualify, not be ignored. A merely
-            # unreadable restatement is ignored: the model may have misread an aside.
-            action = decide(result.outcome, 0)
-            if action in (Next.ACCEPT, Next.ACCEPT_WITH_NOTE):
-                if result.value != already.value:
-                    _store(plan, fields, current, result.value, proposal.raw,
-                           result.outcome.value, note=result.note)  # fmt: skip
-            elif action in (Next.DISQUALIFY, Next.HAND_OFF, Next.CONFIRM) and not _handle(
-                plan, fields, current, proposal.raw, result
-            ):
-                return
-            continue
-        if not _handle(plan, fields, current, proposal.raw, result):
+        if not _apply_one(plan, fields, current, proposal.raw, result):
             return  # the conversation ended, or a reply is waiting on a confirmation
 
     if record.pending_field and record.pending_field != READBACK and not answered_pending:
@@ -390,7 +398,28 @@ def _apply(
             return
 
     if plan.reply_id is None:
-        _ask_next(record, plan, fields)
+        _ask_next(plan, fields)
+
+
+def _apply_one(
+    plan: _Plan, fields: dict[Field, FieldValue], current: Field, raw: str, result: Result
+) -> bool:
+    """Apply one validated answer to the plan. False: stop, the turn has been decided."""
+    already = fields.get(current)
+    if already is None:
+        return _handle(plan, fields, current, raw, result)
+    # A field we already hold. A validated, different value is a correction. A result that
+    # would end the conversation or needs a yes/no counts too, because "no tengo carnet" at
+    # the read-back must disqualify, not be ignored. A merely unreadable restatement is
+    # ignored: the model may have misread an aside.
+    action = decide(result.outcome, 0)
+    if action in (Next.ACCEPT, Next.ACCEPT_WITH_NOTE):
+        if result.value != already.value:
+            _store(plan, fields, current, result.value, raw, result.outcome.value, note=result.note)
+        return True
+    if action in (Next.DISQUALIFY, Next.HAND_OFF, Next.CONFIRM):
+        return _handle(plan, fields, current, raw, result)
+    return True
 
 
 def _handle(
@@ -448,9 +477,14 @@ def _out_of_area_name(
     city: str,
     today: date,
 ) -> None:
-    """The candidate confirmed they live outside our areas; we ask the name, then close."""
     proposal = next((p for p in update.proposed if p.field is Field.NAME), None)
-    raw = proposal.raw if proposal else ""
+    _out_of_area_name_raw(plan, fields, city, proposal.raw if proposal else "", today)
+
+
+def _out_of_area_name_raw(
+    plan: _Plan, fields: dict[Field, FieldValue], city: str, raw: str, today: date
+) -> None:
+    """The candidate confirmed they live outside our areas; we ask the name, then close."""
     result = validate(Field.NAME, raw, today=today)
     reasked = plan.reasks.get(Field.NAME.value, 0)
     action = decide(result.outcome, reasked)
@@ -502,7 +536,7 @@ def _store(
     plan.reasks.pop(current.value, None)
 
 
-def _ask_next(record: ConversationRecord, plan: _Plan, fields: dict[Field, FieldValue]) -> None:
+def _ask_next(plan: _Plan, fields: dict[Field, FieldValue]) -> None:
     """Ask the first field we do not hold yet; when none is left, read everything back."""
     for current in FIELD_ORDER:
         if current not in fields:
@@ -511,7 +545,7 @@ def _ask_next(record: ConversationRecord, plan: _Plan, fields: dict[Field, Field
             return
     plan.pending_field = READBACK
     plan.reply_id = "readback"
-    plan.reply_text = readback(fields, _lang(record.language))
+    plan.reply_text = readback(fields, plan.language or "es")
 
 
 def _finish(record: ConversationRecord, plan: _Plan, fields: dict[Field, FieldValue]) -> None:

@@ -10,7 +10,7 @@ from sazon_screening.core.models import (
     ProposedField,
     TurnUpdate,
 )
-from sazon_screening.core.ports import YesNo
+from sazon_screening.core.ports import LoopReply, LoopStats, YesNo
 
 
 class FakeClock:
@@ -62,3 +62,38 @@ class ScriptedLLM:
             self.unexpected.append(f"judge_yes_no({text!r})")
             return "unclear"
         return self.yes_no.pop(0)
+
+
+class ScriptedToolLoop:
+    """Plays a script for each turn: tool calls to make, then the final reply.
+
+    Each script step is `(tool_calls, reply)` where `tool_calls` is a list of
+    `(name, args)` and `reply` a `LoopReply` or an Exception to raise at the end.
+    """
+
+    def __init__(self) -> None:
+        self.script: list[tuple[list[tuple[str, dict]], LoopReply | Exception]] = []
+        self.results: list[list[str]] = []
+        self.tools_offered: list[list[str]] = []
+        self.systems: list[str] = []
+        self.messages_seen: list[list] = []
+
+    def run_tools(self, *, system, messages, tools, execute, max_rounds):
+        self.systems.append(system)
+        self.messages_seen.append(messages)
+        self.tools_offered.append([t.name for t in tools])
+        calls, reply = self.script.pop(0)
+        stats = LoopStats(model_calls=1 + bool(calls))
+        outputs = []
+        for name, args in calls:
+            output = execute(name, args)
+            outputs.append(output)
+            stats.tool_calls.append((name, args, output))
+        self.results.append(outputs)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply, stats
+
+
+def reply(text: str, asks: str | None, language: Lang = "es") -> LoopReply:
+    return LoopReply(reply=text, asks_field=asks, language=language)

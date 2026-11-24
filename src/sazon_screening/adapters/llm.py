@@ -10,13 +10,16 @@ raises. The turn code retries once and then sends the canonical fallback line, s
 this adapter never has to invent a plausible-looking answer.
 """
 
-from typing import Literal
+import json
+import time
+from collections.abc import Callable
+from typing import Any, Literal, cast
 
 import anthropic
 from pydantic import BaseModel
 
-from sazon_screening.core.models import CandidateContext, TurnUpdate
-from sazon_screening.core.ports import YesNo
+from sazon_screening.core.models import CandidateContext, HistoryItem, TurnUpdate
+from sazon_screening.core.ports import LoopReply, LoopStats, ToolSpec, YesNo
 from sazon_screening.core.prompts import extraction_system_prompt
 
 _EXTRACT_MAX_TOKENS = 2048
@@ -31,6 +34,25 @@ _JUDGE_SYSTEM = (
 
 class LLMError(RuntimeError):
     """The model did not give a usable answer."""
+
+
+# The model's final message in a tool loop: its reply, and which field it asks about.
+_REPLY_FORMAT = {
+    "format": {
+        "type": "json_schema",
+        "schema": {
+            "type": "object",
+            "properties": {
+                "reply": {"type": "string"},
+                "asks_field": {"type": ["string", "null"]},
+                "language": {"type": "string", "enum": ["es", "en"]},
+            },
+            "required": ["reply", "asks_field", "language"],
+            "additionalProperties": False,
+        },
+    }
+}
+_LOOP_MAX_TOKENS = 1024
 
 
 class _Verdict(BaseModel):
@@ -74,3 +96,74 @@ class AnthropicLLM:
         if not isinstance(parsed, expected):
             raise LLMError("the reply did not match the schema")
         return parsed
+
+    def run_tools(
+        self,
+        *,
+        system: str,
+        messages: list[HistoryItem],
+        tools: list[ToolSpec],
+        execute: Callable[[str, dict[str, Any]], str],
+        max_rounds: int,
+    ) -> tuple[LoopReply, LoopStats]:
+        """A manual tool loop. Thinking stays on: with it off the model skipped tool calls."""
+        wire: list[Any] = [
+            {"role": "user" if m.role == "candidate" else "assistant", "content": m.text}
+            for m in messages
+        ]
+        if not wire or wire[0]["role"] != "user":
+            # The conversation opens with our greeting; the API wants a user message first.
+            wire.insert(0, {"role": "user", "content": "(el candidato abre el chat)"})
+        tool_defs: list[Any] = [
+            {
+                "name": t.name,
+                "description": t.description,
+                "strict": True,
+                "input_schema": t.input_schema,
+            }
+            for t in tools
+        ]
+        stats = LoopStats()
+        started = time.monotonic()
+        for _ in range(max_rounds):
+            response = self._client.messages.create(
+                model=self._model,
+                max_tokens=_LOOP_MAX_TOKENS,
+                system=system,
+                tools=tool_defs,
+                messages=wire,
+                output_config=cast(Any, _REPLY_FORMAT),
+            )
+            stats.model_calls += 1
+            stats.input_tokens += response.usage.input_tokens
+            stats.output_tokens += response.usage.output_tokens
+            if response.stop_reason == "refusal":
+                raise LLMError("the model declined to answer")
+            if response.stop_reason == "max_tokens":
+                raise LLMError("the reply was cut off")
+            if response.stop_reason != "tool_use":
+                text = next((b.text for b in response.content if b.type == "text"), "")
+                stats.seconds = time.monotonic() - started
+                try:
+                    return LoopReply.model_validate(json.loads(text)), stats
+                except ValueError as exc:
+                    raise LLMError("the reply did not match the schema") from exc
+            # Thinking blocks go back unchanged, then every tool result in one user message.
+            wire.append({"role": "assistant", "content": response.content})
+            results: list[dict[str, Any]] = []
+            for block in response.content:
+                if block.type != "tool_use":
+                    continue
+                args = dict(block.input) if isinstance(block.input, dict) else {}
+                output = execute(block.name, args)
+                stats.tool_calls.append((block.name, args, output))
+                results.append(
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": block.id,
+                        "content": output,
+                        "is_error": output.startswith("error:"),
+                    }
+                )
+            wire.append({"role": "user", "content": results})
+        raise LLMError("the model did not finish within the allowed rounds")
