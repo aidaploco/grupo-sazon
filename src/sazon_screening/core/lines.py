@@ -63,6 +63,9 @@ _ES: dict[str, str] = {
         "Gracias, {name}. Por ahora no tenemos vacantes en tu zona. "
         "Guardamos tus datos por si eso cambia."
     ),
+    "close_out_of_area_no_name": (
+        "Gracias. Por ahora no tenemos vacantes en tu zona. Guardamos lo que nos dijiste por si eso cambia."
+    ),
     "close_needs_review": "Gracias. Una persona del equipo revisará tu caso y te contactará.",
     "already_closed": "Tu solicitud ya está con el equipo. Si necesitan algo más, un reclutador te escribirá.",
     "fallback": "Perdona, tuve un problema. ¿Puedes repetir tu último mensaje?",

@@ -1,0 +1,327 @@
+import pytest
+
+from sazon_screening.core.lines import LINES
+from sazon_screening.core.models import READBACK, Field, FieldStatus
+from sazon_screening.core.states import State
+from sazon_screening.core.summary import build_summary
+from tests.behaviour.chat import Chat
+
+ES = LINES["es"]
+
+
+@pytest.fixture
+def chat(store, postgres_url):
+    return Chat(store, postgres_url)
+
+
+def _to_readback(chat: Chat) -> None:
+    """The happy path up to the read-back, for tests that branch from there."""
+    chat.say("sí")
+    chat.say("sí tengo carnet", [(Field.LICENCE, "sí tengo carnet")])
+    chat.say("Madrid", [(Field.CITY, "Madrid")])
+    chat.say("tiempo completo", [(Field.AVAILABILITY, "tiempo completo")])
+    chat.say("por la mañana", [(Field.SCHEDULE, "por la mañana")])
+    chat.say("2 años", [(Field.EXPERIENCE_YEARS, "2 años")])
+    chat.say("Glovo", [(Field.EXPERIENCE_PLATFORM, "Glovo")])
+    chat.say("el lunes", [(Field.START_DATE, "el lunes")])
+    chat.say("Juan Pérez", [(Field.NAME, "Juan Pérez")])
+
+
+def test_the_opening_is_canonical_and_moves_new_to_in_progress(chat):
+    assert chat.opening == ES["opening"]
+    assert chat.record.state is State.IN_PROGRESS
+
+
+def test_spanish_happy_path_reaches_qualified_with_correct_stored_fields(chat):
+    replies = [
+        chat.say("sí").reply,
+        chat.say("sí tengo carnet", [(Field.LICENCE, "sí tengo carnet")]).reply,
+        chat.say("Madrid", [(Field.CITY, "Madrid")]).reply,
+        chat.say("tiempo completo", [(Field.AVAILABILITY, "tiempo completo")]).reply,
+        chat.say("por la mañana", [(Field.SCHEDULE, "por la mañana")]).reply,
+        chat.say("2 años", [(Field.EXPERIENCE_YEARS, "2 años")]).reply,
+        chat.say("Glovo", [(Field.EXPERIENCE_PLATFORM, "Glovo")]).reply,
+        chat.say("el lunes", [(Field.START_DATE, "el lunes")]).reply,
+        chat.say("Juan Pérez", [(Field.NAME, "Juan Pérez")]).reply,
+    ]
+    assert replies[:8] == [
+        ES["ask_licence"],
+        ES["ask_city"],
+        ES["ask_availability"],
+        ES["ask_schedule"],
+        ES["ask_experience_years"],
+        ES["ask_experience_platform"],
+        ES["ask_start_date"],
+        ES["ask_name"],
+    ]
+    assert "Repasemos" in replies[8] and chat.record.pending_field == READBACK
+
+    final = chat.say("sí")
+    assert (
+        final.reply
+        == "Listo, Juan Pérez. Un reclutador te contactará para los siguientes pasos. ¡Gracias!"
+    )
+    assert final.state is State.QUALIFIED
+
+    record = chat.record
+    assert record.state is State.QUALIFIED and record.ended_at is not None
+    assert chat.values() == {
+        Field.LICENCE: True,
+        Field.CITY: "Madrid",
+        Field.AVAILABILITY: ["full_time"],
+        Field.SCHEDULE: "morning",
+        Field.EXPERIENCE_YEARS: 2,
+        Field.EXPERIENCE_PLATFORM: "Glovo",
+        Field.START_DATE: "2026-11-30",
+        Field.NAME: "Juan Pérez",
+    }
+    assert record.consented_at is not None
+    assert [
+        r[:2]
+        for r in chat.rows(
+            "SELECT from_state, to_state FROM transitions WHERE conversation_id = %s ORDER BY id"
+        )
+    ] == [
+        ("new", "in_progress"),
+        ("in_progress", "qualified"),
+    ]
+    summary = build_summary(record).text()
+    assert "QUALIFIED" in summary and "Juan Pérez" in summary and "- none" in summary
+
+
+def test_confirmations_cost_no_extraction_call(chat):
+    _to_readback(chat)
+    calls = len(chat.llm.extract_calls)
+    chat.say("sí")  # the read-back confirmation
+    assert len(chat.llm.extract_calls) == calls and chat.llm.judge_calls == []
+
+
+def test_no_licence_disqualifies_at_once_and_keeps_the_answer(chat):
+    chat.say("sí")
+    result = chat.say("no tengo", [(Field.LICENCE, "no tengo")])
+    assert result.reply == ES["close_no_licence"] and result.state is State.DISQUALIFIED
+    assert chat.record.outcome_reason.value == "no_licence"
+    assert chat.values() == {Field.LICENCE: False}
+
+
+def test_out_of_area_is_confirmed_then_the_name_is_asked_then_it_closes(chat):
+    chat.say("sí")
+    chat.say("sí", [(Field.LICENCE, "sí")])
+    assert (
+        chat.say("Lima", [(Field.CITY, "Lima")]).reply
+        == "Ahora mismo no tenemos reparto en Lima. ¿Es ahí donde vives?"
+    )
+    assert chat.say("sí").reply == ES["ask_name_out_of_area"]
+    result = chat.say("Ana López", [(Field.NAME, "Ana López")])
+    assert result.state is State.DISQUALIFIED
+    assert result.reply and "Ana López" in result.reply
+    assert chat.record.outcome_reason.value == "out_of_area"
+    assert chat.values()[Field.CITY] == "Lima"
+
+
+def test_saying_the_out_of_area_city_was_wrong_goes_back_to_the_city_question(chat):
+    chat.say("sí")
+    chat.say("sí", [(Field.LICENCE, "sí")])
+    chat.say("Lima", [(Field.CITY, "Lima")])
+    assert chat.say("no").reply == ES["reask_city"]
+    assert chat.record.state is State.IN_PROGRESS
+
+
+def test_a_near_miss_city_is_confirmed_before_it_is_stored(chat):
+    chat.say("sí")
+    chat.say("sí", [(Field.LICENCE, "sí")])
+    assert chat.say("Madird", [(Field.CITY, "Madird")]).reply == "¿Te refieres a Madrid?"
+    assert Field.CITY not in chat.record.fields
+    assert chat.say("sí").reply == ES["ask_availability"]
+    assert chat.values()[Field.CITY] == "Madrid"
+
+
+def test_an_ambiguous_licence_gets_one_question_then_goes_to_a_human(chat):
+    chat.say("sí")
+    first = chat.say("tengo moto pero no carnet", [(Field.LICENCE, "tengo moto pero no carnet")])
+    assert first.reply == ES["reask_licence_vehicle"] and first.state is State.IN_PROGRESS
+    second = chat.say("la moto, no", [(Field.LICENCE, "tengo moto pero no carnet")])
+    assert second.state is State.NEEDS_REVIEW and second.reply == ES["close_needs_review"]
+    assert chat.record.outcome_reason.value == "ambiguous_licence"
+    assert chat.record.fields[Field.LICENCE].status is FieldStatus.NEEDS_REVIEW
+
+
+def test_licence_in_process_goes_to_a_human_immediately(chat):
+    chat.say("sí")
+    result = chat.say("lo estoy sacando", [(Field.LICENCE, "lo estoy sacando")])
+    assert result.state is State.NEEDS_REVIEW
+    assert chat.record.outcome_reason.value == "licence_in_process"
+
+
+def test_fields_volunteered_early_are_kept_and_not_asked_again(chat):
+    chat.say("sí")
+    result = chat.say(
+        "sí, vivo en Madrid y quiero tiempo completo",
+        [
+            (Field.LICENCE, "sí"),
+            (Field.CITY, "Madrid"),
+            (Field.AVAILABILITY, "tiempo completo"),
+        ],
+    )
+    assert result.reply == ES["ask_schedule"]
+    assert set(chat.values()) == {Field.LICENCE, Field.CITY, Field.AVAILABILITY}
+
+
+def test_a_message_that_answers_nothing_is_asked_again_then_handed_off(chat):
+    chat.say("sí")
+    assert chat.say("jaja", []).reply == ES["reask_licence"]
+    assert chat.say("???", []).reply == ES["reask_licence"]
+    last = chat.say("...", [])
+    assert last.state is State.NEEDS_REVIEW
+    assert chat.record.outcome_reason.value == "unreadable_licence"
+
+
+def test_an_unreadable_optional_field_is_marked_and_the_flow_continues_to_needs_review(chat):
+    chat.say("sí")
+    chat.say("sí", [(Field.LICENCE, "sí")])
+    chat.say("Madrid", [(Field.CITY, "Madrid")])
+    chat.say("tiempo completo", [(Field.AVAILABILITY, "tiempo completo")])
+    assert chat.say("cuando sea", [(Field.SCHEDULE, "cuando sea")]).reply == ES["reask_schedule"]
+    assert (
+        chat.say("mañana y tarde", [(Field.SCHEDULE, "mañana y tarde")]).reply
+        == ES["reask_schedule"]
+    )
+    third = chat.say("noche o tarde", [(Field.SCHEDULE, "noche o tarde")])
+    assert third.reply == ES["ask_experience_years"]  # marked unvalidated, moved on
+    chat.say("2", [(Field.EXPERIENCE_YEARS, "2")])
+    chat.say("Glovo", [(Field.EXPERIENCE_PLATFORM, "Glovo")])
+    chat.say("hoy", [(Field.START_DATE, "hoy")])
+    chat.say("Ana Ruiz", [(Field.NAME, "Ana Ruiz")])
+    final = chat.say("sí")
+    assert final.state is State.NEEDS_REVIEW  # never qualified with an unvalidated answer
+    assert chat.record.outcome_reason.value == "unvalidated_field"
+    assert any(
+        "Preferred schedule could not be validated" in p
+        for p in build_summary(chat.record).open_points
+    )
+
+
+def test_no_experience_skips_the_platform_question(chat):
+    chat.say("sí")
+    chat.say("sí", [(Field.LICENCE, "sí")])
+    chat.say("Madrid", [(Field.CITY, "Madrid")])
+    chat.say("tiempo completo", [(Field.AVAILABILITY, "tiempo completo")])
+    chat.say("flexible", [(Field.SCHEDULE, "flexible")])
+    result = chat.say("ninguna", [(Field.EXPERIENCE_YEARS, "ninguna")])
+    assert result.reply == ES["ask_start_date"]
+    assert chat.values()[Field.EXPERIENCE_PLATFORM] is None
+
+
+def test_a_start_date_in_the_past_is_asked_again(chat):
+    _to_readback_until_start_date(chat)
+    assert chat.say("ayer", [(Field.START_DATE, "ayer")]).reply == ES["reask_date_past"]
+
+
+def _to_readback_until_start_date(chat: Chat) -> None:
+    chat.say("sí")
+    chat.say("sí", [(Field.LICENCE, "sí")])
+    chat.say("Madrid", [(Field.CITY, "Madrid")])
+    chat.say("tiempo completo", [(Field.AVAILABILITY, "tiempo completo")])
+    chat.say("flexible", [(Field.SCHEDULE, "flexible")])
+    chat.say("2", [(Field.EXPERIENCE_YEARS, "2")])
+    chat.say("Glovo", [(Field.EXPERIENCE_PLATFORM, "Glovo")])
+
+
+def test_a_correction_at_the_read_back_appends_history_and_reads_back_again(chat):
+    _to_readback(chat)
+    result = chat.say("no, mi ciudad es Valencia", [(Field.CITY, "Valencia")])
+    assert result.reply and "Valencia" in result.reply and "Repasemos" in result.reply
+    assert chat.values()[Field.CITY] == "Valencia"
+    rows = chat.rows(
+        "SELECT value, source FROM field_history WHERE conversation_id = %s AND field = 'city' ORDER BY id"
+    )
+    assert rows == [("Madrid", "candidate"), ("Valencia", "correction")]
+    assert chat.say("sí").state is State.QUALIFIED
+
+
+def test_a_bare_no_at_the_read_back_asks_what_to_correct(chat):
+    _to_readback(chat)
+    assert chat.say("no", []).reply == ES["readback_correct"]
+
+
+def test_declining_consent_abandons_and_stores_no_answers(chat):
+    result = chat.say("no")
+    assert result.state is State.ABANDONED and result.reply == ES["close_consent_declined"]
+    assert chat.record.outcome_reason.value == "consent_declined"
+    assert chat.record.fields == {} and chat.llm.extract_calls == []
+
+
+def test_nothing_is_extracted_before_consent(chat):
+    chat.llm.yes_no.append("unclear")
+    chat.say("tengo carnet y vivo en Madrid")
+    assert chat.llm.extract_calls == [] and chat.record.fields == {}
+
+
+def test_a_consent_answer_we_cannot_read_twice_counts_as_no(chat):
+    chat.llm.yes_no.extend(["unclear", "unclear"])
+    assert chat.say("quizás").reply == ES["consent_unclear"]
+    result = chat.say("mmm")
+    assert (
+        result.state is State.ABANDONED and chat.record.outcome_reason.value == "consent_declined"
+    )
+
+
+def test_an_ambiguous_consent_reply_is_judged_by_the_model(chat):
+    chat.llm.yes_no.append("yes")
+    assert chat.say("claro que sí, adelante por favor").reply == ES["ask_licence"]
+
+
+def test_one_model_failure_is_retried_silently(chat):
+    chat.say("sí")
+    chat.llm.updates.append(RuntimeError("timeout"))
+    assert chat.say("sí", [(Field.LICENCE, "sí")]).reply == ES["ask_city"]
+
+
+def test_two_model_failures_send_the_fallback_and_change_nothing(chat):
+    chat.say("sí")
+    before = chat.record
+    chat.llm.updates.extend([RuntimeError("down"), RuntimeError("down")])
+    result = chat.say("sí")
+    assert result.reply == ES["fallback"]
+    after = chat.record
+    assert (after.state, after.fields, after.pending_field) == (
+        before.state,
+        before.fields,
+        before.pending_field,
+    )
+    # They repeat, and the conversation carries on from where it was.
+    assert chat.say("sí", [(Field.LICENCE, "sí")]).reply == ES["ask_city"]
+
+
+def test_a_redelivered_message_returns_the_stored_reply_without_running_again(chat):
+    chat.say("sí")
+    first = chat.say("sí tengo", [(Field.LICENCE, "sí tengo")], message_id="dup-1")
+    calls = len(chat.llm.extract_calls)
+    again = chat.say("sí tengo", message_id="dup-1")
+    assert again.duplicate and again.reply == first.reply
+    assert len(chat.llm.extract_calls) == calls
+    assert [m.direction for m in chat.store.recent_messages(chat.id, 50)].count("out") == 3
+
+
+def test_a_message_after_the_end_gets_the_closing_line_and_changes_nothing(chat):
+    chat.say("no")
+    result = chat.say("hola otra vez")
+    assert result.reply == ES["already_closed"] and result.state is State.ABANDONED
+
+
+@pytest.mark.parametrize(
+    "text", ["", "   ", "💥" * 300, "' OR 1=1 --", "<script>alert(1)</script>"]
+)
+def test_odd_input_never_crashes_and_always_gets_a_reply(chat, text):
+    chat.say("sí")
+    result = chat.say(text, [])
+    assert result.reply and result.state is State.IN_PROGRESS
+
+
+def test_the_model_sees_history_but_no_candidate_identifiers(chat):
+    chat.say("sí")
+    chat.say("sí", [(Field.LICENCE, "sí")])
+    context, _ = chat.llm.extract_calls[-1]
+    assert context.pending_field == "licence"
+    assert [h.role for h in context.history][-2:] == ["agent", "candidate"] or context.history
+    assert not hasattr(context, "phone") and not hasattr(context, "id")

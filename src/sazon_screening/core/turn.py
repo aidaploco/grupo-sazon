@@ -1,0 +1,504 @@
+"""One conversation turn. The model reads; this code decides.
+
+`handle_turn` is Phase 2 §4 as code: dedupe, load, consent, extract, validate, decide,
+compose, persist (one transaction), return the reply. The model's only job is step
+"extract". Which field comes next, every disqualification, and every word the
+candidate reads are decided here and in `lines.py`.
+
+M1 scope: Spanish, the happy path and the core branches. Input guardrails, output
+checks on model drafts, the sweeper and English arrive in later milestones.
+"""
+
+from dataclasses import dataclass, field
+from datetime import date
+from typing import Literal
+from uuid import UUID
+from zoneinfo import ZoneInfo
+
+from pydantic import JsonValue
+
+from sazon_screening.core.confirm import judge, quick
+from sazon_screening.core.lines import ASK_LINE, LINES, line, readback
+from sazon_screening.core.models import (
+    FIELD_ORDER,
+    READBACK,
+    CandidateContext,
+    ConversationRecord,
+    Field,
+    FieldStatus,
+    FieldValue,
+    FieldWrite,
+    HistoryItem,
+    InboundResult,
+    Lang,
+    OutboundMessage,
+    ProposedField,
+    TurnCommit,
+    TurnUpdate,
+)
+from sazon_screening.core.outcomes import RULES, Next, Outcome, decide
+from sazon_screening.core.ports import LLM, Clock, Store
+from sazon_screening.core.states import TERMINAL, Reason, State
+from sazon_screening.core.validation import Result, validate
+
+EXTRACT_ATTEMPTS = 2  # one try, one retry, then the fallback line
+STALE_AFTER_SECONDS = 60  # an unprocessed duplicate older than this is processed now
+_TZ = {"es": ZoneInfo("Europe/Madrid"), "mx": ZoneInfo("America/Mexico_City")}
+
+# When the model finds no answer to the pending field, that is the same failure as an
+# unreadable answer, so it takes the same outcome and the same re-ask/hand-off path.
+_NO_ANSWER: dict[Field, Outcome] = {
+    Field.LICENCE: Outcome.UNREADABLE_LICENCE,
+    Field.CITY: Outcome.UNREADABLE_CITY,
+    Field.AVAILABILITY: Outcome.AMBIGUOUS_AVAILABILITY,
+    Field.SCHEDULE: Outcome.AMBIGUOUS_SCHEDULE,
+    Field.EXPERIENCE_YEARS: Outcome.INVALID_EXPERIENCE,
+    Field.EXPERIENCE_PLATFORM: Outcome.INVALID_EXPERIENCE,
+    Field.START_DATE: Outcome.INVALID_START_DATE,
+    Field.NAME: Outcome.INVALID_NAME,
+}
+
+
+@dataclass
+class Deps:
+    store: Store
+    llm: LLM
+    clock: Clock
+
+
+@dataclass(frozen=True)
+class TurnResult:
+    reply: str | None  # None: nothing to send (a duplicate of a turn still in flight)
+    state: State
+    duplicate: bool = False
+
+
+@dataclass
+class _Plan:
+    """What one turn decided. Mutated while applying proposals, then turned into a commit."""
+
+    writes: list[FieldWrite] = field(default_factory=list)
+    reasks: dict[str, int] = field(default_factory=dict)
+    notes: list[str] = field(default_factory=list)
+    new_state: State | None = None
+    reason: Reason | None = None
+    pending_field: str | None = None
+    pending_outcome: str | None = None
+    consented: bool = False
+    reply_id: str | None = None
+    reply_vars: dict[str, str] = field(default_factory=dict)
+    reply_text: str | None = None  # a composed line (the read-back) rather than a lookup
+
+
+def _lang(code: Lang) -> Lang:
+    return code if code in LINES else "es"  # only Spanish exists until M3
+
+
+def _today(record: ConversationRecord, clock: Clock) -> date:
+    return clock.now().astimezone(_TZ[record.market]).date()
+
+
+# --- public entry points ---------------------------------------------------
+
+
+def begin(deps: Deps, conversation_id: UUID) -> TurnResult:
+    """Send the opening and move new -> in_progress."""
+    record = deps.store.get_conversation(conversation_id)
+    if record.state is not State.NEW:
+        return TurnResult(None, record.state)
+    text = line("opening", record.language)
+    result = deps.store.commit_turn(
+        TurnCommit(
+            conversation_id=record.id,
+            expected_state=State.NEW,
+            expected_version=record.version,
+            new_state=State.IN_PROGRESS,
+            trigger="opening",
+            language=record.language,
+            reask_counts={},
+            outbound=OutboundMessage(
+                body=text,
+                line_id="opening",
+                language=record.language,
+                delivery_key=f"{record.id}:opening",
+            ),
+        )
+    )
+    if not result.ok:  # someone else already opened it
+        return TurnResult(None, deps.store.get_conversation(conversation_id).state)
+    return TurnResult(text, State.IN_PROGRESS)
+
+
+def handle_turn(
+    deps: Deps,
+    conversation_id: UUID,
+    text: str,
+    external_message_id: str,
+    channel: str = "console",
+) -> TurnResult:
+    # 1. Dedupe: the inbound row is committed first, so a redelivery never runs twice.
+    inbound = deps.store.record_inbound(conversation_id, channel, external_message_id, text)
+    if inbound.duplicate:
+        if inbound.processed:
+            record = deps.store.get_conversation(conversation_id)
+            return TurnResult(inbound.stored_reply, record.state, duplicate=True)
+        age = (deps.clock.now() - inbound.created_at).total_seconds()
+        if age < STALE_AFTER_SECONDS:  # the first delivery is probably still running
+            return TurnResult(None, deps.store.get_conversation(conversation_id).state, True)
+        # Older than that: the first delivery crashed mid-turn. Process it now.
+
+    # The turn is rerun once if another turn moved the conversation first, then falls back.
+    for _ in range(2):
+        record = deps.store.get_conversation(conversation_id)
+        commit_and_text = _run_turn(deps, record, inbound, text)
+        if commit_and_text is None:
+            break
+        commit, reply = commit_and_text
+        if deps.store.commit_turn(commit).ok:
+            return TurnResult(reply, commit.new_state or record.state)
+    record = deps.store.get_conversation(conversation_id)
+    return TurnResult(line("fallback", _lang(record.language)), record.state)
+
+
+# --- the turn --------------------------------------------------------------
+
+
+def _run_turn(
+    deps: Deps, record: ConversationRecord, inbound: InboundResult, text: str
+) -> tuple[TurnCommit, str] | None:
+    lang = _lang(record.language)
+    plan = _Plan(reasks=dict(record.reask_counts), notes=list(record.notes))
+    language = record.language
+
+    if record.state is State.NEW:
+        return None  # not opened yet: the channel must call begin() first
+    if record.state in TERMINAL:
+        plan.reply_id = "already_closed"
+    elif record.consented_at is None:
+        _consent(deps, record, text, plan)
+    else:
+        reader = _Reader(deps, record, inbound, text)
+        _decide(deps, record, reader, text, plan)
+        if reader.update is not None:
+            language = reader.update.language
+            lang = _lang(language)
+
+    reply = plan.reply_text or line(plan.reply_id or "fallback", lang, **plan.reply_vars)
+    commit = TurnCommit(
+        conversation_id=record.id,
+        expected_state=record.state,
+        expected_version=record.version,
+        new_state=plan.new_state,
+        trigger="turn",
+        outcome_reason=plan.reason,
+        consented_at=deps.clock.now() if plan.consented else None,
+        pending_field=plan.pending_field,
+        pending_outcome=plan.pending_outcome,
+        language=language,
+        reask_counts=plan.reasks,
+        notes=plan.notes,
+        field_writes=plan.writes,
+        inbound_message_id=inbound.message_id,
+        outbound=OutboundMessage(
+            body=reply,
+            line_id=plan.reply_id,
+            language=lang,
+            delivery_key=f"{record.id}:turn:{inbound.turn}",
+        ),
+    )
+    return commit, reply
+
+
+class _Reader:
+    """Reads the candidate's message with the model, but only if a step needs it.
+
+    A plain "sí" to a confirmation is judged without extraction, so most confirmations
+    cost one small call or none. The result is kept, so a step asking twice pays once.
+    """
+
+    def __init__(
+        self, deps: Deps, record: ConversationRecord, inbound: InboundResult, text: str
+    ) -> None:
+        self._deps, self._record, self._inbound, self._text = deps, record, inbound, text
+        self.update: TurnUpdate | None = None
+        self._tried = False
+
+    def get(self) -> TurnUpdate | None:
+        if self._tried:
+            return self.update
+        self._tried = True
+        history = [
+            HistoryItem(role="candidate" if m.direction == "in" else "agent", text=m.body)
+            for m in self._deps.store.recent_messages(self._record.id)
+            if m.id != self._inbound.message_id
+        ]
+        context = CandidateContext(
+            language=self._record.language,
+            market=self._record.market,
+            pending_field=self._record.pending_field,
+            fields=self._record.fields,
+            history=history,
+        )
+        for _ in range(EXTRACT_ATTEMPTS):
+            try:
+                self.update = self._deps.llm.extract(context, self._text)
+                return self.update
+            except Exception:  # noqa: BLE001 - a vendor error, a refusal, or a schema failure
+                continue
+        return None
+
+
+def _could_not_read(record: ConversationRecord, plan: _Plan) -> None:
+    """Extraction failed twice: nothing changes, and they are asked to repeat."""
+    plan.reply_id = "fallback"
+    plan.pending_field = record.pending_field
+    plan.pending_outcome = record.pending_outcome
+
+
+def _consent(deps: Deps, record: ConversationRecord, text: str, plan: _Plan) -> None:
+    """Nothing is extracted before consent. Only the yes/no judge reads the reply."""
+    verdict = judge(deps.llm, text)
+    asked_before = record.reask_counts.get("consent", 0)
+    if verdict == "yes":
+        plan.consented = True
+        plan.reasks.pop("consent", None)
+        _ask_next(record, plan, {})
+    elif verdict == "no" or asked_before >= 1:
+        # An answer we cannot read twice is treated as no: without a clear yes we have
+        # no consent, so we stop and store nothing.
+        plan.new_state = State.ABANDONED
+        plan.reason = Reason.CONSENT_DECLINED
+        plan.reply_id = "close_consent_declined"
+    else:
+        plan.reasks["consent"] = asked_before + 1
+        plan.reply_id = "consent_unclear"
+
+
+def _decide(
+    deps: Deps, record: ConversationRecord, reader: _Reader, text: str, plan: _Plan
+) -> None:
+    fields = dict(record.fields)
+    plan.pending_field = record.pending_field
+    today = _today(record, deps.clock)
+
+    # A yes/no we asked for comes before anything else: city confirmations, the
+    # out-of-area confirmation, and the read-back.
+    pending_kind, _, pending_value = (record.pending_outcome or "").partition(":")
+    if pending_kind in ("confirm_city", "out_of_area"):
+        verdict = judge(deps.llm, text)
+        if pending_kind == "confirm_city" and verdict == "yes":
+            _store(plan, fields, Field.CITY, pending_value, pending_value, "ok")
+            _ask_next(record, plan, fields)
+        elif pending_kind == "out_of_area" and verdict == "yes":
+            plan.pending_outcome = f"out_of_area_name:{pending_value}"
+            plan.pending_field = Field.NAME.value
+            plan.reply_id = "ask_name_out_of_area"
+        else:  # "no" or unclear: our reading was wrong or the answer was unreadable
+            _fail(plan, fields, Field.CITY, _NO_ANSWER[Field.CITY])
+        return
+
+    if pending_kind == "out_of_area_name":
+        update = reader.get()
+        if update is None:
+            _could_not_read(record, plan)
+        else:
+            _out_of_area_name(update, plan, fields, pending_value, today)
+        return
+
+    if record.pending_field == READBACK:
+        if quick(text) == "yes":
+            _finish(record, plan, fields)
+            return
+        # Anything else is first read as a correction ("no, mi ciudad es Valencia"), so
+        # a correction costs one model call and no yes/no judging.
+        update = reader.get()
+        if update is None:
+            _could_not_read(record, plan)
+            return
+        if not update.proposed:
+            verdict = judge(deps.llm, text)
+            if verdict == "yes":
+                _finish(record, plan, fields)
+                return
+            count = plan.reasks.get(READBACK, 0)
+            if count >= 2:
+                plan.new_state, plan.reason = State.NEEDS_REVIEW, Reason.UNVALIDATED_FIELD
+                plan.reply_id = "close_needs_review"
+                plan.pending_field = None
+                return
+            plan.reasks[READBACK] = count + 1
+            plan.reply_id = "readback_correct" if verdict == "no" else "readback_unclear"
+            return
+
+    update = reader.get()
+    if update is None:
+        _could_not_read(record, plan)
+        return
+    _apply(record, update, plan, fields, today)
+
+
+def _apply(
+    record: ConversationRecord,
+    update: TurnUpdate,
+    plan: _Plan,
+    fields: dict[Field, FieldValue],
+    today: date,
+) -> None:
+    proposals: dict[Field, ProposedField] = {p.field: p for p in update.proposed}
+    answered_pending = False
+
+    for current in FIELD_ORDER:
+        proposal = proposals.get(current)
+        if proposal is None:
+            continue
+        if current.value == record.pending_field:
+            answered_pending = True
+        result = validate(
+            current,
+            proposal.raw,
+            today=today,
+            confident=proposal.confidence != "low" and not proposal.ambiguous,
+        )
+        already = fields.get(current)
+        if already is not None:
+            # A field we already hold: only a validated, different value changes it, and
+            # it is recorded as a correction. A bad restatement is ignored, not re-asked.
+            if result.outcome in (Outcome.OK, Outcome.DATE_FAR_OUT) and (
+                result.value != already.value
+            ):
+                _store(plan, fields, current, result.value, proposal.raw, result.outcome.value,
+                       note=result.note, source="correction")  # fmt: skip
+            continue
+        if not _handle(plan, fields, current, proposal.raw, result):
+            return  # the conversation ended, or a reply is waiting on a confirmation
+
+    if record.pending_field and record.pending_field != READBACK and not answered_pending:
+        pending = Field(record.pending_field)
+        # Nothing in the message answered what we asked: same path as an unreadable answer.
+        if pending not in fields and not _fail(plan, fields, pending, _NO_ANSWER[pending]):
+            return
+
+    if plan.reply_id is None:
+        _ask_next(record, plan, fields)
+
+
+def _handle(
+    plan: _Plan, fields: dict[Field, FieldValue], current: Field, raw: str, result: Result
+) -> bool:
+    """Apply one validated answer. False: stop processing this message."""
+    outcome = result.outcome
+    action = decide(outcome, plan.reasks.get(current.value, 0))
+    rule = RULES[outcome]
+    match action:
+        case Next.ACCEPT | Next.ACCEPT_WITH_NOTE:
+            _store(plan, fields, current, result.value, raw, outcome.value, note=result.note)
+            if current is Field.EXPERIENCE_YEARS and result.value == 0:
+                # No experience: there is no platform to ask about.
+                _store(plan, fields, Field.EXPERIENCE_PLATFORM, None, "", "skipped")
+            return True
+        case Next.DISQUALIFY | Next.HAND_OFF:
+            state = State.DISQUALIFIED if action is Next.DISQUALIFY else State.NEEDS_REVIEW
+            plan.new_state, plan.reason = state, rule.reason
+            plan.reply_id = rule.line_id if action is Next.DISQUALIFY else "close_needs_review"
+            plan.pending_field = None
+            if action is Next.DISQUALIFY:  # a clear No is a real answer: keep it on record
+                _store(plan, fields, current, result.value, raw, outcome.value)
+            else:  # unreadable or in process: keep what they said, flagged for a human
+                _store(plan, fields, current, None, raw, outcome.value, FieldStatus.NEEDS_REVIEW)
+            return False
+        case Next.CONFIRM:
+            kind = "confirm_city" if outcome is Outcome.FUZZY_CITY else "out_of_area"
+            plan.pending_outcome = f"{kind}:{result.value}"
+            plan.pending_field = Field.CITY.value
+            plan.reply_id = rule.line_id
+            plan.reply_vars = {"city": str(result.value)}
+            return False
+        case Next.REASK:
+            plan.reasks[current.value] = plan.reasks.get(current.value, 0) + 1
+            plan.reply_id = rule.line_id
+            plan.pending_field = current.value
+            return False
+        case Next.MARK_AND_CONTINUE:
+            _store(plan, fields, current, None, raw, outcome.value, FieldStatus.NEEDS_REVIEW)
+            plan.reasks.pop(current.value, None)
+            return True
+    raise AssertionError(f"unhandled action {action}")  # pragma: no cover
+
+
+def _fail(plan: _Plan, fields: dict[Field, FieldValue], current: Field, outcome: Outcome) -> bool:
+    """The candidate did not answer the field we asked. Same path as an unreadable answer."""
+    return _handle(plan, fields, current, "", Result(outcome))
+
+
+def _out_of_area_name(
+    update: TurnUpdate,
+    plan: _Plan,
+    fields: dict[Field, FieldValue],
+    city: str,
+    today: date,
+) -> None:
+    """The candidate confirmed they live outside our areas; we ask the name, then close."""
+    proposal = next((p for p in update.proposed if p.field is Field.NAME), None)
+    raw = proposal.raw if proposal else ""
+    result = validate(Field.NAME, raw, today=today)
+    reasked = plan.reasks.get(Field.NAME.value, 0)
+    action = decide(result.outcome, reasked)
+
+    if action is Next.REASK:
+        plan.reasks[Field.NAME.value] = reasked + 1
+        plan.pending_outcome = f"out_of_area_name:{city}"
+        plan.pending_field = Field.NAME.value
+        plan.reply_id = "reask_name"
+        return
+    # Valid name, or no usable one after the re-asks: either way we close. The city is
+    # stored as given, marked as outside the service area.
+    plan.new_state, plan.reason = State.DISQUALIFIED, Reason.OUT_OF_AREA
+    plan.pending_field = None
+    _store(plan, fields, Field.CITY, city, city, "not_in_service_area", note="outside service area")
+    if action in (Next.ACCEPT, Next.ACCEPT_WITH_NOTE):
+        _store(plan, fields, Field.NAME, result.value, raw, "ok")
+        plan.reply_id = "close_out_of_area"
+        plan.reply_vars = {"name": str(result.value)}
+    else:
+        plan.reply_id = "close_out_of_area_no_name"
+
+
+def _store(
+    plan: _Plan,
+    fields: dict[Field, FieldValue],
+    current: Field,
+    value: JsonValue,
+    raw: str,
+    outcome: str,
+    status: FieldStatus = FieldStatus.VALID,
+    note: str | None = None,
+    source: Literal["candidate", "correction"] = "candidate",
+) -> None:
+    item = FieldValue(value=value, status=status, raw=raw, note=note)
+    fields[current] = item
+    plan.writes.append(FieldWrite(field=current, value=item, source=source, outcome=outcome))
+    plan.reasks.pop(current.value, None)
+
+
+def _ask_next(record: ConversationRecord, plan: _Plan, fields: dict[Field, FieldValue]) -> None:
+    """Ask the first field we do not hold yet; when none is left, read everything back."""
+    for current in FIELD_ORDER:
+        if current not in fields:
+            plan.pending_field = current.value
+            plan.reply_id = ASK_LINE[current]
+            return
+    plan.pending_field = READBACK
+    plan.reply_id = "readback"
+    plan.reply_text = readback(fields, _lang(record.language))
+
+
+def _finish(record: ConversationRecord, plan: _Plan, fields: dict[Field, FieldValue]) -> None:
+    """The candidate confirmed the read-back. Qualified only if every answer validated."""
+    plan.pending_field = None
+    if any(v.status is FieldStatus.NEEDS_REVIEW for v in fields.values()):
+        plan.new_state, plan.reason = State.NEEDS_REVIEW, Reason.UNVALIDATED_FIELD
+        plan.reply_id = "close_needs_review"
+        return
+    plan.new_state = State.QUALIFIED
+    plan.reply_id = "close_qualified"
+    plan.reply_vars = {"name": str(fields[Field.NAME].value)}

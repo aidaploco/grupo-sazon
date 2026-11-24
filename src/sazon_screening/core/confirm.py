@@ -18,12 +18,20 @@ _YES = {
 _NO = {"no", "n", "nope", "nop", "negativo", "no gracias", "no quiero", "no thanks", "no thank you"}
 
 
-def judge(llm: LLM, text: str) -> YesNo:
+def quick(text: str) -> YesNo | None:
+    """A yes or no we can read without a model. None means we cannot tell."""
     n = normalise(text)
     if n in _YES:
         return "yes"
     if n in _NO:
         return "no"
+    return None
+
+
+def judge(llm: LLM, text: str) -> YesNo:
+    answer = quick(text)
+    if answer is not None:
+        return answer
     try:
         verdict = llm.judge_yes_no(text)
     except Exception:  # noqa: BLE001 - any failure of the judge means "we cannot tell"

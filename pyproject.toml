@@ -40,6 +40,7 @@ select = ["E", "F", "I", "B", "UP", "SIM"]
 [tool.ruff.lint.per-file-ignores]
 "src/sazon_screening/core/lines.py" = ["E501"]
 "src/sazon_screening/core/prompts.py" = ["E501"]
+"tests/**" = ["E501"]
 
 [tool.pyright]
 include = ["src", "tests"]
