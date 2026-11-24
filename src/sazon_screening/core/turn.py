@@ -37,7 +37,7 @@ from sazon_screening.core.models import (
     TurnUpdate,
 )
 from sazon_screening.core.outcomes import RULES, Next, Outcome, decide
-from sazon_screening.core.ports import LLM, Clock, Composer, Store, ToolLoop
+from sazon_screening.core.ports import LLM, Clock, Composer, LoopOptions, Store, ToolLoop
 from sazon_screening.core.states import TERMINAL, Reason, State
 from sazon_screening.core.validation import Result, validate
 
@@ -66,6 +66,7 @@ class Deps:
     clock: Clock
     # Spike: when set, turns after consent run as a bounded tool loop (core/loop.py).
     tool_llm: ToolLoop | None = None
+    loop_options: LoopOptions = field(default_factory=LoopOptions)
     # Spike: when set, code decides first and this writes the reply from the outcome.
     composer: Composer | None = None
 

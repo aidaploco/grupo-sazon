@@ -4,19 +4,22 @@ import pytest
 
 from sazon_screening.core.lines import LINES
 from sazon_screening.core.models import Field
+from sazon_screening.core.ports import LoopOptions
 from sazon_screening.core.states import State
 from sazon_screening.core.turn import Deps, begin, handle_turn
-from tests.fakes import FakeClock, ScriptedLLM, ScriptedToolLoop, reply
+from tests.fakes import FakeClock, ScriptedLLM, ScriptedToolLoop, reply, update
 
 ES = LINES["es"]
 
 
 class LoopChat:
-    def __init__(self, store) -> None:
+    def __init__(self, store, options: LoopOptions | None = None) -> None:
         self.store = store
         self.llm = ScriptedLLM()
         self.loop = ScriptedToolLoop()
-        self.deps = Deps(store, self.llm, FakeClock(), tool_llm=self.loop)
+        self.deps = Deps(
+            store, self.llm, FakeClock(), tool_llm=self.loop, loop_options=options or LoopOptions()
+        )
         self.id = store.create_conversation(channel="console", market="es").id
         begin(self.deps, self.id)
         self._n = 0
@@ -230,7 +233,7 @@ def test_a_model_failure_keeps_validated_progress_and_sends_the_canonical_questi
     result = chat.say("sí", [save(Field.LICENCE, "sí")], RuntimeError("boom"))
     assert chat.values() == {Field.LICENCE: True}
     assert result.reply == ES["ask_city"]
-    assert result.stats and result.stats["reply_source"] == "canonical:error:RuntimeError"
+    assert result.stats and result.stats["reply_source"] == "canonical:error:RuntimeError:boom"
 
 
 def test_two_saves_of_one_field_in_a_message_count_as_one_attempt(chat):
@@ -266,3 +269,43 @@ def test_after_a_resolved_confirmation_a_stray_city_save_cannot_restart_it(chat)
     assert chat.record.pending_outcome == "out_of_area_name:Lima"
     last = chat.say("Ana López", [save(Field.NAME, "Ana López")], reply("Gracias.", None))
     assert last.state is State.DISQUALIFIED
+
+
+def test_the_cache_friendly_option_offers_every_tool_always_and_passes_the_deadline(store):
+    chat = LoopChat(store, LoopOptions(cache_friendly=True, deadline_s=8.0))
+    chat.say("sí", [save(Field.LICENCE, "sí")], reply("¿Dónde vives?", "city"))
+    assert chat.loop.tools_offered[-1] == [
+        "save_answer",
+        "resolve_confirmation",
+        "flag_for_recruiter",
+    ]
+    assert chat.loop.deadlines[-1] == 8.0
+    # With nothing to confirm, a stray resolve_confirmation is refused, not obeyed.
+    chat.say("ok", [("resolve_confirmation", {"answer": "yes"})], reply("¿Dónde vives?", "city"))
+    assert chat.loop.results[-1][0].startswith("error: there is nothing to confirm")
+
+
+def test_a_missed_deadline_falls_back_to_the_fixed_line_and_keeps_progress(store):
+    chat = LoopChat(store, LoopOptions(deadline_s=8.0))
+    result = chat.say("sí", [save(Field.LICENCE, "sí")], RuntimeError("deadline"))
+    assert result.reply == ES["ask_city"] and chat.values() == {Field.LICENCE: True}
+    assert result.stats and result.stats["reply_source"] == "canonical:error:RuntimeError:deadline"
+
+
+def test_the_safety_net_saves_an_answer_the_model_heard_but_did_not_save(store):
+    chat = LoopChat(store, LoopOptions(rescue=True))
+    chat.llm.updates.append(update((Field.LICENCE, "sí tengo carnet")))
+    # The model forgot save_answer and asked about the city anyway.
+    result = chat.say("sí tengo carnet", [], reply("¡Genial! ¿Y dónde vives?", "city"))
+    assert chat.values() == {Field.LICENCE: True}
+    assert result.stats and result.stats["rescued"] == ["licence"]
+    assert (
+        result.reply == ES["ask_city"]
+    )  # pending moved on, so the model's text is checked and fixed
+
+
+def test_the_safety_net_does_not_touch_fields_the_model_saved_or_rejected(store):
+    chat = LoopChat(store, LoopOptions(rescue=True))
+    chat.llm.updates.append(update((Field.LICENCE, "sí")))
+    result = chat.say("sí", [save(Field.LICENCE, "sí")], reply("¿Dónde vives?", "city"))
+    assert result.stats and result.stats["rescued"] == []

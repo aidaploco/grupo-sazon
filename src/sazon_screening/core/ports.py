@@ -91,6 +91,15 @@ class LoopReply(BaseModel):
     language: Lang
 
 
+@dataclass(frozen=True)
+class LoopOptions:
+    """Spike 2 switches for the tool loop; the defaults reproduce spike 1."""
+
+    cache_friendly: bool = False  # stable prompt + volatile part kept apart, all tools always
+    deadline_s: float | None = None  # hard wall-clock limit per message, then the fixed line
+    rescue: bool = False  # a parallel read catches answers the model heard but did not save
+
+
 @dataclass
 class LoopStats:
     model_calls: int = 0
@@ -109,10 +118,15 @@ class ToolLoop(Protocol):
         tools: list[ToolSpec],
         execute: Callable[[str, dict[str, Any]], str],
         max_rounds: int,
+        volatile: str = "",
+        deadline_s: float | None = None,
     ) -> tuple[LoopReply, LoopStats]:
         """Let the model call `tools` (each call runs `execute`) until it returns a reply.
 
-        Raises when the model gives no usable reply within `max_rounds`.
+        `system` is the stable prompt and `volatile` the part that changes every turn, kept
+        apart so an adapter can cache the stable prefix. `deadline_s` is a wall-clock limit
+        for the whole call. Raises when the model gives no usable reply within `max_rounds`
+        or the deadline.
         """
         ...
 

@@ -76,10 +76,14 @@ class ScriptedToolLoop:
         self.results: list[list[str]] = []
         self.tools_offered: list[list[str]] = []
         self.systems: list[str] = []
+        self.deadlines: list[float | None] = []
         self.messages_seen: list[list] = []
 
-    def run_tools(self, *, system, messages, tools, execute, max_rounds):
-        self.systems.append(system)
+    def run_tools(
+        self, *, system, messages, tools, execute, max_rounds, volatile="", deadline_s=None
+    ):
+        self.systems.append(system + volatile)
+        self.deadlines.append(deadline_s)
         self.messages_seen.append(messages)
         self.tools_offered.append([t.name for t in tools])
         calls, reply = self.script.pop(0)

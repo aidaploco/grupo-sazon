@@ -11,6 +11,7 @@ decisions are made by the helpers in turn.py.
 """
 
 import re
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
@@ -37,6 +38,7 @@ from sazon_screening.core.turn import (
     _finish,  # pyright: ignore[reportPrivateUsage]
     _out_of_area_name_raw,  # pyright: ignore[reportPrivateUsage]
     _Plan,  # pyright: ignore[reportPrivateUsage]
+    _Reader,  # pyright: ignore[reportPrivateUsage]
     _resolve_confirmation,  # pyright: ignore[reportPrivateUsage]
     _today,  # pyright: ignore[reportPrivateUsage]
 )
@@ -82,8 +84,8 @@ def check_reply(text: str) -> str | None:
 # --- what the model is told ------------------------------------------------
 
 
-def system_prompt(record: ConversationRecord, plan: _Plan, fields: dict[Field, FieldValue]) -> str:
-    held = "\n".join(f"- {f.value}: {v.raw}" for f, v in fields.items()) or "(nothing yet)"
+def stable_prompt() -> str:
+    """Everything that is the same every turn, so it can be cached."""
     order = ", ".join(f.value for f in FIELD_ORDER)
     return f"""{VOICE}
 
@@ -100,11 +102,19 @@ How to work:
 7. Some messages are fixed and sent by the system (the closing, the read-back, the out-of-area notice). When a tool result says so, just write one short neutral sentence; it will be replaced.
 
 FAQ:
-{FAQ}
+{FAQ}"""
 
-Where we are: pending question = {plan.pending_field or "(none)"}.
+
+def volatile_prompt(plan: _Plan, fields: dict[Field, FieldValue]) -> str:
+    """What changes every turn: where we are and what is saved."""
+    held = "\n".join(f"- {f.value}: {v.raw}" for f, v in fields.items()) or "(nothing yet)"
+    return f"""Where we are: pending question = {plan.pending_field or "(none)"}.
 Answers saved so far:
 {held}"""
+
+
+def system_prompt(record: ConversationRecord, plan: _Plan, fields: dict[Field, FieldValue]) -> str:
+    return f"{stable_prompt()}\n\n{volatile_prompt(plan, fields)}"
 
 
 def _field_hint(field: str | None) -> str:
@@ -116,7 +126,7 @@ def _field_hint(field: str | None) -> str:
         return field
 
 
-def build_tools(record: ConversationRecord) -> list[ToolSpec]:
+def build_tools(record: ConversationRecord, *, always_all: bool = False) -> list[ToolSpec]:
     tools = [
         ToolSpec(
             "save_answer",
@@ -147,7 +157,7 @@ def build_tools(record: ConversationRecord) -> list[ToolSpec]:
             },
         ),
     ]
-    if record.pending_outcome or record.pending_field == READBACK:
+    if always_all or record.pending_outcome or record.pending_field == READBACK:
         tools.insert(
             1,
             ToolSpec(
@@ -331,22 +341,57 @@ def run_loop_turn(
         handler = handlers.get(name)
         return handler(run, args) if handler else "error: unknown tool"
 
+    options = deps.loop_options
+    if options.cache_friendly:
+        system, volatile = stable_prompt(), volatile_prompt(plan, fields)
+    else:
+        system, volatile = system_prompt(record, plan, fields), ""
+
+    # The safety net: a plain read of the same message runs alongside the loop, so any answer
+    # the model heard but did not save can be caught afterwards by code.
+    pool: ThreadPoolExecutor | None = None
+    reading = None
+    if options.rescue:
+        pool = ThreadPoolExecutor(max_workers=1)
+        reading = pool.submit(_Reader(deps, record, inbound, text).get)
+
     stats = LoopStats()
     reply: LoopReply | None = None
     failure: str | None = None
     try:
         reply, stats = deps.tool_llm.run_tools(
-            system=system_prompt(record, plan, fields),
+            system=system,
+            volatile=volatile,
             messages=messages,
-            tools=build_tools(record),
+            tools=build_tools(record, always_all=options.cache_friendly),
             execute=execute,
             max_rounds=MAX_ROUNDS,
+            deadline_s=options.deadline_s,
         )
     except Exception as exc:  # noqa: BLE001 - any vendor or loop failure: keep progress, send a canonical line
-        failure = f"{type(exc).__name__}"
+        failure = f"{type(exc).__name__}:{str(exc)[:24]}"
 
     # Whatever the model did or did not do, the plan now holds only validated, gated changes.
     _finalize(run)
+    rescued: list[str] = []
+    if reading is not None and pool is not None:
+        try:
+            update = reading.result(timeout=10)
+        except Exception:  # noqa: BLE001 - the net is best effort
+            update = None
+        pool.shutdown(wait=False)
+        if update is not None and plan.new_state is None and not plan.pending_outcome:
+            for proposal in update.proposed:
+                if proposal.field in fields or proposal.field in run.saved:
+                    continue
+                result = validate(proposal.field, proposal.raw, today=run.today)
+                if result.outcome in (Outcome.OK, Outcome.DATE_FAR_OUT):
+                    _apply_one(plan, fields, proposal.field, proposal.raw, result)
+                    rescued.append(proposal.field.value)
+            if rescued:  # the next question has moved on: recompute it
+                _reset_reply(plan)
+                _finalize(run)
+    plan.stats["rescued"] = rescued
     plan.stats.update(
         mode="loop",
         model_calls=stats.model_calls,

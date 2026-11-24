@@ -60,12 +60,33 @@ class _Verdict(BaseModel):
 
 
 class AnthropicLLM:
-    def __init__(self, api_key: str, model: str, *, client: anthropic.Anthropic | None = None):
+    def __init__(
+        self,
+        api_key: str,
+        model: str,
+        *,
+        client: anthropic.Anthropic | None = None,
+        timeout: float = 30.0,
+        max_retries: int = 2,
+        effort: str | None = None,
+        cache: bool = False,
+    ):
         self._model = model
+        self._effort = effort
+        self._cache = cache
         # Running totals, so a caller can measure what a turn cost by taking differences.
-        self.usage = {"calls": 0, "input_tokens": 0, "output_tokens": 0}
+        self.usage = {
+            "calls": 0,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cache_read_tokens": 0,
+            "cache_write_tokens": 0,
+            "timeouts": 0,
+        }
         # The SDK retries connection errors, 429 and 5xx itself (2 times by default).
-        self._client = client or anthropic.Anthropic(api_key=api_key, timeout=30.0)
+        self._client = client or anthropic.Anthropic(
+            api_key=api_key, timeout=timeout, max_retries=max_retries
+        )
 
     def extract(self, context: CandidateContext, message: str) -> TurnUpdate:
         response = self._client.messages.parse(
@@ -91,6 +112,12 @@ class AnthropicLLM:
         self.usage["calls"] += 1
         self.usage["input_tokens"] += response.usage.input_tokens
         self.usage["output_tokens"] += response.usage.output_tokens
+        self.usage["cache_read_tokens"] += (
+            getattr(response.usage, "cache_read_input_tokens", 0) or 0
+        )
+        self.usage["cache_write_tokens"] += (
+            getattr(response.usage, "cache_creation_input_tokens", 0) or 0
+        )
 
     def _parsed[T: BaseModel](self, response: Any, expected: type[T]) -> T:
         self._count(response)
@@ -112,6 +139,8 @@ class AnthropicLLM:
         tools: list[ToolSpec],
         execute: Callable[[str, dict[str, Any]], str],
         max_rounds: int,
+        volatile: str = "",
+        deadline_s: float | None = None,
     ) -> tuple[LoopReply, LoopStats]:
         """A manual tool loop. Thinking stays on: with it off the model skipped tool calls."""
         wire: list[Any] = [
@@ -130,17 +159,38 @@ class AnthropicLLM:
             }
             for t in tools
         ]
+        system_arg: Any
+        if self._cache:
+            # tools, then the stable block, are the cached prefix; the volatile block follows it.
+            system_arg = [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
+            if volatile:
+                system_arg.append({"type": "text", "text": volatile})
+        else:
+            system_arg = f"{system}\n\n{volatile}" if volatile else system
+        output_config: Any = {**_REPLY_FORMAT, **({"effort": self._effort} if self._effort else {})}
         stats = LoopStats()
         started = time.monotonic()
         for _ in range(max_rounds):
-            response = self._client.messages.create(
-                model=self._model,
-                max_tokens=_LOOP_MAX_TOKENS,
-                system=system,
-                tools=tool_defs,
-                messages=wire,
-                output_config=cast(Any, _REPLY_FORMAT),
-            )
+            client = self._client
+            if deadline_s is not None:
+                remaining = deadline_s - (time.monotonic() - started)
+                if remaining <= 0.3:
+                    self.usage["timeouts"] += 1
+                    raise LLMError("deadline")
+                # One shared clock for the whole message, and no hidden retries.
+                client = self._client.with_options(timeout=remaining, max_retries=0)
+            try:
+                response = client.messages.create(
+                    model=self._model,
+                    max_tokens=_LOOP_MAX_TOKENS,
+                    system=system_arg,
+                    tools=tool_defs,
+                    messages=wire,
+                    output_config=output_config,
+                )
+            except anthropic.APITimeoutError as exc:
+                self.usage["timeouts"] += 1
+                raise LLMError("deadline") from exc
             self._count(response)
             stats.model_calls += 1
             stats.input_tokens += response.usage.input_tokens
