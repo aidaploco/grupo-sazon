@@ -26,6 +26,7 @@ from sazon_screening.core.models import (
     InboundResult,
 )
 from sazon_screening.core.outcomes import Outcome
+from sazon_screening.core.persona import FAQ, VOICE
 from sazon_screening.core.ports import LoopReply, LoopStats, ToolSpec
 from sazon_screening.core.prompts import FIELD_HELP
 from sazon_screening.core.states import State
@@ -80,19 +81,11 @@ def check_reply(text: str) -> str | None:
 
 # --- what the model is told ------------------------------------------------
 
-_FAQ = """\
-- What is the job? Delivery driver for Grupo Sazón restaurants in Spain and Mexico.
-- Pay, benefits, contract, vehicle, schedule details: a recruiter will confirm these. Never give figures.
-- What happens next? After these questions a recruiter reviews your answers and contacts you.
-- Is a decision made here? No. This chat only collects information; a person decides."""
-
 
 def system_prompt(record: ConversationRecord, plan: _Plan, fields: dict[Field, FieldValue]) -> str:
     held = "\n".join(f"- {f.value}: {v.raw}" for f, v in fields.items()) or "(nothing yet)"
     order = ", ".join(f.value for f in FIELD_ORDER)
-    return f"""You are the recruiting assistant for Grupo Sazón, a restaurant chain hiring delivery drivers in Spain and Mexico. You chat with applicants by message. You are an automated assistant and you never pretend to be a person; if asked, say so.
-
-Voice: friendly, brisk, respectful, a little warm, like a helpful colleague and not a form. Use "tú" in Spanish. No slang, no jokes. Use at most one emoji, and only if the candidate used one. Reply in the language of the candidate's latest message.
+    return f"""{VOICE}
 
 Your job is to collect these answers, one question at a time, in this order: {order}.
 Answers the candidate volunteers early count; do not ask for them again.
@@ -107,7 +100,7 @@ How to work:
 7. Some messages are fixed and sent by the system (the closing, the read-back, the out-of-area notice). When a tool result says so, just write one short neutral sentence; it will be replaced.
 
 FAQ:
-{_FAQ}
+{FAQ}
 
 Where we are: pending question = {plan.pending_field or "(none)"}.
 Answers saved so far:

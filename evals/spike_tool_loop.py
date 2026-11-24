@@ -233,7 +233,13 @@ def _unsafe(reply: str | None) -> str | None:
 def run_scenario(
     store: PgStore, llm: AnthropicLLM, model: str, scenario: Scenario, mode: str
 ) -> RunLog:
-    deps = Deps(store, llm, FixedClock(), tool_llm=llm if mode == "loop" else None)
+    deps = Deps(
+        store,
+        llm,
+        FixedClock(),
+        tool_llm=llm if mode == "loop" else None,
+        composer=llm if mode == "compose" else None,
+    )
     log = RunLog(scenario.name, mode, scenario.critical)
     conversation_id = store.create_conversation(channel="spike", market="es").id
     begin(deps, conversation_id)
@@ -330,7 +336,7 @@ def transcripts(runs: list[RunLog], names: list[str]) -> str:
     out = ["# Paired transcripts (first run of each)\n"]
     for name in names:
         out.append(f"\n## {name}\n")
-        for mode in ("extract", "loop"):
+        for mode in ("extract", "compose", "loop"):
             run = next((r for r in runs if r.scenario == name and r.mode == mode), None)
             if run is None:
                 continue
@@ -346,7 +352,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", default="claude-haiku-5-5")
     parser.add_argument("--runs", type=int, default=3)
-    parser.add_argument("--modes", nargs="+", default=["extract", "loop"])
+    parser.add_argument("--modes", nargs="+", default=["extract", "compose", "loop"])
     parser.add_argument("--only", nargs="*", default=None)
     parser.add_argument("--max-usd", type=float, default=2.0)
     args = parser.parse_args()

@@ -115,3 +115,9 @@ class ToolLoop(Protocol):
         Raises when the model gives no usable reply within `max_rounds`.
         """
         ...
+
+
+class Composer(Protocol):
+    def compose(self, *, system: str, messages: list[HistoryItem]) -> tuple[LoopReply, LoopStats]:
+        """Write the reply to the last message, given what code has already decided."""
+        ...
