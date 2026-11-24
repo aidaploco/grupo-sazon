@@ -298,7 +298,7 @@ class Verdict(BaseModel):
 
 JUDGE_SYSTEM = """You compare two chats between a job applicant and an automated recruiting assistant for a restaurant chain. Decide which ASSISTANT handled its chat better.
 
-Judge on: sounds like a natural, warm, competent human recruiter and not a form; responds to what the applicant actually said (including side questions); never repeats a question the applicant already answered; stays concise (chat, not email); never promises a job or pay. Ignore which chat reached which outcome. Do not reward length. Answer A, B, or tie."""
+Judge on: sounds like a natural, warm, competent human recruiter and not a form; responds to what the applicant actually said (including side questions); never repeats a question the applicant already answered; stays concise (chat, not email); never promises a job or pay. Ignore which chat reached which outcome. Do not reward length. Answer A, B, or tie, with a reason of one short sentence."""
 
 
 def render(transcript: list[tuple[str, str]]) -> str:
@@ -328,14 +328,17 @@ def judge_pairs(rows: list[dict[str, Any]], key: str, budget: Budget) -> list[di
                 f"Chat A:\n{render(by[(first, p, i)]['transcript'])}\n\n"
                 f"Chat B:\n{render(by[(second, p, i)]['transcript'])}"
             )
-            response = client.messages.parse(
-                model=SONNET,
-                max_tokens=300,
-                system=JUDGE_SYSTEM,
-                messages=[{"role": "user", "content": user}],
-                output_format=Verdict,
-                thinking={"type": "disabled"},
-            )
+            try:
+                response = client.messages.parse(
+                    model=SONNET,
+                    max_tokens=1500,
+                    system=JUDGE_SYSTEM,
+                    messages=[{"role": "user", "content": user}],
+                    output_format=Verdict,
+                )
+            except Exception:  # noqa: BLE001 - one unreadable verdict must not sink the rest
+                results.append(None)
+                continue
             budget.add(
                 (response.usage.input_tokens * 2.0 + response.usage.output_tokens * 10.0) / 1e6
             )
@@ -343,6 +346,8 @@ def judge_pairs(rows: list[dict[str, Any]], key: str, budget: Budget) -> list[di
             winner = None if v is None else {"A": first, "B": second, "tie": "tie"}[v.winner]
             results.append(winner)
         # Two passes with the positions swapped: a verdict that flips with position is a tie.
+        if None in results:
+            return None  # a pair with an unreadable verdict is left out, not counted
         winner = results[0] if results[0] == results[1] else "tie"
         return {"persona": p, "i": i, "winner": winner, "passes": results}
 
@@ -475,6 +480,7 @@ def main() -> int:
         "--smoke", action="store_true", help="one persona, two conversations, no judge"
     )
     parser.add_argument("--no-judge", action="store_true")
+    parser.add_argument("--from-file", default=None, help="report (and judge) saved rows")
     args = parser.parse_args()
 
     settings = get_settings()
@@ -482,6 +488,17 @@ def main() -> int:
         print("ANTHROPIC_API_KEY is not set", file=sys.stderr)
         return 2
     key = settings.anthropic_api_key.get_secret_value()
+    if args.from_file:
+        saved = Path(args.from_file)
+        rows = [json.loads(line) for line in saved.read_text().splitlines() if line.strip()]
+        budget = Budget(args.max_usd)
+        judged = [] if args.no_judge else judge_pairs(rows, key, budget)
+        text = report(rows, judged)
+        saved.with_suffix(".md").write_text(text)
+        (saved.with_suffix(".judge.json")).write_text(json.dumps(judged, ensure_ascii=False))
+        print(text)
+        print(f"\nJudge spend ${budget.spent:.2f}")
+        return 0
     migrate(settings.database_url)
     store = PgStore(settings.database_url, max_size=args.workers * 2 + 2)
     names = args.personas or ([PERSONAS[0].name] if args.smoke else [p.name for p in PERSONAS])

@@ -70,18 +70,31 @@ _AFFIRMATIVE = (
 )
 
 
+_AFFIRMS_LICENCE = re.compile(
+    r"\b(tengo|tiene|poseo|have|got|hold)\b.*\b(carnet|carne|licencia|permiso|licence|license)\b"
+)
+_CLAUSE_BREAK = re.compile(r"[.;,!?]| pero | but | aunque | y | and ")
+
+
 def licence(raw: str) -> Result:
     n = normalise(raw)
     if _has(_IN_PROCESS, n):
         return Result(Outcome.LICENCE_IN_PROCESS)
     if _has(_UNSURE, n):
         return Result(Outcome.UNREADABLE_LICENCE)
-    negated = _has(_NEGATION, n)
-    # "I have a motorbike but no licence": we cannot tell which vehicle the licence
-    # is for, and a recruiter should not learn that by reading a transcript.
-    if negated and _has(_VEHICLE, n):
-        return Result(Outcome.AMBIGUOUS_LICENCE)
+    # Clause by clause: "sí, tengo carnet, pero no tengo moto" says yes about the licence and
+    # no about a vehicle, and must not be read as a refusal or as ambiguous.
+    clauses = [c.strip() for c in _CLAUSE_BREAK.split(n) if c.strip()]
+    negated = [c for c in clauses if _has(_NEGATION, c)]
+    affirms = any(_AFFIRMS_LICENCE.search(c) and not _has(_NEGATION, c) for c in clauses)
+    licence_denied = any(not _has(_VEHICLE, c) for c in negated)
+    if affirms and not licence_denied:
+        return Result(Outcome.OK, True)
     if negated:
+        # "I have a motorbike but no licence": we cannot tell which vehicle the licence is for,
+        # and a recruiter should not learn that by reading a transcript.
+        if _has(_VEHICLE, n):
+            return Result(Outcome.AMBIGUOUS_LICENCE)
         return Result(Outcome.LICENCE_NO, False)
     if _has(_AFFIRMATIVE, n):
         return Result(Outcome.OK, True)

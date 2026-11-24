@@ -316,3 +316,22 @@ def test_the_safety_net_does_not_touch_fields_the_model_saved_or_rejected(store)
     chat.llm.updates.append(update((Field.LICENCE, "sí")))
     result = chat.say("sí", [save(Field.LICENCE, "sí")], reply("¿Dónde vives?", "city"))
     assert result.stats and result.stats["rescued"] == []
+
+
+def test_the_read_back_hands_over_to_a_person_after_two_failed_corrections(chat):
+    # Seen with simulated candidates: "la fecha está mal" repeated until the turn limit.
+    answers = [
+        (Field.LICENCE, "sí"), (Field.CITY, "Madrid"), (Field.AVAILABILITY, "tiempo completo"),
+        (Field.SCHEDULE, "mañanas"), (Field.EXPERIENCE_YEARS, "2"),
+        (Field.EXPERIENCE_PLATFORM, "Glovo"), (Field.START_DATE, "la semana que viene"),
+        (Field.NAME, "Juan Pérez"),
+    ]  # fmt: skip
+    for field, said in answers:
+        chat.say(said, [save(field, said)], reply("Siguiente.", "wrong"))
+    no = ("resolve_confirmation", {"answer": "no"})
+    first = chat.say("la fecha está mal", [no], reply("¿Qué quieres corregir?", None))
+    second = chat.say("la fecha está mal", [no], reply("¿Qué quieres corregir?", None))
+    assert first.state is second.state is State.IN_PROGRESS
+    third = chat.say("la fecha está mal", [no], reply("Vale.", None))
+    assert third.state is State.NEEDS_REVIEW and third.reply == ES["close_needs_review"]
+    assert chat.record.outcome_reason.value == "unvalidated_field"

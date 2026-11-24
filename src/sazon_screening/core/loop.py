@@ -30,7 +30,7 @@ from sazon_screening.core.outcomes import Outcome
 from sazon_screening.core.persona import FAQ, VOICE
 from sazon_screening.core.ports import LoopReply, LoopStats, ToolSpec
 from sazon_screening.core.prompts import FIELD_HELP
-from sazon_screening.core.states import State
+from sazon_screening.core.states import Reason, State
 from sazon_screening.core.turn import (
     Deps,
     _apply_one,  # pyright: ignore[reportPrivateUsage]
@@ -292,6 +292,12 @@ def _resolve(run: _Run, args: dict[str, Any]) -> str:
     if kind == "readback":
         if verdict == "yes":
             _finish(run.record, plan, fields)
+        elif plan.reasks.get(READBACK, 0) >= 2:
+            # Two attempts to correct it and still no change we can apply: a person takes over.
+            # Without this the read-back repeated until the candidate gave up.
+            plan.new_state, plan.reason = State.NEEDS_REVIEW, Reason.UNVALIDATED_FIELD
+            plan.reply_id = "close_needs_review"
+            plan.pending_field = None
         else:
             plan.reasks[READBACK] = plan.reasks.get(READBACK, 0) + 1
             plan.pending_field = READBACK
