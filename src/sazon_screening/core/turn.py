@@ -330,7 +330,7 @@ def _decide(
         if update is None:
             _could_not_read(record, plan)
             return
-        if not update.proposed:
+        if not _changes_anything(update, fields, today):
             verdict = judge(deps.llm, text)
             if verdict == "yes":
                 _finish(record, plan, fields)
@@ -350,6 +350,21 @@ def _decide(
         _could_not_read(record, plan)
         return
     _apply(record, update, plan, fields, today)
+
+
+def _changes_anything(update: TurnUpdate, fields: dict[Field, FieldValue], today: date) -> bool:
+    """Does this message change what we hold? "Sí, todo bien: soy Marta, vivo en Madrid..."
+    restates answers without changing them, and must still count as a confirmation."""
+    for proposal in update.proposed:
+        result = validate(proposal.field, proposal.raw, today=today)
+        held = fields.get(proposal.field)
+        if decide(result.outcome, 0) in (Next.DISQUALIFY, Next.HAND_OFF, Next.CONFIRM):
+            return True  # a retraction, or a city we would have to confirm
+        if result.outcome in (Outcome.OK, Outcome.DATE_FAR_OUT) and (
+            held is None or result.value != held.value
+        ):
+            return True
+    return False
 
 
 def _resolve_confirmation(

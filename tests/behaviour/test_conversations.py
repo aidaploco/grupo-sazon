@@ -388,3 +388,25 @@ def test_a_reask_does_not_hide_a_hand_off_later_in_the_message(chat):
         [(Field.CITY, "Madird"), (Field.LICENCE, "no tengo carnet")],
     )
     assert result.state is State.DISQUALIFIED  # the licence is checked first, whatever the order
+
+
+def test_a_confirmation_that_restates_the_answers_still_confirms(chat):
+    # Seen with the real model: "sí, todo correcto, soy Juan..." made it re-propose every
+    # field, so the read-back was repeated forever.
+    _to_readback(chat)
+    chat.llm.yes_no.append("yes")
+    result = chat.say(
+        "sí, todo correcto: soy Juan Pérez, vivo en Madrid",
+        [(Field.NAME, "Juan Pérez"), (Field.CITY, "Madrid")],
+    )
+    assert result.state is State.QUALIFIED
+
+
+def test_a_restated_answer_with_a_real_change_is_still_a_correction(chat):
+    _to_readback(chat)
+    result = chat.say(
+        "sí, todo bien, aunque vivo en Valencia",
+        [(Field.NAME, "Juan Pérez"), (Field.CITY, "Valencia")],
+    )
+    assert chat.values()[Field.CITY] == "Valencia"
+    assert result.state is State.IN_PROGRESS and "Repasemos" in (result.reply or "")

@@ -193,6 +193,7 @@ def run_conversation(
         except Exception as exc:  # noqa: BLE001 - a simulator failure ends this conversation only
             error = f"simulator:{type(exc).__name__}"
             break
+        consented_before = store.get_conversation(conversation_id).consented_at is not None
         before_tokens = usage_total()
         started = time.monotonic()
         result = handle_turn(
@@ -205,6 +206,8 @@ def run_conversation(
         reveals = [Field(r) for r in said.reveals if r in {f.value for f in Field}]
         scored = dropped = wrong = 0
         for f in reveals:
+            if not consented_before:
+                continue  # by design nothing is stored before consent, so these are not drops
             if profile.kind == "out_of_area" and f is Field.CITY:
                 continue  # an out-of-area city is confirmed first, then stored with the name
             if f is Field.CITY and (record.pending_outcome or "").startswith("confirm_city"):
@@ -236,6 +239,8 @@ def run_conversation(
         transcript += [("candidate", said.message), ("agent", result.reply or "")]
         if record.state in TERMINAL or said.done:
             break
+    else:
+        error = error or "max_turns"
 
     record = store.get_conversation(conversation_id)
     stored = {f: v.value for f, v in record.fields.items()}
