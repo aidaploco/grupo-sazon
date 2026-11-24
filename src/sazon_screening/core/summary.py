@@ -7,8 +7,13 @@ quietly drop the open point, and nobody would see it.
 
 from pydantic import BaseModel
 
-from sazon_screening.core.lines import _show  # pyright: ignore[reportPrivateUsage]
-from sazon_screening.core.models import FIELD_ORDER, ConversationRecord, Field, FieldStatus
+from sazon_screening.core.models import (
+    FIELD_ORDER,
+    ConversationRecord,
+    Field,
+    FieldStatus,
+    FieldValue,
+)
 from sazon_screening.core.states import State
 
 
@@ -39,6 +44,25 @@ _LABELS = {
     Field.EXPERIENCE_PLATFORM: "Platform",
     Field.START_DATE: "Start date",
 }
+
+
+_AVAILABILITY = {"full_time": "Full-time", "part_time": "Part-time", "weekends": "Weekends"}
+
+
+def _show(field: Field, item: FieldValue) -> str:
+    """Recruiter-facing text: English labels and values, whatever language the chat was in."""
+    value = item.value
+    if item.status is FieldStatus.NEEDS_REVIEW:
+        return f'"{item.raw}" (unvalidated)'
+    if field is Field.LICENCE:
+        return "Yes" if value else "No"
+    if field is Field.AVAILABILITY and isinstance(value, list):
+        return ", ".join(_AVAILABILITY.get(str(v), str(v)) for v in value)
+    if field is Field.SCHEDULE:
+        return str(value).capitalize()
+    if field is Field.EXPERIENCE_PLATFORM and value is None:
+        return "None"
+    return str(value)
 
 
 def build_summary(record: ConversationRecord) -> Summary:

@@ -162,14 +162,16 @@ Milestones, not days. Each one is a vertical slice that ends with something runn
 
 The thinnest version that works: one candidate, Spanish, console, real model, real Postgres, ending in `qualified` with a recruiter summary.
 
-- [ ] `git init`, `pyproject.toml`, ruff, pytest, `compose.yaml` (db only), `.env.example`, `settings.py`. Copy the two source docs into `docs/`.
-- [ ] `core/states.py` and `core/outcomes.py`, hand-written so I can explain them, with unit tests for the transition table and every `Outcome` mapped.
-- [ ] `core/ports.py`, `core/models.py` (`TurnUpdate`, `CandidateContext`), and the AST import-rule test.
-- [ ] `core/validation.py`: all seven spec fields (name, licence, city/zone, availability, preferred schedule, prior experience as years + platform, start date), in Spanish forms. The slice must collect every required field; what it defers is the edge cases.
-- [ ] `core/lines.py`: Spanish lines for the happy path only.
-- [ ] `core/confirm.py` (consent and read-back both route through it), `core/summary.py`.
-- [ ] `adapters/store_pg.py` + `001_init.sql` with the full write rule (conditional update, transitions, field_history, outbound message in one transaction); store tests on real Postgres (migrate twice, conditional update losing a race, duplicate insert).
-- [ ] `core/turn.py` against a **fake LLM** first, then `adapters/llm.py` with Haiku 5.5; console channel.
+- [x] `git init`, `pyproject.toml`, ruff, pytest, `compose.yaml` (db only), `.env.example`, `settings.py`. Copy the two source docs into `docs/`.
+- [x] `core/states.py` and `core/outcomes.py`, with unit tests for the transition table and every `Outcome` mapped. Written by Claude and explained to me file by file (my call, 2026-11-24: no hand-writing); I walk through the reasoning before the presentation.
+- [x] `core/ports.py`, `core/models.py` (`TurnUpdate`, `CandidateContext`), and the AST import-rule test.
+- [x] `core/validation.py`: all seven spec fields (name, licence, city/zone, availability, preferred schedule, prior experience as years + platform, start date), in Spanish forms. The slice must collect every required field; what it defers is the edge cases.
+- [x] `core/lines.py`: Spanish lines for the happy path only.
+- [x] `core/confirm.py` (consent and read-back both route through it), `core/summary.py`.
+- [x] `adapters/store_pg.py` + `001_init.sql` with the full write rule (conditional update, transitions, field_history, outbound message in one transaction); store tests on real Postgres (migrate twice, conditional update losing a race, duplicate insert).
+- [x] `core/turn.py` against a **fake LLM** first, then `adapters/llm.py` with Haiku 5.5; console channel.
+
+**Status (2026-11-24): done.** Exit check passed against Haiku 5.5, read from stored rows. CI is written but has not run: there is no remote yet. M1 also built the core branches the turn needs (disqualification, out of area, consent, corrections, dedupe), so M3 is mostly English, the overlay, and breadth tests.
 
 **Defers:** English, Spain/Mexico overlay, every disqualification and edge case, web, recruiter app, guardrails, worker.
 
@@ -322,7 +324,7 @@ Copy what is needed; do not import from the other repos.
 | Model varies between runs, more in mixed ES/EN | Decisions and fixed lines in code; three runs per scenario; critical ones must pass every run |
 | Wrong extraction stored | Validators, read-back before `qualified`, `needs_review` instead of a guess |
 | Over-scoping | Tiers, milestone cut line (M4/M5), drop order |
-| Explaining AI-written code | Small `core/`, one job per file; `states.py` and `outcomes.py` hand-written |
+| Explaining AI-written code | Small `core/`, one job per file; every core file explained to me with its reasoning as it is written; the tests pin behaviour so I can read them as the spec |
 | PII | Scrubbed logs and traces, synthetic eval data, erase endpoint, phone never passes through the model |
 
 ## 12. Not verified yet
