@@ -62,6 +62,9 @@ def test_licence(raw, outcome, value):
         ("CDMX", "Ciudad de México"),
         ("Ciudad de Mexico", "Ciudad de México"),
         ("Sevilla", "Sevilla"),
+        ("mi ciudad es Valencia", "Valencia"),
+        ("la ciudad es Madrid", "Madrid"),
+        ("my city is Barcelona", "Barcelona"),
     ],
 )
 def test_city_in_service_area(raw, expected):
@@ -81,6 +84,19 @@ def test_city_near_miss_is_confirmed_not_stored(raw, expected):
 def test_clear_city_outside_the_service_area():
     result = city("Lima")
     assert (result.outcome, result.value) == (Outcome.NOT_IN_SERVICE_AREA, "Lima")
+
+
+@pytest.mark.parametrize(
+    ("raw", "shown"),
+    [
+        ("vivo en Lima", "Lima"),
+        ("I live in Bogotá", "Bogotá"),
+        ("mi ciudad es Medellín.", "Medellín"),
+    ],
+)
+def test_the_out_of_area_city_is_shown_without_the_lead_in_phrase(raw, shown):
+    result = city(raw)
+    assert (result.outcome, result.value) == (Outcome.NOT_IN_SERVICE_AREA, shown)
 
 
 @pytest.mark.parametrize(

@@ -394,7 +394,11 @@ def _apply(
     if record.pending_field and record.pending_field != READBACK and not answered_pending:
         pending = Field(record.pending_field)
         # Nothing in the message answered what we asked: same path as an unreadable answer.
-        if pending not in fields and not _fail(plan, fields, pending, _NO_ANSWER[pending]):
+        if (
+            plan.reply_id is None
+            and pending not in fields
+            and not _fail(plan, fields, pending, _NO_ANSWER[pending])
+        ):
             return
 
     if plan.reply_id is None:
@@ -447,17 +451,21 @@ def _handle(
                 _store(plan, fields, current, None, raw, outcome.value, FieldStatus.NEEDS_REVIEW)
             return False
         case Next.CONFIRM:
-            kind = "confirm_city" if outcome is Outcome.FUZZY_CITY else "out_of_area"
-            plan.pending_outcome = f"{kind}:{result.value}"
-            plan.pending_field = Field.CITY.value
-            plan.reply_id = rule.line_id
-            plan.reply_vars = {"city": str(result.value)}
-            return False
+            # The first question of the turn is the one we send; answers to later fields in
+            # the same message are still kept, so the candidate is never asked twice.
+            if plan.reply_id is None:
+                kind = "confirm_city" if outcome is Outcome.FUZZY_CITY else "out_of_area"
+                plan.pending_outcome = f"{kind}:{result.value}"
+                plan.pending_field = Field.CITY.value
+                plan.reply_id = rule.line_id
+                plan.reply_vars = {"city": str(result.value)}
+            return True
         case Next.REASK:
-            plan.reasks[current.value] = plan.reasks.get(current.value, 0) + 1
-            plan.reply_id = rule.line_id
-            plan.pending_field = current.value
-            return False
+            if plan.reply_id is None:
+                plan.reasks[current.value] = plan.reasks.get(current.value, 0) + 1
+                plan.reply_id = rule.line_id
+                plan.pending_field = current.value
+            return True
         case Next.MARK_AND_CONTINUE:
             _store(plan, fields, current, None, raw, outcome.value, FieldStatus.NEEDS_REVIEW)
             plan.reasks.pop(current.value, None)

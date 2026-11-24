@@ -85,7 +85,14 @@ def licence(raw: str) -> Result:
 # --- city ------------------------------------------------------------------
 
 _CITY_PREFIX = re.compile(
-    r"^(vivo en|vivo por|soy de|estoy en|resido en|i live in|im in|im from|i am in|from|en|in)\s+"
+    r"^(vivo en|vivo por|soy de|estoy en|resido en|mi ciudad es|la ciudad es|"
+    r"i live in|i\'m in|im in|i\'m from|im from|i am in|my city is|from|en|in)\s+"
+)
+# The same prefixes on the original text, so the city keeps its accents and capitals.
+_CITY_PREFIX_RAW = re.compile(
+    r"^\s*(vivo en|vivo por|soy de|estoy en|resido en|mi ciudad es|la ciudad es|"
+    r"i live in|i[\'’]m in|i[\'’]m from|i am in|my city is|from|en|in)\s+",
+    re.IGNORECASE,
 )
 # Phrases that are an answer to something else, never a place.
 _NOT_A_PLACE = r"\b(igual|importa|cualquiera|whatever|matter|idk)\b"
@@ -109,7 +116,9 @@ def city(raw: str, *, confident: bool = True) -> Result:
         return Result(Outcome.FUZZY_CITY, LOOKUP[close[0]].name)
     if not confident:
         return Result(Outcome.UNREADABLE_CITY)
-    return Result(Outcome.NOT_IN_SERVICE_AREA, raw.strip().title())
+    return Result(
+        Outcome.NOT_IN_SERVICE_AREA, _CITY_PREFIX_RAW.sub("", raw.strip()).strip(" .,!").title()
+    )
 
 
 # --- availability and schedule ---------------------------------------------

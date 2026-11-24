@@ -358,3 +358,33 @@ def test_a_restatement_the_model_is_unsure_of_does_not_change_a_held_field(chat)
     # A low-confidence read is not a city: the held value stands and we read back again.
     assert chat.values()[Field.CITY] == "Madrid"
     assert result.state is State.IN_PROGRESS and result.reply and "Repasemos" in result.reply
+
+
+def test_answers_after_a_rejected_one_in_the_same_message_are_kept(chat):
+    # "empiezo ayer" is rejected, but the name given in the same message must not be lost.
+    chat.say("sí")
+    result = chat.say(
+        "todo junto",
+        [
+            (Field.LICENCE, "sí"),
+            (Field.CITY, "Madrid"),
+            (Field.AVAILABILITY, "tiempo completo"),
+            (Field.SCHEDULE, "mañana"),
+            (Field.EXPERIENCE_YEARS, "0"),
+            (Field.START_DATE, "ayer"),
+            (Field.NAME, "Pedro Gil"),
+        ],
+    )
+    assert result.reply == ES["reask_date_past"]
+    assert chat.values()[Field.NAME] == "Pedro Gil" and Field.START_DATE not in chat.values()
+    # Only the date is asked for next, then straight to the read-back.
+    assert "Repasemos" in (chat.say("el lunes", [(Field.START_DATE, "el lunes")]).reply or "")
+
+
+def test_a_reask_does_not_hide_a_hand_off_later_in_the_message(chat):
+    chat.say("sí")
+    result = chat.say(
+        "todo junto",
+        [(Field.CITY, "Madird"), (Field.LICENCE, "no tengo carnet")],
+    )
+    assert result.state is State.DISQUALIFIED  # the licence is checked first, whatever the order
