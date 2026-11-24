@@ -11,7 +11,7 @@ decisions are made by the helpers in turn.py.
 """
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
@@ -193,6 +193,8 @@ class _Run:
     plan: _Plan
     fields: dict[Field, FieldValue]
     today: date
+    saved: set[Field] = field(default_factory=set)  # one save per field per message
+    resolved: bool = False
 
 
 def _reset_reply(plan: _Plan) -> None:
@@ -248,11 +250,19 @@ def _save_answer(run: _Run, args: dict[str, Any]) -> str:
     except ValueError:
         return "error: unknown field"
     said = str(args.get("said", ""))
-    kind, _, value = (run.record.pending_outcome or "").partition(":")
-    _reset_reply(plan)
-    if kind in ("confirm_city", "out_of_area") and plan.pending_outcome:
+    # What is pending is read from the plan, not the record: an earlier call in this same
+    # message may already have resolved it.
+    kind, _, value = (plan.pending_outcome or "").partition(":")
+    if current in run.saved:
+        # Two saves of one field in a message would count as two failed attempts.
+        return "error: you already saved that field in this message. Do not call it again."
+    if kind in ("confirm_city", "out_of_area"):
         return "error: first call resolve_confirmation with the candidate's yes or no."
-    if kind == "out_of_area_name" and current is Field.NAME and plan.pending_outcome:
+    if kind == "out_of_area_name" and current is not Field.NAME:
+        return "error: the only thing needed now is their name. Ask for it."
+    run.saved.add(current)
+    _reset_reply(plan)
+    if kind == "out_of_area_name":
         plan.pending_outcome = None
         _out_of_area_name_raw(plan, fields, value, said, run.today)
         return _describe(run)
@@ -268,11 +278,12 @@ def _resolve(run: _Run, args: dict[str, Any]) -> str:
     if plan.new_state is not None:
         return _describe(run)
     verdict = str(args.get("answer", "unclear"))
-    kind, _, value = (run.record.pending_outcome or "").partition(":")
-    if run.record.pending_field == READBACK and not kind:
+    kind, _, value = (plan.pending_outcome or "").partition(":")
+    if plan.pending_field == READBACK and not kind:
         kind = "readback"
-    if kind not in ("confirm_city", "out_of_area", "readback"):
+    if run.resolved or kind not in ("confirm_city", "out_of_area", "readback"):
         return "error: there is nothing to confirm right now."
+    run.resolved = True
     _reset_reply(plan)
     plan.pending_outcome = None
     if kind == "readback":

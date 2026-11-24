@@ -62,6 +62,8 @@ class _Verdict(BaseModel):
 class AnthropicLLM:
     def __init__(self, api_key: str, model: str, *, client: anthropic.Anthropic | None = None):
         self._model = model
+        # Running totals, so a caller can measure what a turn cost by taking differences.
+        self.usage = {"calls": 0, "input_tokens": 0, "output_tokens": 0}
         # The SDK retries connection errors, 429 and 5xx itself (2 times by default).
         self._client = client or anthropic.Anthropic(api_key=api_key, timeout=30.0)
 
@@ -85,8 +87,13 @@ class AnthropicLLM:
         )
         return self._parsed(response, _Verdict).answer
 
-    @staticmethod
-    def _parsed[T: BaseModel](response, expected: type[T]) -> T:
+    def _count(self, response: Any) -> None:
+        self.usage["calls"] += 1
+        self.usage["input_tokens"] += response.usage.input_tokens
+        self.usage["output_tokens"] += response.usage.output_tokens
+
+    def _parsed[T: BaseModel](self, response: Any, expected: type[T]) -> T:
+        self._count(response)
         # A refusal comes back as HTTP 200, so it has to be checked before reading content.
         if response.stop_reason == "refusal":
             raise LLMError("the model declined to answer")
@@ -134,6 +141,7 @@ class AnthropicLLM:
                 messages=wire,
                 output_config=cast(Any, _REPLY_FORMAT),
             )
+            self._count(response)
             stats.model_calls += 1
             stats.input_tokens += response.usage.input_tokens
             stats.output_tokens += response.usage.output_tokens

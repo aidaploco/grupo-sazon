@@ -231,3 +231,38 @@ def test_a_model_failure_keeps_validated_progress_and_sends_the_canonical_questi
     assert chat.values() == {Field.LICENCE: True}
     assert result.reply == ES["ask_city"]
     assert result.stats and result.stats["reply_source"] == "canonical:error:RuntimeError"
+
+
+def test_two_saves_of_one_field_in_a_message_count_as_one_attempt(chat):
+    # Seen with the real model: it saved the licence twice in one message, which counted
+    # as two failed attempts and handed the candidate to a human after one reply.
+    result = chat.say(
+        "tengo moto pero no carnet de coche",
+        [
+            save(Field.LICENCE, "tengo moto pero no carnet de coche"),
+            save(Field.LICENCE, "tengo moto pero no carnet de coche"),
+        ],
+        reply("¿Tu carnet es para coche, moto o ambos?", "licence"),
+    )
+    assert result.state is State.IN_PROGRESS
+    assert chat.loop.results[-1][1].startswith("error: you already saved that field")
+    assert chat.record.reask_counts == {"licence": 1}
+
+
+def test_after_a_resolved_confirmation_a_stray_city_save_cannot_restart_it(chat):
+    chat.say("sí", [save(Field.LICENCE, "sí")], reply("¿Dónde vives?", "city"))
+    chat.say("Lima", [save(Field.CITY, "Lima")], reply("Ah.", "city"))
+    chat.say(
+        "sí, ahí vivo",
+        [
+            ("save_answer", {"field": "city", "said": "Lima"}),  # refused: resolve first
+            ("resolve_confirmation", {"answer": "yes"}),
+            ("save_answer", {"field": "city", "said": "Lima"}),  # refused: only the name now
+        ],
+        reply("¿Me dices tu nombre?", "name"),
+    )
+    assert chat.loop.results[-1][0].startswith("error: first call resolve_confirmation")
+    assert chat.loop.results[-1][2].startswith("error: the only thing needed now is their name")
+    assert chat.record.pending_outcome == "out_of_area_name:Lima"
+    last = chat.say("Ana López", [save(Field.NAME, "Ana López")], reply("Gracias.", None))
+    assert last.state is State.DISQUALIFIED
