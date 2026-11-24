@@ -83,7 +83,9 @@ def test_clear_city_outside_the_service_area():
     assert (result.outcome, result.value) == (Outcome.NOT_IN_SERVICE_AREA, "Lima")
 
 
-@pytest.mark.parametrize("raw", ["", "no sé", "si", "??", "hola"])
+@pytest.mark.parametrize(
+    "raw", ["", "no sé", "si", "??", "hola", "me da igual", "no importa", "whatever"]
+)
 def test_city_unreadable(raw):
     assert city(raw).outcome is Outcome.UNREADABLE_CITY
 

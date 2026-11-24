@@ -237,7 +237,7 @@ class PgStore:
                     "delivery_key, body, line_id, language) "
                     "VALUES (%s, %s, 'out', "
                     "  COALESCE((SELECT turn FROM messages WHERE id = %s), 0), %s, %s, %s, %s) "
-                    "ON CONFLICT DO NOTHING",
+                    "ON CONFLICT (delivery_key) WHERE delivery_key IS NOT NULL DO NOTHING",
                     (
                         commit.conversation_id,
                         row["channel"],

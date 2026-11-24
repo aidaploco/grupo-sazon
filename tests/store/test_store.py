@@ -46,7 +46,7 @@ def test_migrate_twice_applies_once(postgres_url):
     assert migrate(postgres_url) == []
     with psycopg.connect(postgres_url) as conn:
         names = [r[0] for r in conn.execute("SELECT name FROM schema_migrations")]
-    assert names.count("001_init.sql") == 1
+    assert names.count("001_init.sql") == 1 and names.count("002_message_turn_index.sql") == 1
 
 
 def test_state_check_constraint_matches_the_enum(postgres_url, store):
@@ -248,3 +248,14 @@ def test_two_turns_from_the_same_version_only_one_wins(store):
 def test_unknown_conversation_raises(store):
     with pytest.raises(KeyError):
         store.get_conversation(uuid.uuid4())
+
+
+def test_two_outbound_messages_with_no_inbound_do_not_collide(store):
+    # The opening and later nudges all have turn 0; only the delivery key tells them apart.
+    record = store.create_conversation(channel="console", market="es")
+    one = store.commit_turn(
+        _commit(record, new_state=State.IN_PROGRESS, outbound=_out(record, "opening"))
+    ).record
+    assert one
+    store.commit_turn(_commit(one, outbound=_out(record, "nudge:1", body="seguimos?")))
+    assert [m.body for m in store.recent_messages(record.id)] == ["hola", "seguimos?"]

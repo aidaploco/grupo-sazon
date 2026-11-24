@@ -325,3 +325,36 @@ def test_the_model_sees_history_but_no_candidate_identifiers(chat):
     assert context.pending_field == "licence"
     assert [h.role for h in context.history][-2:] == ["agent", "candidate"] or context.history
     assert not hasattr(context, "phone") and not hasattr(context, "id")
+
+
+def test_retracting_the_licence_at_the_read_back_disqualifies(chat):
+    _to_readback(chat)
+    result = chat.say("perdona, en realidad no tengo carnet", [(Field.LICENCE, "no tengo carnet")])
+    assert result.state is State.DISQUALIFIED and result.reply == ES["close_no_licence"]
+    assert chat.record.outcome_reason.value == "no_licence"
+    rows = chat.rows(
+        "SELECT value, source FROM field_history WHERE conversation_id = %s "
+        "AND field = 'licence' ORDER BY id"
+    )
+    assert rows == [(True, "candidate"), (False, "correction")]
+
+
+def test_moving_to_an_out_of_area_city_at_the_read_back_closes_without_asking_the_name_again(chat):
+    _to_readback(chat)
+    asked = chat.say("en realidad vivo en Lima", [(Field.CITY, "Lima")])
+    assert asked.reply == "Ahora mismo no tenemos reparto en Lima. ¿Es ahí donde vives?"
+    result = chat.say("sí")
+    assert result.state is State.DISQUALIFIED
+    assert result.reply and "Juan Pérez" in result.reply
+    assert chat.record.outcome_reason.value == "out_of_area"
+    assert chat.values()[Field.CITY] == "Lima"
+
+
+def test_a_restatement_the_model_is_unsure_of_does_not_change_a_held_field(chat):
+    _to_readback(chat)
+    result = chat.say(
+        "sí, pero cerca del centro", [(Field.CITY, "cerca del centro")], confidence="low"
+    )
+    # A low-confidence read is not a city: the held value stands and we read back again.
+    assert chat.values()[Field.CITY] == "Madrid"
+    assert result.state is State.IN_PROGRESS and result.reply and "Repasemos" in result.reply

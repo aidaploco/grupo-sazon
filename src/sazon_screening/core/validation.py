@@ -87,13 +87,15 @@ def licence(raw: str) -> Result:
 _CITY_PREFIX = re.compile(
     r"^(vivo en|vivo por|soy de|estoy en|resido en|i live in|im in|im from|i am in|from|en|in)\s+"
 )
+# Phrases that are an answer to something else, never a place.
+_NOT_A_PLACE = r"\b(igual|importa|cualquiera|whatever|matter|idk)\b"
 _NOT_A_CITY = {"si", "no", "yes", "ok", "hola", "hello", "hi", "vale", "nope", "sip"}
 
 
 def city(raw: str, *, confident: bool = True) -> Result:
     """`confident` is the model's own certainty that the text names a place."""
     n = _CITY_PREFIX.sub("", normalise(raw))
-    if not _has(r"[a-z]{3}", n) or n in _NOT_A_CITY or _has(_UNSURE, n):
+    if not _has(r"[a-z]{3}", n) or n in _NOT_A_CITY or _has(_UNSURE, n) or _has(_NOT_A_PLACE, n):
         return Result(Outcome.UNREADABLE_CITY)
     if n in LOOKUP:
         return Result(Outcome.OK, LOOKUP[n].name)

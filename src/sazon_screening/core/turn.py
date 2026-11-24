@@ -290,9 +290,14 @@ def _decide(
             _store(plan, fields, Field.CITY, pending_value, pending_value, "ok")
             _ask_next(record, plan, fields)
         elif pending_kind == "out_of_area" and verdict == "yes":
-            plan.pending_outcome = f"out_of_area_name:{pending_value}"
-            plan.pending_field = Field.NAME.value
-            plan.reply_id = "ask_name_out_of_area"
+            known = fields.get(Field.NAME)
+            if known is not None and known.status is FieldStatus.VALID:
+                # They moved to an out-of-area city after giving their name: no need to ask.
+                _close_out_of_area(plan, fields, pending_value, str(known.value))
+            else:
+                plan.pending_outcome = f"out_of_area_name:{pending_value}"
+                plan.pending_field = Field.NAME.value
+                plan.reply_id = "ask_name_out_of_area"
         else:  # "no" or unclear: our reading was wrong or the answer was unreadable
             _fail(plan, fields, Field.CITY, _NO_ANSWER[Field.CITY])
         return
@@ -361,13 +366,19 @@ def _apply(
         )
         already = fields.get(current)
         if already is not None:
-            # A field we already hold: only a validated, different value changes it, and
-            # it is recorded as a correction. A bad restatement is ignored, not re-asked.
-            if result.outcome in (Outcome.OK, Outcome.DATE_FAR_OUT) and (
-                result.value != already.value
+            # A field we already hold. A validated, different value is a correction. A
+            # result that would end the conversation or needs a yes/no counts too, because
+            # "no tengo carnet" at the read-back must disqualify, not be ignored. A merely
+            # unreadable restatement is ignored: the model may have misread an aside.
+            action = decide(result.outcome, 0)
+            if action in (Next.ACCEPT, Next.ACCEPT_WITH_NOTE):
+                if result.value != already.value:
+                    _store(plan, fields, current, result.value, proposal.raw,
+                           result.outcome.value, note=result.note)  # fmt: skip
+            elif action in (Next.DISQUALIFY, Next.HAND_OFF, Next.CONFIRM) and not _handle(
+                plan, fields, current, proposal.raw, result
             ):
-                _store(plan, fields, current, result.value, proposal.raw, result.outcome.value,
-                       note=result.note, source="correction")  # fmt: skip
+                return
             continue
         if not _handle(plan, fields, current, proposal.raw, result):
             return  # the conversation ended, or a reply is waiting on a confirmation
@@ -450,15 +461,25 @@ def _out_of_area_name(
         plan.pending_field = Field.NAME.value
         plan.reply_id = "reask_name"
         return
-    # Valid name, or no usable one after the re-asks: either way we close. The city is
-    # stored as given, marked as outside the service area.
-    plan.new_state, plan.reason = State.DISQUALIFIED, Reason.OUT_OF_AREA
-    plan.pending_field = None
-    _store(plan, fields, Field.CITY, city, city, "not_in_service_area", note="outside service area")
+    # Valid name, or no usable one after the re-asks: either way we close.
     if action in (Next.ACCEPT, Next.ACCEPT_WITH_NOTE):
         _store(plan, fields, Field.NAME, result.value, raw, "ok")
+        _close_out_of_area(plan, fields, city, str(result.value))
+    else:
+        _close_out_of_area(plan, fields, city, None)
+
+
+def _close_out_of_area(
+    plan: _Plan, fields: dict[Field, FieldValue], city: str, name: str | None
+) -> None:
+    """End as disqualified (out of area). The city is stored as given, marked as outside."""
+    plan.new_state, plan.reason = State.DISQUALIFIED, Reason.OUT_OF_AREA
+    plan.pending_field = None
+    plan.pending_outcome = None
+    _store(plan, fields, Field.CITY, city, city, "not_in_service_area", note="outside service area")
+    if name:
         plan.reply_id = "close_out_of_area"
-        plan.reply_vars = {"name": str(result.value)}
+        plan.reply_vars = {"name": name}
     else:
         plan.reply_id = "close_out_of_area_no_name"
 
@@ -472,8 +493,9 @@ def _store(
     outcome: str,
     status: FieldStatus = FieldStatus.VALID,
     note: str | None = None,
-    source: Literal["candidate", "correction"] = "candidate",
 ) -> None:
+    # Writing a field we already hold is a correction: the old value stays in history.
+    source: Literal["candidate", "correction"] = "correction" if current in fields else "candidate"
     item = FieldValue(value=value, status=status, raw=raw, note=note)
     fields[current] = item
     plan.writes.append(FieldWrite(field=current, value=item, source=source, outcome=outcome))
