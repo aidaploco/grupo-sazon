@@ -46,7 +46,7 @@ from sazon_screening.settings import get_settings
 HAIKU, SONNET = "claude-haiku-5-5", "claude-sonnet-5-5"
 PRICE = {HAIKU: (0.10, 0.50, 0.01), SONNET: (2.00, 10.00, 0.10)}  # in, out, cache read per MTok
 CACHE_WRITE_MULT = 1.25  # assumed: the standard 5-minute write premium
-MAX_TURNS = 20
+MAX_TURNS = 16
 ARMS = ("compose", "loopA", "loopC")
 
 
@@ -263,6 +263,8 @@ def run_conversation(
         for k, v in a.usage.items():
             totals[k] += v
     row = {
+        "conversation_id": str(conversation_id),
+        "stored": {f.value: v for f, v in stored.items()},
         "arm": arm,
         "persona": persona.name,
         "i": i,

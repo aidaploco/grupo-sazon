@@ -58,7 +58,13 @@ _VEHICLE = (
     r"\b(moto|motocicleta|scooter|coche|auto|carro|car|motorcycle|motorbike|bike|bici|"
     r"bicicleta|furgoneta|van)\b"
 )
-_NEGATION = r"\b(no|sin|nunca|never|dont|do not|havent|have not|not|nope|nel)\b"
+_NEGATION = (
+    r"(^(no|nope|nel|nunca)\b"
+    r"|\bno (tengo|tiene|lo tengo|poseo|cuento|dispongo|he tenido|he sacado)\b"
+    r"|\bsin (carnet|carne|licencia|permiso|papeles)\b"
+    r"|\bno (licence|license|carnet|licencia|permiso)\b"
+    r"|\b(dont|do not|havent|have not|never) (have|had|got)\b)"
+)  # "sin problema" or "no hay problema" is not a negation of the licence
 _AFFIRMATIVE = (
     r"\b(si|yes|yeah|yep|sip|tengo|claro|por supuesto|of course|i have|have one|vigente|valid)\b"
 )
@@ -128,9 +134,21 @@ _PART = r"(medio tiempo|media jornada|part ?time|parcial|half ?time)"
 _WEEKEND = r"(fin(es)? de semana|findes?|weekends?|sabados?|domingos?|saturdays?|sundays?)"
 
 
+_NEG_LEAD = (
+    r"(?:no|not|ni|sin|nunca)\s+"
+    r"(?:(?:puedo|trabajo|quiero|prefiero|can|want to|work)\s+)?"
+    r"(?:(?:por|en|on|in)\s+)?(?:(?:los|las|el|la|the|a)\s+)?"
+)
+
+
+def _present(marker: str, n: str) -> bool:
+    """The marker appears and is not negated ("no tiempo completo", "not weekends")."""
+    return _has(marker, re.sub(rf"\b{_NEG_LEAD}(?:{marker})", " ", n))
+
+
 def availability(raw: str) -> Result:
     n = normalise(raw)
-    full, part, weekend = _has(_FULL, n), _has(_PART, n), _has(_WEEKEND, n)
+    full, part, weekend = _present(_FULL, n), _present(_PART, n), _present(_WEEKEND, n)
     if (full and part) or not (full or part or weekend):
         return Result(Outcome.AMBIGUOUS_AVAILABILITY)
     found: list[JsonValue] = [
@@ -155,7 +173,7 @@ def schedule(raw: str) -> Result:
     n = normalise(raw)
     if _has(_FLEXIBLE, n):
         return Result(Outcome.OK, "flexible")
-    hits = [name for name, pattern in _PERIODS.items() if _has(pattern, n)]
+    hits = [name for name, pattern in _PERIODS.items() if _present(pattern, n)]
     if len(hits) == 1:
         return Result(Outcome.OK, hits[0])
     # Two periods is not "flexible": the field holds one value, so we ask which.

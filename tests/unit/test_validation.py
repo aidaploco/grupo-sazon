@@ -37,6 +37,14 @@ def test_normalise_strips_accents_case_and_punctuation():
         ("No tengo", Outcome.LICENCE_NO, False),
         ("sin carnet", Outcome.LICENCE_NO, False),
         ("I don't have a licence", Outcome.LICENCE_NO, False),
+        (
+            "Sí, tengo carnet de conducir, sin problema, no hay ningún problema con eso",
+            Outcome.OK,
+            True,
+        ),
+        ("sí claro, no te preocupes, lo tengo desde hace años", Outcome.OK, True),
+        ("Yes I do, no problem at all", Outcome.OK, True),
+        ("no, no tengo", Outcome.LICENCE_NO, False),
         ("Tengo moto pero no carnet", Outcome.AMBIGUOUS_LICENCE, None),
         ("I have a motorbike but no licence", Outcome.AMBIGUOUS_LICENCE, None),
         ("lo estoy sacando", Outcome.LICENCE_IN_PROCESS, None),
@@ -126,7 +134,22 @@ def test_availability(raw, value):
     assert (result.outcome, result.value) == (Outcome.OK, value)
 
 
-@pytest.mark.parametrize("raw", ["", "cuando pueda", "full time o part time", "ok"])
+@pytest.mark.parametrize(
+    ("raw", "value"),
+    [
+        ("sobre todo los fines de semana, no tiempo completo", ["weekends"]),
+        ("medio tiempo, no los fines de semana", ["part_time"]),
+        ("full time, not weekends", ["full_time"]),
+    ],
+)
+def test_availability_ignores_what_the_candidate_rules_out(raw, value):
+    result = availability(raw)
+    assert (result.outcome, result.value) == (Outcome.OK, value)
+
+
+@pytest.mark.parametrize(
+    "raw", ["", "cuando pueda", "full time o part time", "ok", "no puedo fines de semana"]
+)
 def test_availability_ambiguous(raw):
     assert availability(raw).outcome is Outcome.AMBIGUOUS_AVAILABILITY
 
@@ -146,6 +169,11 @@ def test_availability_ambiguous(raw):
 def test_schedule(raw, value):
     result = schedule(raw)
     assert (result.outcome, result.value) == (Outcome.OK, value)
+
+
+def test_schedule_ignores_the_period_the_candidate_rules_out():
+    assert schedule("mejor por la tarde, no por la mañana").value == "afternoon"
+    assert schedule("evenings, not mornings").value == "evening"
 
 
 @pytest.mark.parametrize("raw", ["mañana y tarde", "morning or evening", "", "no sé"])
