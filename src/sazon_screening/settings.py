@@ -11,6 +11,9 @@ class Settings(BaseSettings):
 
     database_url: str
     anthropic_api_key: SecretStr | None = None
+    # Pinned on purpose: a model id that moves under us changes behaviour silently.
+    # Verified against the Claude API model list on 2026-11-24.
+    llm_model: str = "claude-haiku-5-5"
     log_level: str = "INFO"
 
 
