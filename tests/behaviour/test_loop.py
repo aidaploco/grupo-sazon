@@ -256,7 +256,7 @@ def test_after_a_resolved_confirmation_a_stray_city_save_cannot_restart_it(chat)
     chat.say("sí", [save(Field.LICENCE, "sí")], reply("¿Dónde vives?", "city"))
     chat.say("Lima", [save(Field.CITY, "Lima")], reply("Ah.", "city"))
     chat.say(
-        "sí, ahí vivo",
+        "sí, vivo en Lima",
         [
             ("save_answer", {"field": "city", "said": "Lima"}),  # refused: resolve first
             ("resolve_confirmation", {"answer": "yes"}),
@@ -412,3 +412,25 @@ def test_a_confirmation_that_restates_answers_still_qualifies_in_the_same_messag
     )
     assert result.state is State.QUALIFIED
     assert "If they are confirming the read-back" in chat.loop.results[-1][0]
+
+
+def test_a_value_the_candidate_never_wrote_cannot_be_saved(chat):
+    # Seen with the real model: a name saved as "placeholder" to keep the flow moving, and the
+    # candidate was then qualified as "Placeholder".
+    result = chat.say(
+        "puedo empezar en 3 dias",
+        [save(Field.NAME, "placeholder")],
+        reply("¿Cuál es tu nombre completo?", "licence"),
+    )
+    assert chat.loop.results[-1][0].startswith("error: that is not what the candidate wrote")
+    assert Field.NAME not in chat.record.fields
+    assert result.state is State.IN_PROGRESS
+
+
+def test_the_words_of_a_saved_answer_may_come_from_anywhere_in_the_message(chat):
+    chat.say(
+        "me llamo Pablo Ortega y tengo carnet",
+        [save(Field.NAME, "Pablo Ortega"), save(Field.LICENCE, "tengo carnet")],
+        reply("¿Dónde vives?", "city"),
+    )
+    assert chat.values()[Field.NAME] == "Pablo Ortega"

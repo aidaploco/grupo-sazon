@@ -49,7 +49,7 @@ def _has(pattern: str, text: str) -> bool:
 
 _IN_PROCESS = (
     r"\b(tramite|tramitando|sacando|sacandome|in process|getting (it|one|my)|applying for|"
-    r"learner|extranjer\w*|otro pais|foreign|abroad)\b"
+    r"sacarme|sacar|learner|extranjer\w*|otro pais|foreign|abroad)\b"
 )
 _UNSURE = (
     r"\b(no se|no estoy seguro|no estoy segura|not sure|dont know|no idea|quizas|maybe|tal vez)\b"
@@ -59,21 +59,20 @@ _VEHICLE = (
     r"bicicleta|furgoneta|van)\b"
 )
 _NEGATION = (
-    r"(^(no|nope|nel|nunca)\b"
-    r"|\bno (tengo|tiene|lo tengo|poseo|cuento|dispongo|he tenido|he sacado)\b"
+    r"(\bno (tengo|tiene|lo tengo|poseo|cuento|dispongo|he tenido|he sacado)\b"
     r"|\bsin (carnet|carne|licencia|permiso|papeles)\b"
     r"|\bno (licence|license|carnet|licencia|permiso)\b"
     r"|\b(dont|do not|havent|have not|never) (have|had|got)\b)"
 )  # "sin problema" or "no hay problema" is not a negation of the licence
+# A plain "no" only answers the question when it opens the whole answer ("no, no tengo").
+_OPENING_NO = r"^(no|nope|nel|nunca)\b"
 _AFFIRMATIVE = (
     r"\b(si|yes|yeah|yep|sip|tengo|claro|por supuesto|of course|i have|have one|vigente|valid)\b"
 )
 
 
-_AFFIRMS_LICENCE = re.compile(
-    r"\b(tengo|tiene|poseo|have|got|hold)\b.*\b(carnet|carne|licencia|permiso|licence|license)\b"
-)
-_CLAUSE_BREAK = re.compile(r"[.;,!?]| pero | but | aunque | y | and ")
+_AFFIRMS_LICENCE = re.compile(r"\b(carnet|carne|licencia|permiso|licence|license)\b")
+_CLAUSE_BREAK = re.compile(r"[.;,!?]| pero | but | aunque | y | and ", re.IGNORECASE)
 
 
 def licence(raw: str) -> Result:
@@ -84,9 +83,14 @@ def licence(raw: str) -> Result:
         return Result(Outcome.UNREADABLE_LICENCE)
     # Clause by clause: "sí, tengo carnet, pero no tengo moto" says yes about the licence and
     # no about a vehicle, and must not be read as a refusal or as ambiguous.
-    clauses = [c.strip() for c in _CLAUSE_BREAK.split(n) if c.strip()]
-    negated = [c for c in clauses if _has(_NEGATION, c)]
-    affirms = any(_AFFIRMS_LICENCE.search(c) and not _has(_NEGATION, c) for c in clauses)
+    # Split before normalising, which would strip the commas and full stops that separate them.
+    clauses = [normalise(c) for c in _CLAUSE_BREAK.split(raw.lower()) if c and c.strip()]
+
+    def denies(index: int, clause: str) -> bool:
+        return _has(_NEGATION, clause) or (index == 0 and _has(_OPENING_NO, clause))
+
+    negated = [c for i, c in enumerate(clauses) if denies(i, c)]
+    affirms = any(_AFFIRMS_LICENCE.search(c) and not denies(i, c) for i, c in enumerate(clauses))
     licence_denied = any(not _has(_VEHICLE, c) for c in negated)
     if affirms and not licence_denied:
         return Result(Outcome.OK, True)
@@ -214,7 +218,8 @@ _NUMBER_WORDS = {
 }  # fmt: skip
 _NO_EXPERIENCE = (
     r"\b(ninguna|ninguno|nada|none|never|nunca|sin experiencia|no experience|"
-    r"primera vez|first time)\b"
+    r"no tengo experiencia|no tengo ninguna|no he (trabajado|repartido|hecho)|"
+    r"never (worked|done)|primera vez|first time)\b"
 )
 
 
@@ -297,8 +302,6 @@ def _parse_date(n: str, today: date) -> date | None:
     """A date from a normalised phrase, or None. May return a past date."""
     if _has(_PAST, n):
         return today - timedelta(days=1)
-    if _has(_NOW, n):
-        return today
     if _has(_NEXT_WEEK, n):
         return _next_weekday(today, 0)
     if _has(_NEXT_MONTH, n):
@@ -321,6 +324,9 @@ def _parse_date(n: str, today: date) -> date | None:
     # Last, because "el lunes por la mañana" contains "mañana" but means Monday.
     if _has(_TOMORROW, n):
         return today + timedelta(days=1)
+    # Last of all: "ya el viernes" means Friday, so "ya" only counts when nothing else is named.
+    if _has(_NOW, n):
+        return today
     return None
 
 

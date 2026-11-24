@@ -43,7 +43,7 @@ from sazon_screening.core.turn import (
     _resolve_confirmation,  # pyright: ignore[reportPrivateUsage]
     _today,  # pyright: ignore[reportPrivateUsage]
 )
-from sazon_screening.core.validation import validate
+from sazon_screening.core.validation import normalise, validate
 
 MAX_ROUNDS = 4
 # A last resort against an endless read-back, not a policy: the model is expected to settle a
@@ -201,6 +201,7 @@ class _Run:
     plan: _Plan
     fields: dict[Field, FieldValue]
     today: date
+    text: str = ""  # the candidate's message, normalised: what a saved answer must come from
     saved: set[Field] = field(default_factory=set)  # one save per field per message
     resolved: bool = False
     readback_counted: bool = False  # a failed read-back counts once per message, however many calls
@@ -252,6 +253,12 @@ def _describe(run: _Run, outcome: Outcome | None = None) -> str:
     return "ok."
 
 
+def _grounded(said: str, message_normalised: str) -> bool:
+    """Every word of a saved answer must appear in the candidate's latest message."""
+    words = re.findall(r"[a-z0-9]{3,}", normalise(said))
+    return all(w in message_normalised for w in words)
+
+
 def _save_answer(run: _Run, args: dict[str, Any]) -> str:
     plan, fields = run.plan, run.fields
     if plan.new_state is not None:
@@ -261,6 +268,13 @@ def _save_answer(run: _Run, args: dict[str, Any]) -> str:
     except ValueError:
         return "error: unknown field"
     said = str(args.get("said", ""))
+    if not _grounded(said, run.text):
+        # The model invented a value to move the conversation along (seen: a name saved as
+        # "placeholder"). Only what the candidate actually wrote can be saved.
+        return (
+            "error: that is not what the candidate wrote in their latest message. Pass their own "
+            "words from that message; if they did not answer, do not save anything and ask."
+        )
     # What is pending is read from the plan, not the record: an earlier call in this same
     # message may already have resolved it.
     kind, _, value = (plan.pending_outcome or "").partition(":")
@@ -366,7 +380,7 @@ def run_loop_turn(
     fields = dict(record.fields)
     plan.pending_field = record.pending_field
     plan.pending_outcome = record.pending_outcome  # stays pending until the model resolves it
-    run = _Run(record, plan, fields, _today(record, deps.clock))
+    run = _Run(record, plan, fields, _today(record, deps.clock), text=normalise(text))
 
     history = [
         HistoryItem(role="candidate" if m.direction == "in" else "agent", text=m.body)

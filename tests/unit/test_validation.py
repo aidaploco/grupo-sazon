@@ -46,6 +46,8 @@ def test_normalise_strips_accents_case_and_punctuation():
         ("Yes I do, no problem at all", Outcome.OK, True),
         ("no, no tengo", Outcome.LICENCE_NO, False),
         ("Sí, tengo carnet de conducir, pero no tengo moto, solo bici", Outcome.OK, True),
+        ("Sí, carnet B vigente, licencia de coche, no tengo moto", Outcome.OK, True),
+        ("quiero sacarme el carnet", Outcome.LICENCE_IN_PROCESS, None),
         ("Sí, tengo carnet B de coche, vigente. Y el de moto no lo tengo", Outcome.OK, True),
         ("tengo carnet pero no tengo coche propio", Outcome.OK, True),
         ("no tengo carnet pero tengo moto", Outcome.AMBIGUOUS_LICENCE, None),
@@ -226,6 +228,7 @@ def test_experience_years_invalid(raw):
         ("glovo y rappi", "Glovo, Rappi"),
         ("ninguna", None),
         ("no", None),
+        ("No tengo experiencia en apps tipo Uber Eats o Rappi.", None),
     ],
 )
 def test_experience_platform_known_or_none(raw, value):
@@ -263,6 +266,8 @@ def test_unknown_platform_is_kept_as_other():
         ("1 de diciembre", "2026-12-01"),
         ("december 1st", "2026-12-01"),
         ("el 5 de enero", "2027-01-05"),
+        ("puedo empezar ya el viernes", "2026-11-27"),
+        ("ya mañana", "2026-11-25"),
     ],
 )
 def test_start_date(raw, iso):
