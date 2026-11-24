@@ -35,6 +35,11 @@ src = ["src", "tests"]
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM"]
 
+# Candidate-facing text and prompts are read as prose; their length limit is tested.
+[tool.ruff.lint.per-file-ignores]
+"src/sazon_screening/core/lines.py" = ["E501"]
+"src/sazon_screening/core/prompts.py" = ["E501"]
+
 [tool.pyright]
 include = ["src", "tests"]
 pythonVersion = "3.13"
