@@ -118,7 +118,10 @@ class ConversationRecord(_Strict):
     ended_at: datetime | None = None
 
 
-class MessageRecord(_Strict):
+class MessageRecord(BaseModel):
+    # A view of a database row, so columns it does not model are ignored.
+    model_config = ConfigDict(extra="ignore")
+
     id: UUID
     direction: Literal["in", "out"]
     turn: int
@@ -131,6 +134,7 @@ class MessageRecord(_Strict):
 
 class InboundResult(_Strict):
     message_id: UUID
+    turn: int
     duplicate: bool
     processed: bool
     created_at: datetime
