@@ -1,9 +1,12 @@
+from datetime import timedelta
+
 import pytest
 
 from sazon_screening.core.lines import LINES
 from sazon_screening.core.models import READBACK, Field, FieldStatus
 from sazon_screening.core.states import State
 from sazon_screening.core.summary import build_summary
+from sazon_screening.core.turn import handle_turn
 from tests.behaviour.chat import Chat
 
 ES = LINES["es"]
@@ -410,3 +413,20 @@ def test_a_restated_answer_with_a_real_change_is_still_a_correction(chat):
     )
     assert chat.values()[Field.CITY] == "Valencia"
     assert result.state is State.IN_PROGRESS and "Repasemos" in (result.reply or "")
+
+
+def test_a_duplicate_of_a_turn_that_is_still_running_does_nothing(chat):
+    first = chat.store.record_inbound(chat.id, "console", "slow-1", "sí")  # arrived, not processed
+    chat.clock.set(first.created_at + timedelta(seconds=10))
+    result = handle_turn(chat.deps, chat.id, "sí", "slow-1")
+    assert result.duplicate and result.reply is None
+    assert chat.record.consented_at is None  # nothing ran twice, nothing was skipped
+
+
+def test_a_duplicate_left_unprocessed_for_over_a_minute_is_processed_now(chat):
+    # The first delivery crashed mid-turn; the redelivery must not be lost.
+    first = chat.store.record_inbound(chat.id, "console", "crashed-1", "sí")
+    chat.clock.set(first.created_at + timedelta(seconds=120))
+    result = handle_turn(chat.deps, chat.id, "sí", "crashed-1")
+    assert not result.duplicate and result.reply == ES["ask_licence"]
+    assert chat.record.consented_at is not None

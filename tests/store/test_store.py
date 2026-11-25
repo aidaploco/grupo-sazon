@@ -259,3 +259,17 @@ def test_two_outbound_messages_with_no_inbound_do_not_collide(store):
     assert one
     store.commit_turn(_commit(one, outbound=_out(record, "nudge:1", body="seguimos?")))
     assert [m.body for m in store.recent_messages(record.id)] == ["hola", "seguimos?"]
+
+
+def test_a_write_that_expects_the_wrong_state_is_refused_even_with_the_right_version(store):
+    # The version check usually covers this, but a caller with a stale idea of the state and a
+    # current version must still be stopped: the state is part of what the write is conditional on.
+    record = store.create_conversation(channel="console", market="es")  # state new, version 0
+    wrong = store.commit_turn(
+        _commit(
+            record, expected_state=State.IN_PROGRESS, field_writes=[_write(Field.CITY, "Madrid")]
+        )
+    )
+    assert not wrong.ok
+    after = store.get_conversation(record.id)
+    assert (after.state, after.version, after.fields) == (State.NEW, 0, {})

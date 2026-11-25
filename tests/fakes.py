@@ -21,6 +21,9 @@ class FakeClock:
     def now(self) -> datetime:
         return self._now
 
+    def set(self, moment: datetime) -> None:
+        self._now = moment
+
 
 def update(
     *proposed: tuple[Field, str], language: Lang = "es", confidence: Confidence = "high"
