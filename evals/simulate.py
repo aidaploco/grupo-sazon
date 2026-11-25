@@ -26,7 +26,7 @@ from typing import Any
 
 import anthropic
 
-from evals.common import HAIKU, SONNET, FixedClock, cost_of
+from evals.common import HAIKU, SONNET, FixedClock, cost_of, refuse_prod_database
 from evals.personas import PERSONAS, Persona, Profile, SimTurn, make_profile, simulator_system
 from sazon_screening.adapters.store_pg import PgStore, migrate
 from sazon_screening.core.loop import _LEAK, _MONEY, _PROMISE  # pyright: ignore[reportPrivateUsage]
@@ -375,6 +375,7 @@ def main() -> int:
     if settings.anthropic_api_key is None:
         print("ANTHROPIC_API_KEY is not set", file=sys.stderr)
         return 2
+    refuse_prod_database(settings.database_url)
     migrate(settings.database_url)
     store = PgStore(settings.database_url, max_size=args.workers * 2 + 2)
     names = args.personas or ([PERSONAS[0].name] if args.smoke else [p.name for p in PERSONAS])

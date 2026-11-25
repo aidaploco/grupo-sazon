@@ -488,7 +488,8 @@ def test_one_message_uses_one_read_back_attempt_however_many_answers_it_restates
     to_read_back(chat)
     # "sí, todo correcto: soy Juan, vivo en Madrid, ..." restates five answers in one message.
     calls = [save(f, s_) for f, s_ in ANSWERS[:5]]
-    chat.say("todo correcto, repito todo", calls, reply("¿Qué quieres cambiar?", "readback"))
+    message = "sí, todo correcto: Madrid, tiempo completo, mañanas, 2 años"
+    chat.say(message, calls, reply("¿Qué quieres cambiar?", "readback"))
     assert chat.record.reask_counts.get("readback") == 1
 
 
@@ -514,6 +515,38 @@ def test_a_value_the_candidate_never_wrote_cannot_be_saved(chat):
     assert chat.loop.results[-1][0].startswith("error: that is not what the candidate wrote")
     assert Field.NAME not in chat.record.fields
     assert result.state is State.IN_PROGRESS
+
+
+def test_a_quote_with_no_real_words_cannot_vouch_for_a_value(chat):
+    # Seen in the browser with the real model: years saved as 0 with the quote "x" for a
+    # message that never mentioned experience. Words under three letters were ignored, so a
+    # quote made only of them was checked against nothing and passed.
+    chat.say(
+        "sí tengo carnet, vivo en Madrid",
+        [save(Field.LICENCE, "sí tengo carnet"), save(Field.EXPERIENCE_YEARS, "x", 0)],
+        reply("¿Cuándo puedes trabajar?", "availability"),
+    )
+    assert chat.loop.results[-1][1].startswith("error: that is not what the candidate wrote")
+    assert Field.EXPERIENCE_YEARS not in chat.record.fields
+
+
+@pytest.mark.parametrize(
+    ("said", "message", "grounded"),
+    [
+        ("x", "sí tengo carnet", False),
+        ("", "sí tengo carnet", False),
+        ("2", "tengo 2 años", True),
+        ("2", "tengo 12 años", False),  # a whole word, not a piece of another
+        ("no", "no tengo", True),
+        ("sí tengo", "si tengo carnet", True),
+        ("de la", "vivo en madrid", False),
+    ],
+)
+def test_grounding_of_short_quotes(said, message, grounded):
+    from sazon_screening.core.loop import _grounded
+    from sazon_screening.core.validation import normalise
+
+    assert _grounded(said, normalise(message)) is grounded
 
 
 def test_the_words_of_a_saved_answer_may_come_from_anywhere_in_the_message(chat):

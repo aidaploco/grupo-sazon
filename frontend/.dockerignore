@@ -1,0 +1,5 @@
+# Host-built modules include native binaries for the host's OS; the image installs its own.
+node_modules
+.next
+*.tsbuildinfo
+Dockerfile

@@ -101,7 +101,7 @@ A review of the test suite by mutation testing (breaking the code on purpose in 
 
 ```bash
 docker compose up -d db
-export DATABASE_URL=postgresql://sazon:sazon@localhost:5434/sazon   # and ANTHROPIC_API_KEY in .env
+export DATABASE_URL=postgresql://sazon:sazon@localhost:5434/sazon_dev   # and ANTHROPIC_API_KEY in .env
 uv run python -m evals.probe_speed                                    # about $0.25
 uv run python -m evals.simulate --smoke                               # about $0.15
 uv run python -m evals.simulate --convs 5 --max-usd 3                 # about $2.60

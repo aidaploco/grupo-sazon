@@ -6,6 +6,7 @@ while the model is called; if someone else moved first, the update matches zero 
 and the caller reruns the turn instead of overwriting their work.
 """
 
+import json
 from importlib import resources
 from typing import Any, Literal, LiteralString, cast
 from uuid import UUID
@@ -53,6 +54,11 @@ def migrate(database_url: str) -> list[str]:
 
 def _json(value: Any) -> Jsonb:
     return Jsonb(value)
+
+
+def _dumps(value: Any) -> str:
+    # A trace is diagnostics: an odd value in it must never fail the turn it describes.
+    return json.dumps(value, default=str)
 
 
 class PgStore:
@@ -248,9 +254,70 @@ class PgStore:
                         commit.outbound.language,
                     ),
                 )
+            if commit.trace is not None and commit.inbound_message_id is not None:
+                conn.execute(
+                    "INSERT INTO turn_traces (conversation_id, message_id, turn, trace) "
+                    "VALUES (%s, %s, (SELECT turn FROM messages WHERE id = %s), %s)",
+                    (
+                        commit.conversation_id,
+                        commit.inbound_message_id,
+                        commit.inbound_message_id,
+                        Jsonb(commit.trace, dumps=_dumps),
+                    ),
+                )
             if commit.inbound_message_id is not None:
                 conn.execute(
                     "UPDATE messages SET processed_at = now() WHERE id = %s",
                     (commit.inbound_message_id,),
                 )
         return CommitResult(ok=True, record=ConversationRecord.model_validate(row))
+
+    # --- read side, for the web views (not part of the core Store protocol) --------------
+
+    def list_conversations(
+        self, state: str | None = None, limit: int = 200
+    ) -> list[ConversationRecord]:
+        with self._pool.connection() as conn:
+            rows = conn.execute(
+                "SELECT * FROM conversations WHERE (%s::text IS NULL OR state = %s) "
+                "ORDER BY started_at DESC LIMIT %s",
+                (state, state, limit),
+            ).fetchall()
+        return [ConversationRecord.model_validate(r) for r in rows]
+
+    def state_counts(self) -> dict[str, int]:
+        with self._pool.connection() as conn:
+            rows = conn.execute("SELECT state, count(*) AS n FROM conversations GROUP BY state")
+            return {r["state"]: r["n"] for r in rows.fetchall()}
+
+    def all_messages(self, conversation_id: UUID) -> list[MessageRecord]:
+        with self._pool.connection() as conn:
+            rows = conn.execute(
+                "SELECT * FROM messages WHERE conversation_id = %s ORDER BY created_at, id",
+                (conversation_id,),
+            ).fetchall()
+        return [MessageRecord.model_validate(r) for r in rows]
+
+    def transitions(self, conversation_id: UUID) -> list[dict[str, Any]]:
+        with self._pool.connection() as conn:
+            return conn.execute(
+                "SELECT from_state, to_state, trigger, actor, at FROM transitions "
+                "WHERE conversation_id = %s ORDER BY id",
+                (conversation_id,),
+            ).fetchall()
+
+    def field_history(self, conversation_id: UUID) -> list[dict[str, Any]]:
+        with self._pool.connection() as conn:
+            return conn.execute(
+                "SELECT field, value, status, source, outcome, at FROM field_history "
+                "WHERE conversation_id = %s ORDER BY id",
+                (conversation_id,),
+            ).fetchall()
+
+    def traces(self, conversation_id: UUID) -> list[dict[str, Any]]:
+        with self._pool.connection() as conn:
+            return conn.execute(
+                "SELECT turn, message_id, trace, created_at FROM turn_traces "
+                "WHERE conversation_id = %s ORDER BY turn, id",
+                (conversation_id,),
+            ).fetchall()

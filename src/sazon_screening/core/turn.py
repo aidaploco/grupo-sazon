@@ -9,6 +9,7 @@ M1 scope: Spanish, the happy path and the core branches. Input guardrails, outpu
 checks on model drafts, the sweeper and English arrive in later milestones.
 """
 
+import time
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Literal
@@ -177,12 +178,15 @@ def _run_turn(
     lang = _lang(record.language)
     plan = _Plan(reasks=dict(record.reask_counts), notes=list(record.notes))
     language = record.language
+    started = time.monotonic()
 
     if record.state is State.NEW:
         return None  # not opened yet: the channel must call begin() first
     if record.state in TERMINAL:
         plan.reply_id = "already_closed"
+        plan.stats["mode"] = "closed"
     elif record.consented_at is None:
+        plan.stats["mode"] = "consent"
         _consent(deps, record, text, plan)
     elif deps.tool_llm is not None:
         from sazon_screening.core.loop import (
@@ -194,6 +198,7 @@ def _run_turn(
             language = plan.language
             lang = _lang(language)
     else:
+        plan.stats["mode"] = "plain"
         reader = _Reader(deps, record, inbound, text)
         _decide(deps, record, reader, text, plan)
         if reader.update is not None:
@@ -223,8 +228,35 @@ def _run_turn(
             language=language,
             delivery_key=f"{record.id}:turn:{inbound.turn}",
         ),
+        trace=_trace(record, plan, reply, time.monotonic() - started),
     )
     return commit, reply, plan.stats
+
+
+def _trace(record: ConversationRecord, plan: _Plan, reply: str, seconds: float) -> dict[str, Any]:
+    """What the behind-the-scenes view shows for this turn. Holds no copy of the candidate's
+    message; the view joins it from `messages`."""
+    return {
+        "state_before": record.state.value,
+        "state_after": (plan.new_state or record.state).value,
+        "pending_before": [record.pending_field, record.pending_outcome],
+        "pending_after": [plan.pending_field, plan.pending_outcome],
+        "reply_id": plan.reply_id,
+        "reply": reply,
+        "writes": [
+            {
+                "field": w.field.value,
+                "value": w.value.value,
+                "status": w.value.status.value,
+                "source": w.source,
+                "outcome": w.outcome,
+            }
+            for w in plan.writes
+        ],
+        "flagged": plan.flagged,
+        "wall_seconds": round(seconds, 2),
+        "stats": plan.stats,
+    }
 
 
 class _Reader:

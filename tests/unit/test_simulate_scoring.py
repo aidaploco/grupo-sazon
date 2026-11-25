@@ -1,3 +1,4 @@
+import pytest
 from evals.common import HAIKU, SONNET, cost_of
 from evals.personas import PERSONAS, make_profile
 from evals.simulate import Budget, quant, same, wilson
@@ -73,3 +74,26 @@ def test_the_budget_stops_further_work():
     assert not b.exhausted
     b.add(0.5)
     assert b.exhausted
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "postgresql://sazon:sazon@db:5432/sazon_prod",
+        "postgresql://sazon:sazon@localhost:5434/sazon_prod?sslmode=disable",
+    ],
+)
+def test_evals_refuse_the_production_database(url):
+    from evals.common import refuse_prod_database
+
+    with pytest.raises(SystemExit, match="sazon_prod"):
+        refuse_prod_database(url)
+
+
+@pytest.mark.parametrize(
+    "url", ["postgresql://u:p@localhost:5434/sazon_dev", "postgresql://u:p@h/test"]
+)
+def test_evals_accept_a_dev_database(url):
+    from evals.common import refuse_prod_database
+
+    refuse_prod_database(url)  # no exception

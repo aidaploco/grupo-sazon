@@ -1,0 +1,232 @@
+"""The JSON API, driven through FastAPI's test client with the scripted model and a real Postgres."""
+
+import json
+from uuid import UUID, uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+
+from sazon_screening.core.models import Field
+from sazon_screening.core.ports import LoopOptions
+from sazon_screening.core.turn import Deps
+from sazon_screening.web.app import MAX_MESSAGE_CHARS, create_app
+from tests.behaviour.test_loop import save
+from tests.fakes import FakeClock, ScriptedLLM, ScriptedToolLoop, reply
+
+
+class Site:
+    def __init__(self, store) -> None:
+        self.store = store
+        self.llm = ScriptedLLM()
+        self.loop = ScriptedToolLoop()
+        deps = Deps(store, self.llm, FakeClock(), tool_llm=self.loop, loop_options=LoopOptions())
+        self.client = TestClient(create_app(deps, store))
+
+    def start(self, market: str = "es") -> str:
+        res = self.client.post("/api/conversations", json={"market": market})
+        assert res.status_code == 201
+        return res.json()["id"]
+
+    def say(self, cid: str, text: str, client_id: str | None = None):
+        return self.client.post(
+            f"/api/conversations/{cid}/messages",
+            json={"text": text, "client_id": client_id or uuid4().hex},
+        )
+
+
+@pytest.fixture
+def site(store):
+    return Site(store)
+
+
+def _licence_turn(site: Site, cid: str):
+    site.say(cid, "sí")  # consent, judged in code
+    site.loop.script.append(
+        (
+            [save(Field.LICENCE, "sí, tengo carnet")],
+            reply("¡Genial! ¿En qué ciudad vives?", "city"),
+        )
+    )
+    return site.say(cid, "sí, tengo carnet")
+
+
+def test_starting_a_chat_returns_the_opening(site):
+    res = site.client.post("/api/conversations", json={"market": "mx"})
+    data = res.json()
+    assert res.status_code == 201 and data["state"] == "in_progress" and data["done"] is False
+    assert [m["role"] for m in data["messages"]] == ["agent"]  # the canonical opening
+    again = site.client.get(f"/api/conversations/{data['id']}").json()
+    assert again["messages"][0]["text"] == data["messages"][0]["text"]
+
+
+def test_unknown_market_and_unknown_conversation_are_refused(site):
+    assert site.client.post("/api/conversations", json={"market": "fr"}).status_code == 422
+    assert site.client.get(f"/api/conversations/{uuid4()}").status_code == 404
+    assert site.say(str(uuid4()), "hola").status_code == 404
+    assert site.client.get("/api/conversations/not-a-uuid").status_code == 422
+
+
+def test_a_chat_turn_returns_only_the_reply_state_and_done(site):
+    cid = site.start()
+    res = _licence_turn(site, cid)
+    assert res.json() == {
+        "reply": "¡Genial! ¿En qué ciudad vives?",
+        "done": False,
+        "state": "in_progress",
+    }  # no stats, no trace, nothing about the model
+    chat = site.client.get(f"/api/conversations/{cid}").json()
+    assert set(chat) == {"id", "state", "done", "messages"}
+    assert all(set(m) == {"id", "role", "text", "at"} for m in chat["messages"])
+
+
+def test_the_same_client_id_is_a_retry_and_does_not_run_the_model_twice(site):
+    cid = site.start()
+    site.say(cid, "sí")
+    site.loop.script.append(
+        ([save(Field.LICENCE, "sí, tengo carnet")], reply("¿En qué ciudad vives?", "city"))
+    )
+    first = site.say(cid, "sí, tengo carnet", client_id="retry-me-0001")
+    again = site.say(cid, "sí, tengo carnet", client_id="retry-me-0001")
+    assert first.json()["reply"] == again.json()["reply"] == "¿En qué ciudad vives?"
+    assert site.loop.script == []  # one script entry, consumed once
+
+
+def test_the_same_client_id_in_two_conversations_does_not_collide(site):
+    a, b = site.start(), site.start()
+    ra = site.say(a, "sí", client_id="same-id-000001")
+    rb = site.say(b, "no, gracias", client_id="same-id-000001")
+    assert ra.status_code == rb.status_code == 200
+    assert ra.json()["reply"] != rb.json()["reply"]  # b got its own answer, not a's stored one
+    assert site.store.get_conversation(UUID(b)).consented_at is None
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"text": "   ", "client_id": "abcdefgh1"},
+        {"text": "x" * (MAX_MESSAGE_CHARS + 1), "client_id": "abcdefgh1"},
+        {"text": "hola", "client_id": "bad id!"},
+        {"text": "hola"},
+        {"text": "hola", "client_id": "abcdefgh1", "extra": 1},
+    ],
+)
+def test_bad_messages_are_refused_before_the_agent_sees_them(site, payload):
+    cid = site.start()
+    res = site.client.post(f"/api/conversations/{cid}/messages", json=payload)
+    assert res.status_code == 422
+    assert site.store.all_messages(UUID(cid))[-1].direction == "out"  # only the opening
+
+
+def test_every_response_carries_a_request_id(site):
+    res = site.client.get("/api/health")
+    assert len(res.headers["x-request-id"]) >= 8
+    mine = site.client.get("/api/health", headers={"x-request-id": "abcdef123456"})
+    assert mine.headers["x-request-id"] == "abcdef123456"
+    hostile = site.client.get("/api/health", headers={"x-request-id": "a b\r\nc"})
+    assert hostile.headers["x-request-id"] != "a b\r\nc"
+
+
+def test_a_closed_conversation_reports_done(site):
+    cid = site.start()
+    site.say(cid, "sí")
+    site.loop.script.append(([save(Field.LICENCE, "no tengo carnet")], reply("Entiendo.", None)))
+    res = site.say(cid, "no tengo carnet")
+    assert res.json()["done"] is True and res.json()["state"] == "disqualified"
+    again = site.say(cid, "espera")
+    assert again.json()["done"] is True
+    assert site.client.get(f"/api/conversations/{cid}").json()["done"] is True
+
+
+# --- the behind-the-scenes record ---------------------------------------------
+
+
+def _trace(site: Site, cid: str) -> dict:
+    return site.client.get(f"/api/recruiter/conversations/{cid}/trace").json()
+
+
+def test_a_trace_is_stored_with_each_turn_including_consent(site):
+    cid = site.start()
+    _licence_turn(site, cid)
+    traces = site.store.traces(UUID(cid))
+    assert [t["turn"] for t in traces] == [1, 2]
+    consent, loop = traces[0]["trace"], traces[1]["trace"]
+    assert consent["stats"]["mode"] == "consent"
+    assert loop["stats"]["mode"] == "loop"
+    assert loop["state_before"] == loop["state_after"] == "in_progress"
+    assert loop["pending_before"][0] == "licence" and loop["pending_after"][0] == "city"
+    assert loop["writes"][0]["field"] == "licence" and loop["writes"][0]["value"] is True
+    name, args, result = loop["stats"]["tool_calls"][0]
+    assert name == "save_answer" and args["field"] == "licence" and "accepted" in result
+    assert loop["stats"]["reply_source"] == "model"
+    assert traces[1]["message_id"] is not None
+
+
+def test_the_trace_endpoint_joins_the_candidates_words_and_the_current_state(site):
+    cid = site.start()
+    _licence_turn(site, cid)
+    data = _trace(site, cid)
+    assert data["pending_field"] == "city" and data["conversation"]["state"] == "in_progress"
+    assert [t["turn"] for t in data["turns"]] == [1, 2]
+    second = data["turns"][1]
+    assert second["candidate"] == "sí, tengo carnet"
+    assert second["reply"] == "¡Genial! ¿En qué ciudad vives?"
+    assert second["stats"]["tool_calls"][0][0] == "save_answer"
+    assert second["wall_seconds"] >= 0
+
+
+def test_a_fixed_line_records_why_it_replaced_the_model(site):
+    cid = site.start()
+    site.say(cid, "sí")
+    site.loop.script.append(([], reply("¡Te garantizo el trabajo!", "licence")))
+    site.say(cid, "hola")
+    last = _trace(site, cid)["turns"][-1]
+    assert last["stats"]["reply_source"].startswith("canonical:gate")
+    assert "garantizo" not in last["reply"]  # the promise never went out
+
+
+def test_the_trace_json_is_plain_data(site):
+    cid = site.start()
+    _licence_turn(site, cid)
+    json.dumps(site.store.traces(UUID(cid))[1]["trace"])
+
+
+# --- recruiter endpoints --------------------------------------------------------
+
+
+def test_recruiter_list_filters_by_state_and_rejects_unknown_states(site):
+    a, b = site.start(), site.start()
+    site.say(b, "sí")
+    site.loop.script.append(([save(Field.LICENCE, "no tengo carnet")], reply("Entiendo.", None)))
+    site.say(b, "no tengo carnet")
+    everything = site.client.get("/api/recruiter/conversations").json()
+    assert {i["id"] for i in everything["items"]} == {a, b}
+    assert everything["counts"] == {"in_progress": 1, "disqualified": 1}
+    only = site.client.get("/api/recruiter/conversations?state=disqualified").json()
+    assert [i["id"] for i in only["items"]] == [b]
+    assert only["items"][0]["reason"] == "no_licence"
+    assert site.client.get("/api/recruiter/conversations?state=banana").status_code == 400
+
+
+def test_recruiter_detail_has_summary_transcript_and_timeline(site):
+    cid = site.start()
+    _licence_turn(site, cid)
+    data = site.client.get(f"/api/recruiter/conversations/{cid}").json()
+    assert data["summary"]["fields"]["Driver's licence"] == "Yes"
+    assert "City was not collected" in data["summary"]["open_points"]
+    assert [m["role"] for m in data["messages"]][-2:] == ["candidate", "agent"]
+    texts = [e["text"] for e in data["timeline"]]
+    assert any("new → in_progress" in t for t in texts) and any("licence" in t for t in texts)
+    assert site.client.get(f"/api/recruiter/conversations/{uuid4()}").status_code == 404
+
+
+def test_candidate_words_come_back_as_data_not_markup(site):
+    # The API returns text as JSON strings; the frontend renders them as text. This pins that
+    # the API never rewrites or wraps them in markup of its own.
+    cid = site.start()
+    attack = "<script>alert(1)</script>"
+    site.say(cid, "sí")
+    site.loop.script.append(([], reply("¿Tienes carnet?", "licence")))
+    site.say(cid, attack)
+    chat = site.client.get(f"/api/conversations/{cid}").json()
+    assert chat["messages"][-2]["text"] == attack
+    assert _trace(site, cid)["turns"][-1]["candidate"] == attack
