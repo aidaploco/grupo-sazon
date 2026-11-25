@@ -128,7 +128,8 @@ def _show(field: Field, item: FieldValue) -> str:
         # A relative phrase ("la semana que viene") is shown beside the date it became, so a
         # candidate who meant something looser can see exactly what was recorded.
         if item.note and item.note.startswith("approximate"):
-            return f"{shown}, aproximada (dijiste: {item.raw}); el día exacto se confirmará después"
+            # Their words lead, so nobody is shown a precision they never claimed.
+            return f"{item.raw} (aprox. {shown}; el día exacto se confirmará después)"
         if item.raw and not re.search(r"\d", item.raw):
             shown += f" (dijiste: {item.raw})"
         return shown

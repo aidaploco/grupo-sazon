@@ -579,7 +579,8 @@ def test_a_null_platform_is_accepted_in_whatever_words_the_candidate_says_none(c
 
 
 def test_a_candidate_who_cannot_give_an_exact_start_date_is_recorded_as_approximate(chat):
-    # Seen five times with simulated candidates: "dije la semana que viene, no el 30 de noviembre".
+    # Seen with simulated candidates: "dije la semana que viene, no el 30 de noviembre", over and
+    # over, while the fixed read-back repeated the same summary six times.
     to_read_back(chat)
     result = chat.say(
         "pon la semana que viene, el día exacto no lo sé",
@@ -588,19 +589,54 @@ def test_a_candidate_who_cannot_give_an_exact_start_date_is_recorded_as_approxim
                 Field.START_DATE, "la semana que viene", value="2026-11-30", certainty="approximate"
             )
         ],
-        reply("Anotado.", None),
+        reply(
+            "Lo dejo como «la semana que viene»; el reclutador confirmará el día. ¿Lo demás está bien?",
+            "readback",
+        ),
     )
     record = chat.record
     assert record.fields[Field.START_DATE].value == "2026-11-30"
     assert record.fields[Field.START_DATE].note.startswith("approximate")
-    assert "aproximada (dijiste: la semana que viene)" in (
-        result.reply or ""
-    )  # the fixed read-back
+    assert "Repasemos" not in (result.reply or "")  # the summary is NOT sent a second time
+    assert result.reply and "el reclutador confirmará el día" in result.reply
+    assert "The read-back is not sent again" in chat.loop.results[-1][0]
     done = chat.say("sí", [("resolve_confirmation", {"answer": "yes"})], reply("Hecho.", None))
     assert done.state is State.QUALIFIED
     from sazon_screening.core.summary import build_summary
 
     assert any("approximate" in p for p in build_summary(chat.record).open_points)
+
+
+def test_when_the_rest_is_right_the_model_can_record_it_as_approximate_and_confirm_at_once(chat):
+    to_read_back(chat)
+    result = chat.say(
+        "pon la semana que viene, lo demás está bien",
+        [
+            save(
+                Field.START_DATE, "la semana que viene", value="2026-11-30", certainty="approximate"
+            ),
+            ("resolve_confirmation", {"answer": "yes"}),
+        ],
+        reply("Hecho.", None),
+    )
+    assert result.state is State.QUALIFIED
+    assert chat.record.fields[Field.START_DATE].note.startswith("approximate")
+
+
+def test_an_approximate_date_outside_the_read_back_just_moves_on(chat):
+    for field, said in ANSWERS[:6]:
+        chat.say(said, [save(field, said)], reply("Siguiente.", "wrong"))
+    chat.say(
+        "no sé el día, la semana que viene",
+        [
+            save(
+                Field.START_DATE, "la semana que viene", value="2026-11-30", certainty="approximate"
+            )
+        ],
+        reply("Perfecto, ¿cuál es tu nombre completo?", "name"),
+    )
+    assert chat.record.fields[Field.START_DATE].note.startswith("approximate")
+    assert chat.record.pending_field == "name"
 
 
 def test_approximate_is_only_for_start_dates_and_needs_a_real_date(chat):
@@ -630,6 +666,8 @@ def test_the_prompt_carries_the_rules_the_runs_showed_the_model_needs():
     for needed in (
         "together in one step",  # batch the saves: fewer rounds, faster
         "ask ONCE roughly which day",  # an exact start day is not required
+        "six at most",  # short `said`: output length is what makes many answers slow
+        "Do not repeat the read-back",  # a settled dispute is not read back again
         "only for a start_date they cannot pin down",
         '"unsure"',
         "asks_field to confirm",

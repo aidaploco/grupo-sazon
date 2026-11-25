@@ -120,5 +120,6 @@ def test_an_approximate_start_date_is_shown_as_approximate_with_the_candidates_w
         Field.NAME: _valid("Ana García"),
     }
     text = readback(fields)
-    assert "30 de noviembre de 2026, aproximada (dijiste: la semana que viene)" in text
-    assert "se confirmará después" in text
+    assert "la semana que viene (aprox. 30 de noviembre de 2026;" in text
+    assert "el día exacto se confirmará después" in text
+    assert text.index("la semana que viene") < text.index("30 de noviembre")  # their words lead
