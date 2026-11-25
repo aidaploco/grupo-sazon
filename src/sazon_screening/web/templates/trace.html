@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Behind the scenes · Grupo Sazón{% endblock %}
+{% block body %}
+<main class="wide" data-fragment="/recruiter/{{ record.id }}/trace?fragment=true">
+  <header class="bar"><h1>Behind the scenes</h1>
+    <span><a href="/recruiter/{{ record.id }}">← candidate</a> · <a href="/c/{{ record.id }}" target="_blank" rel="noopener">open chat ↗</a>
+    · <label class="small"><input type="checkbox" id="live" checked> live</label></span></header>
+  <p class="muted small">Each turn: what the candidate said, what the model asked code to do, what code decided, and which reply went out. Candidate words are shown, so keep this page private.</p>
+  <div id="turns">{% include "trace_turns.html" %}</div>
+</main>
+<script src="/static/trace.js"></script>
+{% endblock %}

@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Candidatos · Grupo Sazón{% endblock %}
+{% block body %}
+<main class="wide">
+  <header class="bar"><h1>Candidates</h1><a href="/">Candidate chat ↗</a></header>
+  <nav class="filters">
+    <a href="/recruiter" class="{{ 'on' if current is none }}">All ({{ counts.values() | sum }})</a>
+    {% for s in states %}
+    <a href="/recruiter?state={{ s }}" class="{{ 'on' if current == s }}">{{ s.replace('_', ' ') }} ({{ counts.get(s, 0) }})</a>
+    {% endfor %}
+  </nav>
+  <table>
+    <thead><tr><th>Started</th><th>Name</th><th>City</th><th>State</th><th>Reason</th><th>Market</th><th></th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+      <tr>
+        <td>{{ r.record.started_at.strftime('%Y-%m-%d %H:%M') }}</td>
+        <td>{{ r.name or '—' }}</td>
+        <td>{{ r.city or '—' }}</td>
+        <td><span class="pill {{ r.record.state.value }}">{{ r.record.state.value.replace('_', ' ') }}</span>{% if r.record.flagged %} <span class="pill flag">flagged</span>{% endif %}</td>
+        <td>{{ r.record.outcome_reason.value.replace('_', ' ') if r.record.outcome_reason else '' }}</td>
+        <td>{{ r.record.market }} / {{ r.record.channel }}</td>
+        <td><a href="/recruiter/{{ r.record.id }}">detail</a> · <a href="/recruiter/{{ r.record.id }}/trace">trace</a></td>
+      </tr>
+    {% else %}
+      <tr><td colspan="7" class="muted">No conversations yet.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</main>
+{% endblock %}
