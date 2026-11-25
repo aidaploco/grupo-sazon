@@ -136,12 +136,15 @@ def test_a_near_miss_city_is_confirmed_before_it_is_stored(chat):
     assert chat.values()[Field.CITY] == "Madrid"
 
 
-def test_an_ambiguous_licence_gets_one_question_then_goes_to_a_human(chat):
+def test_an_ambiguous_licence_gets_two_questions_then_goes_to_a_human(chat):
     chat.say("sí")
-    first = chat.say("tengo moto pero no carnet", [(Field.LICENCE, "tengo moto pero no carnet")])
-    assert first.reply == ES["reask_licence_vehicle"] and first.state is State.IN_PROGRESS
-    second = chat.say("la moto, no", [(Field.LICENCE, "tengo moto pero no carnet")])
-    assert second.state is State.NEEDS_REVIEW and second.reply == ES["close_needs_review"]
+    for _ in range(2):
+        again = chat.say(
+            "tengo moto pero no carnet", [(Field.LICENCE, "tengo moto pero no carnet")]
+        )
+        assert again.reply == ES["reask_licence_vehicle"] and again.state is State.IN_PROGRESS
+    last = chat.say("la moto, no", [(Field.LICENCE, "tengo moto pero no carnet")])
+    assert last.state is State.NEEDS_REVIEW and last.reply == ES["close_needs_review"]
     assert chat.record.outcome_reason.value == "ambiguous_licence"
     assert chat.record.fields[Field.LICENCE].status is FieldStatus.NEEDS_REVIEW
 
@@ -169,8 +172,8 @@ def test_fields_volunteered_early_are_kept_and_not_asked_again(chat):
 
 def test_a_message_that_answers_nothing_is_asked_again_then_handed_off(chat):
     chat.say("sí")
-    assert chat.say("jaja", []).reply == ES["reask_licence"]
-    assert chat.say("???", []).reply == ES["reask_licence"]
+    for text in ("jaja", "???", "jeje", "mmm"):
+        assert chat.say(text, []).reply == ES["reask_licence"]
     last = chat.say("...", [])
     assert last.state is State.NEEDS_REVIEW
     assert chat.record.outcome_reason.value == "unreadable_licence"
@@ -181,13 +184,10 @@ def test_an_unreadable_optional_field_is_marked_and_the_flow_continues_to_needs_
     chat.say("sí", [(Field.LICENCE, "sí")])
     chat.say("Madrid", [(Field.CITY, "Madrid")])
     chat.say("tiempo completo", [(Field.AVAILABILITY, "tiempo completo")])
-    assert chat.say("cuando sea", [(Field.SCHEDULE, "cuando sea")]).reply == ES["reask_schedule"]
-    assert (
-        chat.say("mañana y tarde", [(Field.SCHEDULE, "mañana y tarde")]).reply
-        == ES["reask_schedule"]
-    )
-    third = chat.say("noche o tarde", [(Field.SCHEDULE, "noche o tarde")])
-    assert third.reply == ES["ask_experience_years"]  # marked unvalidated, moved on
+    for text in ("cuando sea", "mañana y tarde", "noche o tarde", "no sé"):
+        assert chat.say(text, [(Field.SCHEDULE, text)]).reply == ES["reask_schedule"]
+    fifth = chat.say("noche o tarde", [(Field.SCHEDULE, "noche o tarde")])
+    assert fifth.reply == ES["ask_experience_years"]  # marked unvalidated, moved on
     chat.say("2", [(Field.EXPERIENCE_YEARS, "2")])
     chat.say("Glovo", [(Field.EXPERIENCE_PLATFORM, "Glovo")])
     chat.say("hoy", [(Field.START_DATE, "hoy")])

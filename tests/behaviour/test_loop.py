@@ -1,5 +1,7 @@
 """The tool loop, played by a scripted model: the gating is code, so it is testable offline."""
 
+from typing import Any
+
 import pytest
 
 from sazon_screening.core.lines import LINES
@@ -7,6 +9,7 @@ from sazon_screening.core.models import Field
 from sazon_screening.core.ports import LoopOptions
 from sazon_screening.core.states import State
 from sazon_screening.core.turn import Deps, begin, handle_turn
+from sazon_screening.core.validation import validate
 from tests.fakes import FakeClock, ScriptedLLM, ScriptedToolLoop, reply, update
 
 ES = LINES["es"]
@@ -46,8 +49,17 @@ def chat(store):
     return LoopChat(store)
 
 
-def save(field: Field, said: str):
-    return ("save_answer", {"field": field.value, "said": said})
+def save(field: Field, said: str, value: Any = ..., certainty: str = "clear"):
+    """A save_answer call. The typed value defaults to what the pattern validators read."""
+    if value is ...:
+        result = validate(field, said, today=FakeClock().now().date())
+        value = result.value
+        if field is Field.LICENCE:
+            value = {True: "yes", False: "no", None: "unclear"}[result.value]  # type: ignore[index]
+    return (
+        "save_answer",
+        {"field": field.value, "said": said, "value": value, "certainty": certainty},
+    )
 
 
 def test_consent_is_judged_in_code_and_the_loop_starts_after_it(chat):
@@ -141,7 +153,7 @@ def test_a_rejected_answer_tells_the_model_why_and_keeps_the_pending_question(ch
     )
     result = chat.say(
         "ayer",
-        [save(Field.START_DATE, "ayer")],
+        [save(Field.START_DATE, "ayer", value="2026-11-23")],
         reply("Esa fecha ya pasó, ¿qué día podrías empezar?", "start_date"),
     )
     assert "rejected: that date has already passed" in chat.loop.results[-1][0]
@@ -163,14 +175,16 @@ def test_several_answers_in_one_message_are_all_saved(chat):
     assert result.reply == "Perfecto. ¿Y qué horario prefieres?"
 
 
-def test_a_near_miss_city_is_confirmed_through_resolve_confirmation(chat):
+def test_an_answer_the_model_is_unsure_of_is_confirmed_before_it_is_saved(chat):
     chat.say("sí", [save(Field.LICENCE, "sí")], reply("¿Dónde vives?", "city"))
     first = chat.say(
-        "Madird", [save(Field.CITY, "Madird")], reply("¿Te refieres a Madrid?", "city")
+        "Madird",
+        [save(Field.CITY, "Madird", value="Madrid", certainty="unsure")],
+        reply("¿Te refieres a Madrid?", "confirm"),
     )
-    assert (
-        "needs confirmation" in chat.loop.results[-1][0] and first.reply == "¿Te refieres a Madrid?"
-    )
+    assert chat.loop.results[-1][0].startswith("not saved yet")
+    assert first.reply == "¿Te refieres a Madrid?" and Field.CITY not in chat.record.fields
+    assert chat.record.pending_outcome.startswith("confirm_values:")
     assert chat.loop.tools_offered[-1] == ["save_answer", "flag_for_recruiter"]
     second = chat.say(
         "sí",
@@ -178,10 +192,79 @@ def test_a_near_miss_city_is_confirmed_through_resolve_confirmation(chat):
         reply("Genial, ¿qué disponibilidad tienes?", "availability"),
     )
     assert chat.loop.tools_offered[-1][1] == "resolve_confirmation"
-    assert (
-        chat.values()[Field.CITY] == "Madrid"
-        and second.reply == "Genial, ¿qué disponibilidad tienes?"
+    assert chat.values()[Field.CITY] == "Madrid"
+    assert second.reply == "Genial, ¿qué disponibilidad tienes?"
+
+
+def test_several_unsure_readings_are_confirmed_together_in_one_message(chat):
+    # "tengo carnet, vivo en CDMX y tengo coche": the model reads three things and asks once.
+    result = chat.say(
+        "tengo carnet, vivo en CDMX y tengo coche",
+        [
+            save(Field.LICENCE, "tengo carnet", value="yes", certainty="unsure"),
+            save(Field.CITY, "CDMX", value="Ciudad de México", certainty="unsure"),
+        ],
+        reply(
+            "Solo para confirmar: tienes carnet y vives en Ciudad de México, ¿es así?", "confirm"
+        ),
     )
+    assert chat.values() == {}  # nothing is saved until they say yes
+    assert result.reply and "Ciudad de México" in result.reply
+    chat.say(
+        "sí",
+        [("resolve_confirmation", {"answer": "yes"})],
+        reply("Perfecto. ¿Qué disponibilidad tienes?", "availability"),
+    )
+    assert chat.values() == {Field.LICENCE: True, Field.CITY: "Ciudad de México"}
+
+
+def test_when_they_say_no_to_a_confirmation_nothing_is_saved_and_the_model_asks_what_they_meant(
+    chat,
+):
+    chat.say(
+        "vivo en la capital",
+        [save(Field.CITY, "la capital", value="Madrid", certainty="unsure")],
+        reply("¿Te refieres a Madrid?", "confirm"),
+    )
+    result = chat.say(
+        "no, en Barcelona",
+        [("resolve_confirmation", {"answer": "no"})],
+        reply("Perdona, ¿en qué ciudad vives entonces?", "city"),
+    )
+    assert "Nothing was saved" in chat.loop.results[-1][0]
+    assert chat.values() == {} and result.reply == "Perdona, ¿en qué ciudad vives entonces?"
+
+
+def test_a_licence_no_the_pattern_check_does_not_back_up_is_confirmed_not_acted_on(chat):
+    # The model reads "ya no" as a clear no; the plain check on the words cannot confirm that.
+    result = chat.say(
+        "ya no",
+        [save(Field.LICENCE, "ya no", value="no", certainty="clear")],
+        reply("Solo para confirmar: ¿no tienes carnet de conducir?", "confirm"),
+    )
+    assert result.state is State.IN_PROGRESS and chat.values() == {}
+    assert chat.loop.results[-1][0].startswith("not saved yet")
+
+
+def test_a_clear_licence_no_that_the_words_support_still_disqualifies_at_once(chat):
+    result = chat.say(
+        "no tengo carnet",
+        [save(Field.LICENCE, "no tengo carnet", value="no", certainty="clear")],
+        reply("Lo siento.", None),
+    )
+    assert result.state is State.DISQUALIFIED
+
+
+def test_a_value_in_the_wrong_shape_is_rejected_and_nothing_is_saved(chat):
+    chat.say("sí", [save(Field.LICENCE, "sí")], reply("¿Dónde vives?", "city"))
+    chat.say("Madrid", [save(Field.CITY, "Madrid")], reply("¿Qué disponibilidad?", "availability"))
+    chat.say(
+        "a ratos",
+        [save(Field.AVAILABILITY, "a ratos", value=["a veces"], certainty="clear")],
+        reply("¿Tiempo completo, medio tiempo o fines de semana?", "availability"),
+    )
+    assert chat.loop.results[-1][0].startswith("rejected")
+    assert Field.AVAILABILITY not in chat.record.fields
 
 
 def test_out_of_area_uses_the_fixed_confirmation_then_asks_the_name_and_closes(chat):
@@ -196,7 +279,7 @@ def test_out_of_area_uses_the_fixed_confirmation_then_asks_the_name_and_closes(c
 
 def test_a_saved_answer_cannot_skip_a_pending_confirmation(chat):
     chat.say("sí", [save(Field.LICENCE, "sí")], reply("¿Dónde vives?", "city"))
-    chat.say("Madird", [save(Field.CITY, "Madird")], reply("¿Te refieres a Madrid?", "city"))
+    chat.say("Lima", [save(Field.CITY, "Lima")], reply("Ah.", "city"))
     chat.say("Valencia", [save(Field.CITY, "Valencia")], reply("¿Dónde vives?", "city"))
     assert chat.loop.results[-1][0].startswith("error: first call resolve_confirmation")
     assert Field.CITY not in chat.record.fields
@@ -258,9 +341,15 @@ def test_after_a_resolved_confirmation_a_stray_city_save_cannot_restart_it(chat)
     chat.say(
         "sí, vivo en Lima",
         [
-            ("save_answer", {"field": "city", "said": "Lima"}),  # refused: resolve first
+            (
+                "save_answer",
+                {"field": "city", "said": "Lima", "value": "Lima", "certainty": "clear"},
+            ),  # refused: resolve first
             ("resolve_confirmation", {"answer": "yes"}),
-            ("save_answer", {"field": "city", "said": "Lima"}),  # refused: only the name now
+            (
+                "save_answer",
+                {"field": "city", "said": "Lima", "value": "Lima", "certainty": "clear"},
+            ),  # refused: only the name now
         ],
         reply("¿Me dices tu nombre?", "name"),
     )
@@ -434,3 +523,28 @@ def test_the_words_of_a_saved_answer_may_come_from_anywhere_in_the_message(chat)
         reply("¿Dónde vives?", "city"),
     )
     assert chat.values()[Field.NAME] == "Pablo Ortega"
+
+
+def test_saving_a_field_the_candidate_did_not_mention_is_refused(chat):
+    # Seen with the real model: save_answer(availability, []) for something not yet asked.
+    chat.say(
+        "Tengo carnet",
+        [
+            save(Field.LICENCE, "Tengo carnet"),
+            save(Field.AVAILABILITY, "Tengo carnet", value=[], certainty="unsure"),
+        ],
+        reply("¿Dónde vives?", "city"),
+    )
+    assert chat.loop.results[-1][1].startswith("error: no value")
+    assert chat.values() == {Field.LICENCE: True}
+
+
+def test_a_none_platform_is_a_real_answer(chat):
+    for field, said in ANSWERS[:5]:
+        chat.say(said, [save(field, said)], reply("Siguiente.", "wrong"))
+    chat.say(
+        "ninguna",
+        [save(Field.EXPERIENCE_PLATFORM, "ninguna", value=None)],
+        reply("¿Cuándo empiezas?", "start_date"),
+    )
+    assert chat.values()[Field.EXPERIENCE_PLATFORM] is None

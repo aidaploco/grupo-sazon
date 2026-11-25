@@ -24,7 +24,14 @@ def test_every_field_has_a_question():
 @pytest.mark.parametrize("line_id", sorted(LINES["es"]))
 def test_lines_fit_messaging_rules(line_id):
     text = LINES["es"][line_id]
-    assert len(text.format(city="Ciudad de México", name="Juan Pérez")) <= MAX_CHARS
+    assert (
+        len(
+            text.format(
+                city="Ciudad de México", name="Juan Pérez", summary="ciudad: Ciudad de México"
+            )
+        )
+        <= MAX_CHARS
+    )
     assert not EMOJI.search(text), "an emoji only if the candidate uses one"
     assert "\n" not in text and "*" not in text and "#" not in text  # no markdown, no lists
 
@@ -78,3 +85,19 @@ def test_readback_skips_the_platform_when_there_is_none():
         Field.NAME: _valid("Ana García"),
     }
     assert "experiencia: 0 años;" in readback(fields)
+
+
+def test_a_relative_start_date_is_shown_with_the_candidates_own_words():
+    fields = {
+        Field.LICENCE: _valid(True),
+        Field.CITY: _valid("Madrid"),
+        Field.AVAILABILITY: _valid(["full_time"]),
+        Field.SCHEDULE: _valid("flexible"),
+        Field.EXPERIENCE_YEARS: _valid(0),
+        Field.EXPERIENCE_PLATFORM: _valid(None),
+        Field.START_DATE: _valid("2026-11-30", raw="la semana que viene"),
+        Field.NAME: _valid("Ana García"),
+    }
+    assert "30 de noviembre de 2026 (dijiste: la semana que viene)" in readback(fields)
+    fields[Field.START_DATE] = _valid("2026-12-01", raw="1 de diciembre")
+    assert "(dijiste" not in readback(fields)

@@ -39,14 +39,20 @@ def test_licence_in_process_goes_to_a_human_immediately():
     assert decide(Outcome.LICENCE_IN_PROCESS, 0) is Next.HAND_OFF
 
 
-def test_ambiguous_licence_gets_one_clarifying_question_then_a_human():
-    assert decide(Outcome.AMBIGUOUS_LICENCE, 0) is Next.REASK
-    assert decide(Outcome.AMBIGUOUS_LICENCE, 1) is Next.HAND_OFF
+def test_ambiguous_licence_gets_two_clarifying_questions_then_a_human():
+    assert [decide(Outcome.AMBIGUOUS_LICENCE, n) for n in range(3)] == [
+        Next.REASK,
+        Next.REASK,
+        Next.HAND_OFF,
+    ]
 
 
 @pytest.mark.parametrize("outcome", [Outcome.UNREADABLE_LICENCE, Outcome.UNREADABLE_CITY])
-def test_unreadable_licence_or_city_hands_off_after_two_reasks(outcome):
-    assert [decide(outcome, n) for n in range(3)] == [Next.REASK, Next.REASK, Next.HAND_OFF]
+def test_unreadable_licence_or_city_hands_off_after_the_reask_limit(outcome):
+    assert [decide(outcome, n) for n in range(MAX_REASKS + 1)] == [
+        *[Next.REASK] * MAX_REASKS,
+        Next.HAND_OFF,
+    ]
 
 
 @pytest.mark.parametrize(
@@ -61,9 +67,8 @@ def test_unreadable_licence_or_city_hands_off_after_two_reasks(outcome):
     ],
 )
 def test_other_fields_are_marked_and_the_flow_continues(outcome):
-    assert [decide(outcome, n) for n in range(3)] == [
-        Next.REASK,
-        Next.REASK,
+    assert [decide(outcome, n) for n in range(MAX_REASKS + 1)] == [
+        *[Next.REASK] * MAX_REASKS,
         Next.MARK_AND_CONTINUE,
     ]
 

@@ -9,6 +9,7 @@ M1 ships Spanish only. English and the Spain/Mexico overlay land in M3, with the
 tests that every id exists in both languages and that the overlay cannot change a rule.
 """
 
+import re
 from datetime import date
 
 from sazon_screening.core.models import Field, FieldStatus, FieldValue, Lang
@@ -51,6 +52,7 @@ _ES: dict[str, str] = {
     # Confirmations.
     "confirm_city": "¿Te refieres a {city}?",
     "confirm_out_of_area": "Ahora mismo no tenemos reparto en {city}. ¿Es ahí donde vives?",
+    "confirm_values": "Solo para confirmar: {summary}. ¿Es correcto?",
     "readback_unclear": "¿Está todo correcto? Responde sí, o dime qué quieres cambiar.",
     "readback_correct": "Claro, ¿qué quieres corregir?",
     # Closes.
@@ -122,7 +124,12 @@ def _show(field: Field, item: FieldValue) -> str:
     if field is Field.EXPERIENCE_PLATFORM and value is None:
         return "ninguna"
     if field is Field.START_DATE:
-        return _date(str(value))
+        shown = _date(str(value))
+        # A relative phrase ("la semana que viene") is shown beside the date it became, so a
+        # candidate who meant something looser can see exactly what was recorded.
+        if item.raw and not re.search(r"\d", item.raw):
+            shown += f" (dijiste: {item.raw})"
+        return shown
     return str(value)
 
 
@@ -146,3 +153,20 @@ def readback(fields: dict[Field, FieldValue], lang: Lang = "es") -> str:
         f"nombre: {get(Field.NAME)}. "
         "¿Está todo correcto?"
     )
+
+
+_LABEL = {
+    Field.LICENCE: "carnet de conducir",
+    Field.CITY: "ciudad",
+    Field.AVAILABILITY: "disponibilidad",
+    Field.SCHEDULE: "horario",
+    Field.EXPERIENCE_YEARS: "años de experiencia",
+    Field.EXPERIENCE_PLATFORM: "plataforma",
+    Field.START_DATE: "empiezas",
+    Field.NAME: "nombre",
+}
+
+
+def confirm_summary(items: list[tuple[Field, FieldValue]]) -> str:
+    """The values we are about to save, in one phrase, for the candidate to confirm."""
+    return "; ".join(f"{_LABEL[f]}: {_show(f, v)}" for f, v in items)

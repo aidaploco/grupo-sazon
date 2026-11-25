@@ -72,10 +72,12 @@ class AnthropicLLM:
         max_retries: int = 2,
         effort: str | None = None,
         cache: bool = False,
+        thinking: dict[str, str] | None = None,
     ):
         self._model = model
         self._effort = effort
         self._cache = cache
+        self._thinking = thinking
         # Running totals, so a caller can measure what a turn cost by taking differences.
         self.usage = {
             "calls": 0,
@@ -172,6 +174,7 @@ class AnthropicLLM:
         else:
             system_arg = f"{system}\n\n{volatile}" if volatile else system
         output_config: Any = {**_REPLY_FORMAT, **({"effort": self._effort} if self._effort else {})}
+        extra: dict[str, Any] = {"thinking": self._thinking} if self._thinking else {}
         stats = stats if stats is not None else LoopStats()
         started = time.monotonic()
         for _ in range(max_rounds):
@@ -192,6 +195,7 @@ class AnthropicLLM:
                     tools=tool_defs,
                     messages=wire,
                     output_config=output_config,
+                    **extra,
                 )
             except anthropic.APITimeoutError as exc:
                 self.usage["timeouts"] += 1

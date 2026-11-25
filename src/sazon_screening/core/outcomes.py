@@ -16,8 +16,9 @@ from enum import StrEnum
 
 from sazon_screening.core.states import Reason
 
-# Phase 1 §3: at most two re-asks per field, each rephrased with an example.
-MAX_REASKS = 2
+# Phase 1 §3 said two. Orbio's screening runs without a person in the conversation, so the
+# model gets more chances to settle an unclear answer itself (raised to four, 2026-11-24).
+MAX_REASKS = 4
 
 
 class Outcome(StrEnum):
@@ -72,11 +73,11 @@ RULES: dict[Outcome, Rule] = {
     Outcome.LICENCE_IN_PROCESS: Rule(
         Next.HAND_OFF, "close_needs_review", reason=Reason.LICENCE_IN_PROCESS
     ),
-    # One clarifying question, not two: we know exactly what we need to know.
+    # Two clarifying questions: we know exactly what we need to know, so this stays short.
     Outcome.AMBIGUOUS_LICENCE: Rule(
         Next.REASK,
         "reask_licence_vehicle",
-        max_reasks=1,
+        max_reasks=2,
         on_exhausted=Next.HAND_OFF,
         reason=Reason.AMBIGUOUS_LICENCE,
     ),
