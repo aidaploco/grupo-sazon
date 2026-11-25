@@ -1,4 +1,4 @@
-"""Run the web app: `python -m sazon_screening.web`. Needs DATABASE_URL and ANTHROPIC_API_KEY."""
+"""Run the API: `python -m sazon_screening.web`. Needs DATABASE_URL and ANTHROPIC_API_KEY."""
 
 import argparse
 import sys
@@ -12,8 +12,8 @@ from sazon_screening.wiring import build_agent
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Serve the candidate chat and recruiter views.")
-    # Localhost by default: the recruiter pages have no login and show candidates' words.
+    parser = argparse.ArgumentParser(description="Serve the JSON API for the frontend.")
+    # Localhost by default: the recruiter endpoints have no login and show candidates' words.
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
     args = parser.parse_args(argv)

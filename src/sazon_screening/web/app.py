@@ -1,31 +1,28 @@
-"""The web app: candidate chat, and the recruiter's list, detail and behind-the-scenes views.
+"""The JSON API behind the web frontend: candidate chat, recruiter list and detail, and the
+behind-the-scenes trace. The pages themselves are in `frontend/` (Next.js).
 
 Handlers are plain `def`, not `async def`: a turn blocks for up to the loop deadline, and
 FastAPI runs plain handlers in a threadpool, so one slow turn never freezes the others.
 
-There is no login. The recruiter pages show candidates' own words, so the server binds to
-localhost by default (see `__main__.py`) and the README names this as a known limit.
+There is no login. The recruiter endpoints return candidates' own words, so the server binds
+to localhost by default (see `__main__.py`) and the README names this as a known limit.
 """
 
 import re
 import uuid
-from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
-from fastapi.staticfiles import StaticFiles
-from fastapi.templating import Jinja2Templates
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict
 
 from sazon_screening.adapters.store_pg import PgStore
-from sazon_screening.core.models import Field, FieldStatus
+from sazon_screening.core.models import ConversationRecord, MessageRecord
 from sazon_screening.core.states import TERMINAL, State
 from sazon_screening.core.summary import build_summary
 from sazon_screening.core.turn import Deps, begin, handle_turn
 
-HERE = Path(__file__).parent
 CHANNEL = "web"
 MAX_MESSAGE_CHARS = 2000  # a length cap in code; the model-based guardrail is M4
 _CLIENT_ID = re.compile(r"^[A-Za-z0-9-]{8,64}$")
@@ -39,10 +36,40 @@ class Incoming(BaseModel):
     client_id: str  # fresh per send from the browser; a retry of the same send reuses it
 
 
+class NewConversation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    market: Literal["es", "mx"] = "es"
+
+
+def _message(m: MessageRecord) -> dict[str, Any]:
+    return {
+        "id": str(m.id),
+        "role": "candidate" if m.direction == "in" else "agent",
+        "text": m.body,
+        "at": m.created_at,
+    }
+
+
+def _headline(record: ConversationRecord) -> dict[str, Any]:
+    fields = {f.value: v for f, v in record.fields.items()}
+    return {
+        "id": str(record.id),
+        "state": record.state.value,
+        "reason": record.outcome_reason.value if record.outcome_reason else None,
+        "flagged": record.flagged,
+        "market": record.market,
+        "channel": record.channel,
+        "language": record.language,
+        "name": fields["name"].raw if "name" in fields else None,
+        "city": fields["city"].value if "city" in fields else None,
+        "started_at": record.started_at,
+        "ended_at": record.ended_at,
+    }
+
+
 def create_app(deps: Deps, store: PgStore) -> FastAPI:
-    app = FastAPI(title="Grupo Sazón screening", docs_url=None, redoc_url=None)
-    templates = Jinja2Templates(directory=HERE / "templates")  # autoescape is on for .html
-    app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+    app = FastAPI(title="Grupo Sazón screening API", docs_url=None, redoc_url=None)
 
     @app.middleware("http")
     async def correlation_id(request: Request, call_next: Any) -> Response:
@@ -52,37 +79,38 @@ def create_app(deps: Deps, store: PgStore) -> FastAPI:
         response.headers["x-request-id"] = rid
         return response
 
-    def conversation_or_404(conversation_id: UUID):
+    def conversation_or_404(conversation_id: UUID) -> ConversationRecord:
         try:
             return store.get_conversation(conversation_id)
         except KeyError:
             raise HTTPException(404, "conversation not found") from None
 
+    @app.get("/api/health")
+    def health() -> dict[str, str]:
+        return {"status": "ok"}
+
     # --- candidate chat -------------------------------------------------------
 
-    @app.get("/", response_class=HTMLResponse)
-    def start_page(request: Request) -> Response:
-        return templates.TemplateResponse(request, "start.html", {})
-
-    @app.post("/start")
-    def start(market: str = "es") -> Response:
-        if market not in ("es", "mx"):
-            raise HTTPException(400, "unknown market")
-        record = store.create_conversation(channel=CHANNEL, market=market)  # type: ignore[arg-type]
+    @app.post("/api/conversations", status_code=201)
+    def start(body: NewConversation) -> dict[str, Any]:
+        record = store.create_conversation(channel=CHANNEL, market=body.market)
         begin(deps, record.id)
-        return RedirectResponse(f"/c/{record.id}", status_code=303)
+        return chat_state(record.id)
 
-    @app.get("/c/{conversation_id}", response_class=HTMLResponse)
-    def chat_page(request: Request, conversation_id: UUID) -> Response:
+    def chat_state(conversation_id: UUID) -> dict[str, Any]:
         record = conversation_or_404(conversation_id)
-        messages = store.all_messages(conversation_id)
-        return templates.TemplateResponse(
-            request,
-            "chat.html",
-            {"record": record, "messages": messages, "done": record.state in TERMINAL},
-        )
+        return {
+            "id": str(record.id),
+            "state": record.state.value,
+            "done": record.state in TERMINAL,
+            "messages": [_message(m) for m in store.all_messages(conversation_id)],
+        }
 
-    @app.post("/c/{conversation_id}/message")
+    @app.get("/api/conversations/{conversation_id}")
+    def chat(conversation_id: UUID) -> dict[str, Any]:
+        return chat_state(conversation_id)
+
+    @app.post("/api/conversations/{conversation_id}/messages")
     def send_message(conversation_id: UUID, body: Incoming) -> Response:
         record = conversation_or_404(conversation_id)
         text = body.text.strip()
@@ -100,32 +128,21 @@ def create_app(deps: Deps, store: PgStore) -> FastAPI:
             {"reply": result.reply, "done": result.state in TERMINAL, "state": result.state.value}
         )
 
-    # --- recruiter views ------------------------------------------------------
+    # --- recruiter endpoints --------------------------------------------------
 
-    @app.get("/recruiter", response_class=HTMLResponse)
-    def recruiter_list(request: Request, state: str | None = None) -> Response:
+    @app.get("/api/recruiter/conversations")
+    def recruiter_list(state: str | None = None) -> dict[str, Any]:
         if state is not None and state not in _STATES:
             raise HTTPException(400, "unknown state")
-        rows = []
-        for record in store.list_conversations(state):
-            fields = {f.value: v for f, v in record.fields.items()}
-            rows.append(
-                {
-                    "record": record,
-                    "name": fields["name"].raw if "name" in fields else None,
-                    "city": fields["city"].value if "city" in fields else None,
-                }
-            )
-        return templates.TemplateResponse(
-            request,
-            "recruiter_list.html",
-            {"rows": rows, "states": _STATES, "current": state, "counts": store.state_counts()},
-        )
+        return {
+            "counts": store.state_counts(),
+            "items": [_headline(r) for r in store.list_conversations(state)],
+        }
 
-    @app.get("/recruiter/{conversation_id}", response_class=HTMLResponse)
-    def recruiter_detail(request: Request, conversation_id: UUID) -> Response:
+    @app.get("/api/recruiter/conversations/{conversation_id}")
+    def recruiter_detail(conversation_id: UUID) -> dict[str, Any]:
         record = conversation_or_404(conversation_id)
-        history = store.field_history(conversation_id)
+        summary = build_summary(record)
         timeline = [
             {
                 "at": t["at"],
@@ -141,27 +158,24 @@ def create_app(deps: Deps, store: PgStore) -> FastAPI:
                     f"{h['field']} = {h['value']!r} [{h['status']}, {h['source']}, {h['outcome']}]"
                 ),
             }
-            for h in history
+            for h in store.field_history(conversation_id)
         ]
         timeline.sort(key=lambda e: e["at"])
-        return templates.TemplateResponse(
-            request,
-            "recruiter_detail.html",
-            {
-                "record": record,
-                "summary": build_summary(record),
-                "messages": store.all_messages(conversation_id),
-                "timeline": timeline,
-                "unvalidated": [
-                    f.value
-                    for f, v in record.fields.items()
-                    if v.status is FieldStatus.NEEDS_REVIEW
-                ],
-                "field_names": [f.value for f in Field],
+        return {
+            "conversation": _headline(record),
+            "summary": {
+                "state": summary.state.value,
+                "reason": summary.reason,
+                "fields": summary.fields,
+                "open_points": summary.open_points,
+                "flagged": summary.flagged,
             },
-        )
+            "messages": [_message(m) for m in store.all_messages(conversation_id)],
+            "timeline": timeline,
+        }
 
-    def trace_context(conversation_id: UUID) -> dict[str, Any]:
+    @app.get("/api/recruiter/conversations/{conversation_id}/trace")
+    def recruiter_trace(conversation_id: UUID) -> dict[str, Any]:
         record = conversation_or_404(conversation_id)
         by_id = {m.id: m for m in store.all_messages(conversation_id)}
         turns = []
@@ -170,16 +184,16 @@ def create_app(deps: Deps, store: PgStore) -> FastAPI:
             turns.append(
                 {
                     "turn": row["turn"],
-                    "candidate": message.body if message else None,
                     "at": row["created_at"],
-                    "t": row["trace"],
+                    "candidate": message.body if message else None,
+                    **row["trace"],
                 }
             )
-        return {"record": record, "turns": turns}
-
-    @app.get("/recruiter/{conversation_id}/trace", response_class=HTMLResponse)
-    def trace_page(request: Request, conversation_id: UUID, fragment: bool = False) -> Response:
-        template = "trace_turns.html" if fragment else "trace.html"
-        return templates.TemplateResponse(request, template, trace_context(conversation_id))
+        return {
+            "conversation": _headline(record),
+            "pending_field": record.pending_field,
+            "pending_outcome": record.pending_outcome,
+            "turns": turns,
+        }
 
     return app
