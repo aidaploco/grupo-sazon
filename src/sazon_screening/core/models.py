@@ -7,7 +7,7 @@ gender, family status) cannot be expressed, so it cannot be stored (Phase 1 §6)
 
 from datetime import datetime
 from enum import StrEnum
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, JsonValue
@@ -177,6 +177,8 @@ class TurnCommit(_Strict):
     field_writes: list[FieldWrite] = []
     inbound_message_id: UUID | None = None
     outbound: OutboundMessage | None = None
+    # How the turn ran, for the behind-the-scenes view. Stored with the turn, never read by it.
+    trace: dict[str, Any] | None = None
 
 
 class CommitResult(_Strict):

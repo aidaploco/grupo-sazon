@@ -1,5 +1,6 @@
 import threading
 import uuid
+from datetime import datetime
 
 import psycopg
 import pytest
@@ -47,6 +48,7 @@ def test_migrate_twice_applies_once(postgres_url):
     with psycopg.connect(postgres_url) as conn:
         names = [r[0] for r in conn.execute("SELECT name FROM schema_migrations")]
     assert names.count("001_init.sql") == 1 and names.count("002_message_turn_index.sql") == 1
+    assert names.count("003_turn_traces.sql") == 1
 
 
 def test_state_check_constraint_matches_the_enum(postgres_url, store):
@@ -273,3 +275,35 @@ def test_a_write_that_expects_the_wrong_state_is_refused_even_with_the_right_ver
     assert not wrong.ok
     after = store.get_conversation(record.id)
     assert (after.state, after.version, after.fields) == (State.NEW, 0, {})
+
+
+def test_a_trace_is_stored_with_the_turn_and_a_lost_race_leaves_none(store):
+    record = store.create_conversation(channel="console", market="es")
+    first = store.commit_turn(_commit(record, new_state=State.IN_PROGRESS))
+    assert first.ok and first.record is not None
+    inbound = store.record_inbound(record.id, "console", "t-1", "hola")
+    trace = {"reply": "ok", "odd": {"when": datetime(2026, 1, 1)}}
+
+    stale = store.commit_turn(  # started from the old version: refused, and no trace
+        _commit(record, inbound_message_id=inbound.message_id, trace=trace)
+    )
+    assert not stale.ok and store.traces(record.id) == []
+
+    fresh = store.commit_turn(
+        _commit(first.record, inbound_message_id=inbound.message_id, trace=trace)
+    )
+    assert fresh.ok
+    rows = store.traces(record.id)
+    assert len(rows) == 1 and rows[0]["turn"] == inbound.turn
+    assert rows[0]["message_id"] == inbound.message_id
+    assert rows[0]["trace"]["reply"] == "ok"  # an odd value in a trace never fails the turn
+
+
+def test_the_read_views_list_filter_and_count(store):
+    a = store.create_conversation(channel="web", market="es")
+    b = store.create_conversation(channel="web", market="mx")
+    store.commit_turn(_commit(b, new_state=State.IN_PROGRESS))
+    assert {r.id for r in store.list_conversations()} == {a.id, b.id}
+    assert [r.id for r in store.list_conversations("in_progress")] == [b.id]
+    assert store.state_counts() == {"new": 1, "in_progress": 1}
+    assert [t["to_state"] for t in store.transitions(b.id)] == ["in_progress"]
