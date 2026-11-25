@@ -1,6 +1,6 @@
 # Grupo Sazón — Driver Screening Agent: Phase 2 Build Plan
 
-> **Partly superseded.** The turn lifecycle (§4), the LLM choice (§0) and the re-ask limit changed after the build began: see `PLAN.md` and `docs/tool-loop-evaluation.md`. This document is kept as written for the design reasoning behind the data model and the milestones.
+> **Partly superseded.** The turn lifecycle (§4), the LLM choice (§0), the re-ask limit and recruiter auth (dropped for now) changed after the build began: see `PLAN.md` and `docs/tool-loop-evaluation.md`. This document is kept as written for the design reasoning behind the data model and the milestones.
 
 Aida Ploco · for review; nothing here is built yet. "P1 §n" is a section of the Phase 1 design.
 

@@ -5,7 +5,7 @@ Working plan for the project. It condenses two earlier documents, kept in `docs/
 - **Phase 1 design** (`docs/phase1-design.md`): how the conversation works. Cited as **P1 §n**.
 - **Phase 2 build plan** (`docs/phase2-build-plan.md`): architecture, data model, scope. Cited as **P2 §n**. Parts of it are superseded (the turn lifecycle, the LLM choice); see §2 and `docs/tool-loop-evaluation.md`.
 
-Status: **M1 is done** (see §7). Values marked ASSUMED are ours, not the client's.
+Status: **M1 is done; M2 is built on its branch** (see §7). Values marked ASSUMED are ours, not the client's.
 
 ---
 
@@ -54,7 +54,7 @@ The spec's two required items are the conversational agent and the recruiter tra
 | 6 | Web framework | FastAPI |
 | 7 | Recruiter UI | Server-rendered Jinja2 + about 50 lines of plain JS. No build step. |
 | 8 | Database | Postgres 17 via `compose.yaml` (needs `SKIP LOCKED`, advisory locks, JSONB, partial unique indexes; no SQLite fallback). Synchronous psycopg throughout. |
-| 9 | Recruiter auth | `recruiters` table (email, argon2 hash) created by a CLI command; signed session cookie; CSRF token on every POST. No SSO or MFA, and the README says so. |
+| 9 | Recruiter auth | **None for now** (decided 2026-11-25): the spec does not ask for a login, so it is a nice-to-have. The recruiter pages show candidates' own words, so the server binds to localhost by default and the README says so. If added later: a `recruiters` table, a signed session cookie and CSRF on every POST. |
 | 10 | Voice | Not in the build. Stretch only, and only if M1–M9 are green. |
 | 11 | Visibility | Private repo, reviewers invited. Public only if required, after a full-history gitleaks pass. |
 
@@ -106,7 +106,7 @@ grupo-sazon/
       llm.py                the only file that imports a vendor SDK
       store_pg.py           SQL, migrate(), migrations/ (001 init, 002 message turn index)
       clock.py, channels/console.py
-    (planned) web/          app, chat, recruiter, auth, templates, static/chat.js
+    web/                    app.py (chat, recruiter list/detail, trace), templates/, static/chat.js, trace.js, __main__.py
     (planned) worker.py     sweeper tick and job claim loop
   evals/                    simulate.py, personas.py, common.py, probe_speed.py
   tests/                    unit/, store/ (real Postgres), behaviour/ (scripted model)
@@ -163,7 +163,7 @@ Milestones, not days. Each is a vertical slice that ends with something runnable
 | # | Milestone | Tier it completes |
 |---|---|---|
 | M1 | Thin end-to-end slice (console, Spanish, real model, Postgres) | MUST (core) — **done** |
-| M2 | Browser surfaces: web chat, the behind-the-scenes trace view, recruiter login, list, detail | MUST |
+| M2 | Browser surfaces: web chat, the behind-the-scenes trace view, recruiter list and detail (no login) | MUST |
 | M3 | Conversation breadth: English, the Spain/Mexico overlay, the remaining edge cases | MUST |
 | M4 | Safety and gate: input guardrails, eval suite and CI gate, model comparison, README draft | MUST complete |
 | M5 | Sweeper and nudges | SHOULD |
@@ -178,7 +178,7 @@ Milestones, not days. Each is a vertical slice that ends with something runnable
 
 Delivered:
 
-- [x] uv project on Python 3.13, ruff, pyright, pytest with coverage, Docker image, compose database, CI workflow (written, not yet run: no remote), `.env.example`, settings.
+- [x] uv project on Python 3.13, ruff, pyright, pytest with coverage, Docker image, compose database, CI workflow (green on its first run on GitHub), `.env.example`, settings.
 - [x] The state machine and outcome rules, the typed and pattern validators, canonical lines, consent judge, recruiter summary.
 - [x] Postgres store with the conditional-update write rule and insert-only history; tests on a real throwaway Postgres, including a race where eight turns start from the same version and exactly one wins.
 - [x] The turn lifecycle and the agentic tool loop, with the gates in §1.
@@ -191,14 +191,18 @@ What is *not* yet true, so M3 and M4 own it: English, the guardrails, the eval g
 
 ### M2 — Browser surfaces
 
-- [ ] FastAPI app, web chat channel and `chat.js` first, so there is something to look at; correlation-id middleware.
-- [ ] **The behind-the-scenes view** (a recruiter-only page): for each turn, the model's tool calls and what code did with each (validated, rejected and why, staged for confirmation, ended), the state and pending question, the line or reply sent and whether it was the model's or a fixed line, the safety net's saves, and timing and tokens. Needs a `turn_traces` table written in the same transaction as the turn. Behind recruiter login, because it holds the candidate's words.
-- [ ] Recruiter auth (CLI to create a user, session cookie, CSRF), candidate list with filters, candidate detail with summary card, transcript and a merged timeline.
-- [ ] Web tests: auth required, CSRF.
+Built on branch `m2-web-surfaces` (2026-11-25).
 
-**Defers:** actions, analytics, erase.
+- [x] FastAPI app, web chat (`chat.js`: typing indicator, retry with the same id, text set with `textContent`), correlation-id middleware. The client id is namespaced by conversation, because the inbound dedupe index spans conversations.
+- [x] **The behind-the-scenes view**: for each turn, the candidate's words, the model's tool calls and what code answered each (accepted, rejected and why, staged, ended), state and pending question before and after, whether the reply was the model's or a fixed line and why, the safety net's saves, timing and tokens. Stored in `turn_traces` in the same transaction as the turn (a turn that loses the race leaves none), with no copy of the candidate's message. The page refreshes every two seconds so it can sit beside the chat.
+- [x] Candidate list with a state filter and counts, candidate detail with the summary, transcript and a merged timeline.
+- [x] Web tests with the scripted model and a real Postgres: retry with the same id, ids do not collide across conversations, bad input refused, candidate words escaped on every page, the chat response carries no trace data.
+- [x] First real browser-path run against Sonnet reached `qualified`, and the trace exposed a real bug: the grounding guard ignored quotes made only of short words, so the model saved `experience_years = 0` with the quote `"x"`. Fixed and tested.
+- [ ] Still to do before merging: Aida's own run in a browser, and a look at what she finds.
 
-**Exit check:** a candidate completes the M1 conversation in the browser; a logged-in recruiter finds them, opens the detail page and the trace; logged out, the same pages refuse.
+**Not built, on purpose:** recruiter login and CSRF (§2, decision 9), actions, analytics, erase.
+
+**Exit check:** a candidate completes the M1 conversation in the browser; the recruiter list finds them, the detail page and the trace open for them.
 
 ### M3 — Conversation breadth
 
@@ -275,7 +279,7 @@ Only if M1–M9 are green. Sentiment, then scheduling, then voice. Voice stays u
 
 | Tier | Items |
 |---|---|
-| MUST | Core agent on web chat and console, storage, structured output, summary, recruiter login + list + detail, input guardrails, eval gate, README |
+| MUST | Core agent on web chat and console, storage, structured output, summary, recruiter list + detail (login is a nice-to-have), input guardrails, eval gate, README |
 | SHOULD | Sweeper and nudges, recruiter actions, analytics strip, full eval suite, erase endpoint |
 | STRETCH | Sentiment, voice, scheduling |
 
@@ -337,8 +341,8 @@ From the assignment spec, checked 2026-11-24. Each assumption stands unless over
 | **Service areas are not given.** | A placeholder list in one config file; out of area closes politely. |
 | **"Disqualify if No" on the licence.** Ambiguous answers? | A clear No disqualifies, but only after a second reading of the candidate's words agrees or they confirm. Unclear answers get two clarifying questions, then `needs_review`. |
 | **Start date: "when can they begin".** | An exact day is not required; approximate is recorded in their words and flagged. |
-| **Recruiter "tool to keep track of candidates."** | Web app with login, list, filters, detail and a trace view (M2); actions (M8) and analytics (M9) go beyond the spec. |
-| **"A product recruiters can start using."** | Runs from `compose.yaml` with real auth; the README says what is missing for production (no SSO or MFA, no WhatsApp). |
+| **Recruiter "tool to keep track of candidates."** | Web app with list, state filter, detail and a trace view (M2), no login (the spec does not ask for one); actions (M8) and analytics (M9) go beyond the spec. |
+| **"A product recruiters can start using."** | Runs from `compose.yaml`; the README says what is missing for production (no recruiter login, no WhatsApp). |
 | **Time: "a few days or a weekend."** | No schedule. Milestones are ordered by value. |
 | **Presentation is live, to one engineer.** | The demo runs against the real model, with a recorded fallback in case the network or API fails. |
 

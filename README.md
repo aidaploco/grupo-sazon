@@ -2,7 +2,7 @@
 
 A chat agent that screens delivery-driver applicants in Spanish and English, and a recruiter tool to track every candidate. Built for a restaurant chain with 45 locations across Spain and Mexico and about 1,000 applications a week.
 
-**Status:** M1 of 11 is done: the agent runs end to end in a terminal against a real model and a real Postgres, ending in `qualified`, `disqualified` or `needs_review` with a recruiter summary. The web chat, the recruiter app and the behind-the-scenes trace view come next. See `PLAN.md`.
+**Status:** M1 of 11 is done (the agent in a terminal) and M2 is built on a branch: a web chat, a recruiter list and detail page, and a behind-the-scenes view that shows each turn's tool calls and what code did with them. See `PLAN.md`.
 
 ## How it works
 
@@ -45,6 +45,16 @@ uv run python -m sazon_screening.console # chat with the agent (use made-up deta
 
 The console prints the recruiter summary when the conversation ends.
 
+Or use the web app:
+
+```bash
+uv run python -m sazon_screening.web     # http://127.0.0.1:8000
+```
+
+- `/` starts a candidate chat (Spain or Mexico). Each chat has a "ver por dentro" link.
+- `/recruiter` lists every conversation, with a state filter; each row opens the detail page (summary, transcript, timeline) and the **trace**: per turn, what the model asked for, what code accepted or rejected and why, and whether the reply was the model's or a fixed line. It refreshes every two seconds, so it can sit beside the chat.
+- There is no login. These pages show candidates' own words, so the server listens on localhost only. Do not expose it as it is.
+
 ## Tests and checks
 
 ```bash
@@ -70,11 +80,11 @@ Set in `.env` (see `.env.example`). The defaults are what the evaluation chose.
 
 ## What is not here yet
 
-English and the Spain/Mexico overlay, the web chat, the recruiter app and trace view, input guardrails, the evaluation gate in CI, follow-up messages to silent candidates, and the design documents (ATS API, WhatsApp, deployment, scale). All are in the plan. The service-area list is a placeholder, and the FAQ entries are assumed, since neither was provided.
+English and the Spain/Mexico overlay, recruiter actions and analytics, input guardrails, the evaluation gate in CI, follow-up messages to silent candidates, and the design documents (ATS API, WhatsApp, deployment, scale). All are in the plan. The service-area list is a placeholder, and the FAQ entries are assumed, since neither was provided.
 
 ## Known limits
 
 - The evidence behind the model choice comes from simulated candidates and small samples; many differences are inside the error bars.
 - Messages with four or more facts can take about 8 seconds on Sonnet; progress is kept, but the candidate may get a fixed line for that message.
 - Facts a candidate volunteers before giving consent are not stored (privacy by design), so they are asked again.
-- Recruiter login will be email and password only (no SSO or MFA), and WhatsApp is a design document, not a channel.
+- The recruiter pages have no login (the assignment does not ask for one), so they are for local use only. WhatsApp is a design document, not a channel.
