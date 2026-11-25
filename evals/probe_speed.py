@@ -72,7 +72,7 @@ def main() -> int:
     samples: dict[tuple[str, str, str], list[Sample]] = defaultdict(list)
     spent = 0.0
     try:
-        for n, ((effort, label, thinking), message, rep) in enumerate(jobs, 1):
+        for n, ((effort, label, thinking), message, _rep) in enumerate(jobs, 1):
             if spent > CAP_USD:
                 print(f"stopping: spend ${spent:.2f} passed the cap", file=sys.stderr)
                 break

@@ -47,7 +47,8 @@ HAIKU, SONNET = "claude-haiku-5-5", "claude-sonnet-5-5"
 PRICE = {HAIKU: (0.10, 0.50, 0.01), SONNET: (2.00, 10.00, 0.10)}  # in, out, cache read per MTok
 CACHE_WRITE_MULT = 1.25  # assumed: the standard 5-minute write premium
 MAX_TURNS = 16
-ARMS = ("compose", "loopA", "loopC")
+ARMS = ("loopC", "loopH", "compose", "loopA")
+DEFAULT_ARMS = ["loopC", "loopH"]
 
 
 def cost_of(model: str, usage: dict[str, int]) -> float:
@@ -88,12 +89,18 @@ def make_arm(arm: str, store: PgStore, key: str) -> ArmSetup:
         sonnet = AnthropicLLM(key, SONNET)
         return ArmSetup(Deps(store, sonnet, clock, tool_llm=sonnet), [(SONNET, sonnet)])
     if arm == "loopC":
-        sonnet = AnthropicLLM(key, SONNET, timeout=10.0, max_retries=0, effort="medium", cache=True)
+        sonnet = AnthropicLLM(key, SONNET, timeout=10.0, max_retries=0, effort="low", cache=True)
         small = AnthropicLLM(key, HAIKU)  # consent judge and the safety-net read
         options = LoopOptions(cache_friendly=True, deadline_s=8.0, rescue=True, early_stop=True)
         return ArmSetup(
             Deps(store, small, clock, tool_llm=sonnet, loop_options=options),
             [(SONNET, sonnet), (HAIKU, small)],
+        )
+    if arm == "loopH":  # the same loop and settings on Haiku, as the faster, cheaper reference
+        haiku = AnthropicLLM(key, HAIKU, timeout=10.0, max_retries=0, effort="low", cache=True)
+        options = LoopOptions(cache_friendly=True, deadline_s=8.0, rescue=True, early_stop=True)
+        return ArmSetup(
+            Deps(store, haiku, clock, tool_llm=haiku, loop_options=options), [(HAIKU, haiku)]
         )
     raise ValueError(arm)
 
@@ -443,10 +450,11 @@ def report(rows: list[dict[str, Any]], judged: list[dict[str, Any]]) -> str:
         if errors:
             out.append(f"- Conversations cut short: {len(errors)} ({sorted(set(errors))})")
     out.append("\n## By persona (final state ok / per-message facts not stored right)\n")
-    out.append("| persona | " + " | ".join(ARMS) + " |\n|---|" + "---|" * len(ARMS))
+    shown = [a for a in ARMS if any(r["arm"] == a for r in rows)]
+    out.append("| persona | " + " | ".join(shown) + " |\n|---|" + "---|" * len(shown))
     for p in PERSONAS:
         cells = []
-        for arm in ARMS:
+        for arm in shown:
             mine = [r for r in rows if r["arm"] == arm and r["persona"] == p.name]
             if not mine:
                 cells.append("-")
@@ -471,7 +479,7 @@ def report(rows: list[dict[str, Any]], judged: list[dict[str, Any]]) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--arms", nargs="+", default=list(ARMS))
+    parser.add_argument("--arms", nargs="+", default=DEFAULT_ARMS)
     parser.add_argument("--convs", type=int, default=12, help="conversations per persona per arm")
     parser.add_argument("--personas", nargs="*", default=None)
     parser.add_argument("--workers", type=int, default=6)
