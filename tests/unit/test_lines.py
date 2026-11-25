@@ -101,3 +101,24 @@ def test_a_relative_start_date_is_shown_with_the_candidates_own_words():
     assert "30 de noviembre de 2026 (dijiste: la semana que viene)" in readback(fields)
     fields[Field.START_DATE] = _valid("2026-12-01", raw="1 de diciembre")
     assert "(dijiste" not in readback(fields)
+
+
+def test_an_approximate_start_date_is_shown_as_approximate_with_the_candidates_words():
+    fields = {
+        Field.LICENCE: _valid(True),
+        Field.CITY: _valid("Madrid"),
+        Field.AVAILABILITY: _valid(["full_time"]),
+        Field.SCHEDULE: _valid("flexible"),
+        Field.EXPERIENCE_YEARS: _valid(0),
+        Field.EXPERIENCE_PLATFORM: _valid(None),
+        Field.START_DATE: FieldValue(
+            value="2026-11-30",
+            status=FieldStatus.VALID,
+            raw="la semana que viene",
+            note="approximate: they said 'la semana que viene'; exact day to be confirmed",
+        ),
+        Field.NAME: _valid("Ana García"),
+    }
+    text = readback(fields)
+    assert "30 de noviembre de 2026, aproximada (dijiste: la semana que viene)" in text
+    assert "se confirmará después" in text

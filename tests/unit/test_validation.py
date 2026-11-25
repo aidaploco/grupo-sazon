@@ -12,6 +12,7 @@ from sazon_screening.core.validation import (
     licence,
     name,
     normalise,
+    says_none,
     schedule,
     start_date,
     validate,
@@ -331,3 +332,40 @@ def test_validate_dispatches_every_field():
 @pytest.mark.parametrize("field", list(Field))
 def test_no_validator_raises_on_odd_input(field, raw):
     assert validate(field, raw, today=TODAY).outcome in set(Outcome)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I have no previous experience",
+        "I haven't worked delivery before",
+        "nunca he repartido",
+        "no tengo experiencia",
+        "No he trabajado en reparto antes",
+        "ninguna",
+        "sin experiencia",
+        "none",
+        "never done it",
+        "primera vez",
+        "zero",
+        "cero",
+    ],
+)
+def test_says_none_catches_the_many_ways_of_saying_there_is_nothing(text):
+    assert says_none(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "2 años",
+        "Glovo",
+        "tres años con Rappi",
+        "tengo experiencia",
+        "I worked at Uber Eats",
+        "5",
+        "sí",
+    ],
+)
+def test_says_none_does_not_fire_on_an_answer_that_states_something(text):
+    assert not says_none(text)

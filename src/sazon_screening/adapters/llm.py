@@ -54,7 +54,7 @@ _REPLY_FORMAT = {
         },
     }
 }
-_LOOP_MAX_TOKENS = 1024
+_LOOP_MAX_TOKENS = 2048  # 1024 cut Haiku's reply off ten times in 400 messages
 
 
 class _Verdict(BaseModel):

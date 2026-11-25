@@ -257,6 +257,19 @@ _PLATFORMS = {
 }
 
 
+_NONE_CUES = re.compile(
+    r"\b(no|nunca|jamas|ninguna|ninguno|nada|sin|cero|never|none|nothing|zero|nope|not|"
+    r"havent|hasnt|hadnt|dont|didnt|doesnt|wont|cant)\b|primera vez|first time"
+)
+
+
+def says_none(text: str) -> bool:
+    """Does the candidate's wording say there is nothing ("no previous experience", "I haven't
+    worked delivery before", "nunca he repartido")? A broad cue check, not a list of phrases:
+    it only has to separate "nothing" from an answer that merely states a number or a name."""
+    return _NONE_CUES.search(normalise(text)) is not None
+
+
 def experience_platform(raw: str) -> Result:
     n = normalise(raw)
     if n in {"no", "nope"} or _has(_NO_EXPERIENCE, n):

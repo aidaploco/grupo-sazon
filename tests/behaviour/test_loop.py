@@ -548,3 +548,92 @@ def test_a_none_platform_is_a_real_answer(chat):
         reply("¿Cuándo empiezas?", "start_date"),
     )
     assert chat.values()[Field.EXPERIENCE_PLATFORM] is None
+
+
+def test_a_null_platform_needs_the_candidate_to_have_said_there_is_none(chat):
+    for field, said in ANSWERS[:5]:
+        chat.say(said, [save(field, said)], reply("Siguiente.", "wrong"))
+    # Seen with the real model: years given, platform saved as none, though they never said so.
+    chat.say(
+        "2 años",
+        [save(Field.EXPERIENCE_PLATFORM, "2 años", value=None)],
+        reply("¿En qué plataforma?", "experience_platform"),
+    )
+    assert chat.loop.results[-1][0].startswith("error: they did not say they have no platform")
+    assert Field.EXPERIENCE_PLATFORM not in chat.record.fields
+
+
+@pytest.mark.parametrize(
+    "said",
+    ["I have no previous experience", "I haven't worked delivery before", "nunca he repartido"],
+)
+def test_a_null_platform_is_accepted_in_whatever_words_the_candidate_says_none(chat, said):
+    for field, s_ in ANSWERS[:5]:
+        chat.say(s_, [save(field, s_)], reply("Siguiente.", "wrong"))
+    chat.say(
+        said,
+        [save(Field.EXPERIENCE_PLATFORM, said, value=None)],
+        reply("¿Cuándo empiezas?", "start_date"),
+    )
+    assert chat.values()[Field.EXPERIENCE_PLATFORM] is None
+
+
+def test_a_candidate_who_cannot_give_an_exact_start_date_is_recorded_as_approximate(chat):
+    # Seen five times with simulated candidates: "dije la semana que viene, no el 30 de noviembre".
+    to_read_back(chat)
+    result = chat.say(
+        "pon la semana que viene, el día exacto no lo sé",
+        [
+            save(
+                Field.START_DATE, "la semana que viene", value="2026-11-30", certainty="approximate"
+            )
+        ],
+        reply("Anotado.", None),
+    )
+    record = chat.record
+    assert record.fields[Field.START_DATE].value == "2026-11-30"
+    assert record.fields[Field.START_DATE].note.startswith("approximate")
+    assert "aproximada (dijiste: la semana que viene)" in (
+        result.reply or ""
+    )  # the fixed read-back
+    done = chat.say("sí", [("resolve_confirmation", {"answer": "yes"})], reply("Hecho.", None))
+    assert done.state is State.QUALIFIED
+    from sazon_screening.core.summary import build_summary
+
+    assert any("approximate" in p for p in build_summary(chat.record).open_points)
+
+
+def test_approximate_is_only_for_start_dates_and_needs_a_real_date(chat):
+    chat.say(
+        "sí", [save(Field.LICENCE, "sí", certainty="approximate")], reply("¿Dónde vives?", "city")
+    )
+    assert chat.loop.results[-1][0].startswith(
+        "error: certainty approximate is only for start_date"
+    )
+    for field, said in ANSWERS[:6]:
+        chat.say(said, [save(field, said)], reply("Siguiente.", "wrong"))
+    chat.say(
+        "la semana que viene",
+        [save(Field.START_DATE, "la semana que viene", value="next week", certainty="approximate")],
+        reply("¿Qué día?", "start_date"),
+    )
+    assert chat.loop.results[-1][0].startswith("error: give the date")
+    assert Field.START_DATE not in chat.record.fields
+
+
+def test_the_prompt_carries_the_rules_the_runs_showed_the_model_needs():
+    # A smoke check against deleting them by accident. It cannot show the model obeys them:
+    # that is what the simulated-candidate runs measure.
+    from sazon_screening.core.loop import stable_prompt
+
+    prompt = stable_prompt()
+    for needed in (
+        "together in one step",  # batch the saves: fewer rounds, faster
+        "ask ONCE roughly which day",  # an exact start day is not required
+        "only for a start_date they cannot pin down",
+        '"unsure"',
+        "asks_field to confirm",
+        "never call it for a field they did not mention",
+        "settle it yourself",  # disputes are the model's to resolve
+    ):
+        assert needed in prompt, needed

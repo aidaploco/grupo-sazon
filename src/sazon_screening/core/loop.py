@@ -43,10 +43,11 @@ from sazon_screening.core.turn import (
     _Plan,  # pyright: ignore[reportPrivateUsage]
     _Reader,  # pyright: ignore[reportPrivateUsage]
     _resolve_confirmation,  # pyright: ignore[reportPrivateUsage]
+    _store,  # pyright: ignore[reportPrivateUsage]
     _today,  # pyright: ignore[reportPrivateUsage]
 )
 from sazon_screening.core.typed import typed
-from sazon_screening.core.validation import licence, normalise, validate
+from sazon_screening.core.validation import licence, normalise, says_none, validate
 
 MAX_ROUNDS = 4
 PENDING_CONFIRM = "confirm"  # pending_field while the candidate confirms staged values
@@ -101,7 +102,7 @@ Your job is to collect these answers, one question at a time, in this order: {or
 Answers the candidate volunteers early count; do not ask for them again.
 
 How to work:
-1. When the candidate's message answers one or more questions, call save_answer once per answered field, before replying. An answer you do not save is lost. Pass:
+1. When the candidate's message answers one or more questions, call save_answer once per answered field, before replying, and make all those calls together in one step (as parallel calls), not one after another: it is much faster. An answer you do not save is lost. Pass:
    - field, and said: their own words, copied from their latest message;
    - value: YOUR reading of it, in exactly this form for the field:
        licence: "yes", "no", "in_process" (they are getting one) or "unclear";
@@ -110,9 +111,9 @@ How to work:
        schedule: "morning", "afternoon", "evening" or "flexible";
        experience_years: a whole number (0 if none);
        experience_platform: the platform's name, or null if none;
-       start_date: a date as YYYY-MM-DD, worked out from today's date below;
+       start_date: a date as YYYY-MM-DD, worked out from today's date below. An exact day is nice to have, not required: if they only say something vague ("next week"), save the date it points to, ask ONCE roughly which day, and if they cannot say or object to the exact date, save it again with certainty "approximate". Never ask a second time;
        name: their full name;
-   - certainty: "clear" if you are sure what they meant, "unsure" if it could mean more than one thing.
+   - certainty: "clear" if you are sure what they meant, "unsure" if it could mean more than one thing, and "approximate" only for a start_date they cannot pin down.
    Only save fields the candidate actually answered in their latest message; never call it for a field they did not mention, and never with an empty value.
 2. Each tool result says what happened and what to ask next. Follow it exactly. You never decide who qualifies, who is turned down, or what happens next: the system does.
 3. If you are not sure how to read an answer, or a message packs in several answers you are unsure about, call save_answer with certainty "unsure" for each one. Nothing is saved yet: the tool result tells you to ask the candidate to confirm them together in one natural sentence (for example "Solo para confirmar: tienes carnet, vives en Ciudad de México y tienes coche, ¿es así?"). Set asks_field to confirm, and when they answer call resolve_confirmation. The same applies when a tool asks for any other confirmation (for example "did you mean Madrid?").
@@ -170,7 +171,7 @@ def build_tools(record: ConversationRecord, *, always_all: bool = False) -> list
                         ],
                         "description": "Your reading of it, in the form the instructions give.",
                     },
-                    "certainty": {"type": "string", "enum": ["clear", "unsure"]},
+                    "certainty": {"type": "string", "enum": ["clear", "unsure", "approximate"]},
                 },
                 "required": ["field", "said", "value", "certainty"],
                 "additionalProperties": False,
@@ -355,7 +356,35 @@ def _save_answer(run: _Run, args: dict[str, Any]) -> str:
         return _describe(run)
     result = typed(current, args.get("value"), today=run.today)
     plan.pending_outcome = None
-    sure = str(args.get("certainty", "clear")).lower() != "unsure"
+    certainty = str(args.get("certainty", "clear")).lower()
+    if certainty == "approximate":
+        if current is not Field.START_DATE:
+            return "error: certainty approximate is only for start_date."
+        if result.outcome not in (Outcome.OK, Outcome.DATE_FAR_OUT):
+            return (
+                "error: give the date the phrase points to as YYYY-MM-DD, then mark it approximate."
+            )
+        # An approximate date is a real answer: saved, with their own words, and flagged so the
+        # recruiter sees that the exact day is still to be confirmed.
+        _store(
+            plan, fields, current, result.value, said, result.outcome.value,
+            note=f"approximate: they said '{said}'; exact day to be confirmed",
+        )  # fmt: skip
+        _finalize(run)
+        return _describe(run, result.outcome)
+    if (
+        current is Field.EXPERIENCE_PLATFORM
+        and result.outcome is Outcome.OK
+        and result.value is None
+        and not says_none(said)
+    ):
+        # Seen with the real model: a null platform saved for a candidate who only said "2 años".
+        # "None" has to be what they said, in whatever words.
+        return (
+            "error: they did not say they have no platform. Ask which delivery platform they "
+            "worked on."
+        )
+    sure = certainty != "unsure"
     # "No" disqualifies, so it needs two independent readings to agree: the model's and the
     # plain pattern check on the candidate's words. If they differ, ask before acting.
     if (
@@ -395,7 +424,8 @@ def _save_answer(run: _Run, args: dict[str, Any]) -> str:
             message += (
                 " If they are confirming the read-back, call resolve_confirmation with yes. If "
                 "they dispute it, say what is recorded and ask what exactly should change; set "
-                "asks_field to readback."
+                "asks_field to readback. If what they dispute is that a start date is too exact, "
+                "save it again with certainty approximate."
             )
         return message
     _apply_one(plan, fields, current, said, result)

@@ -162,6 +162,13 @@ def test_the_conversation_opens_with_a_user_message_even_when_it_starts_with_our
     assert [m["role"] for m in first] == ["user", "assistant", "user"]
 
 
+def test_the_reply_has_room_for_reasoning_as_well_as_text():
+    # At 1024 tokens Haiku's reply was cut off ten times in 400 messages.
+    client = LoopClient(_reply())
+    _run(client)
+    assert client.requests[0]["max_tokens"] >= 2048
+
+
 def test_without_caching_the_prompt_is_one_string():
     client = LoopClient(_reply())
     _run(client, volatile="V")
