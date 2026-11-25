@@ -313,8 +313,13 @@ def _describe(run: _Run, outcome: Outcome | None = None) -> str:
 
 def _grounded(said: str, message_normalised: str) -> bool:
     """Every word of a saved answer must appear in the candidate's latest message."""
-    words = re.findall(r"[a-z0-9]{3,}", normalise(said))
-    return all(w in message_normalised for w in words)
+    tokens = re.findall(r"[a-z0-9]+", normalise(said))
+    words = [t for t in tokens if len(t) >= 3]
+    if words:  # short words ("de", "y") are ignored next to real ones
+        return all(w in message_normalised for w in words)
+    # Nothing but short tokens ("x", "2", "no"): an empty check would pass anything, so each one
+    # must be a whole word of the message. Seen with the real model: years saved as "x".
+    return bool(tokens) and all(t in message_normalised.split() for t in tokens)
 
 
 def _save_answer(run: _Run, args: dict[str, Any]) -> str:
