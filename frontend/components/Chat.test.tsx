@@ -1,0 +1,102 @@
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import Chat from './Chat'
+
+const ID = '11111111-1111-1111-1111-111111111111'
+const opening = { id: 'm0', role: 'agent', text: 'Hola, soy el asistente.', at: '' }
+
+type Handler = (url: string, init?: RequestInit) => Response | Promise<Response>
+function mockFetch(handler: Handler) {
+  const fn = vi.fn(async (url: string, init?: RequestInit) => handler(String(url), init))
+  vi.stubGlobal('fetch', fn)
+  return fn
+}
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+const chatState = (messages = [opening], done = false) => json({ id: ID, state: 'in_progress', done, messages })
+
+beforeEach(() => vi.unstubAllGlobals())
+afterEach(() => vi.unstubAllGlobals())
+
+describe('Chat', () => {
+  it('shows the stored conversation and sends a message', async () => {
+    const fetchMock = mockFetch((url, init) => {
+      if (init?.method === 'POST') return json({ reply: '¿Tienes carnet?', done: false, state: 'in_progress' })
+      return chatState()
+    })
+    render(<Chat conversationId={ID} />)
+    expect(await screen.findByText('Hola, soy el asistente.')).toBeInTheDocument()
+
+    await userEvent.type(screen.getByLabelText('Tu mensaje'), 'hola, sí{Enter}')
+    expect(await screen.findByText('¿Tienes carnet?')).toBeInTheDocument()
+    expect(screen.getByText('hola, sí')).toBeInTheDocument()
+
+    const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')
+    expect(post?.[0]).toBe(`/api/conversations/${ID}/messages`)
+    const body = JSON.parse(String(post?.[1]?.body))
+    expect(body.text).toBe('hola, sí')
+    expect(body.client_id.length).toBeGreaterThanOrEqual(8)
+  })
+
+  it('shows candidate and agent text as text, never as markup', async () => {
+    const attack = '<img src=x onerror="window.__pwned=1"><b>bold</b>'
+    mockFetch((_, init) => (init?.method === 'POST' ? json({ reply: attack, done: false, state: 'in_progress' }) : chatState([{ ...opening, text: attack }])))
+    const { container } = render(<Chat conversationId={ID} />)
+    expect(await screen.findAllByText(attack)).toHaveLength(1)
+    await userEvent.type(screen.getByLabelText('Tu mensaje'), `${attack}{Enter}`)
+    await waitFor(() => expect(screen.getAllByText(attack)).toHaveLength(3))
+    expect(container.querySelector('img')).toBeNull()
+    expect(container.querySelector('b')).toBeNull()
+  })
+
+  it('retries a failed send with the same id, so it cannot run twice', async () => {
+    let attempts = 0
+    const ids: string[] = []
+    mockFetch((_, init) => {
+      if (init?.method !== 'POST') return chatState()
+      ids.push(JSON.parse(String(init.body)).client_id)
+      attempts += 1
+      return attempts === 1 ? json({ error: 'down' }, 502) : json({ reply: 'ok, gracias', done: false, state: 'in_progress' })
+    })
+    render(<Chat conversationId={ID} />)
+    await screen.findByText(opening.text)
+    await userEvent.type(screen.getByLabelText('Tu mensaje'), 'sí{Enter}')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not send')
+    await userEvent.click(screen.getByRole('button', { name: 'Enviar' }))
+    expect(await screen.findByText('ok, gracias')).toBeInTheDocument()
+    expect(ids).toHaveLength(2)
+    expect(ids[0]).toBe(ids[1])
+    expect(screen.getAllByText('sí')).toHaveLength(1) // the bubble was not added twice
+  })
+
+  it('drops a message the server refuses and gives the text back', async () => {
+    mockFetch((_, init) => (init?.method === 'POST' ? json({ detail: 'too long' }, 422) : chatState()))
+    render(<Chat conversationId={ID} />)
+    await screen.findByText(opening.text)
+    await userEvent.type(screen.getByLabelText('Tu mensaje'), 'demasiado{Enter}')
+    expect(await screen.findByRole('alert')).toHaveTextContent('could not be sent')
+    expect(screen.getByLabelText('Tu mensaje')).toHaveValue('demasiado')
+    expect(screen.queryByText('demasiado', { selector: 'li' })).toBeNull()
+  })
+
+  it('closes the chat when the conversation is done', async () => {
+    mockFetch((_, init) => (init?.method === 'POST' ? json({ reply: 'Gracias.', done: true, state: 'qualified' }) : chatState()))
+    render(<Chat conversationId={ID} />)
+    await screen.findByText(opening.text)
+    await userEvent.type(screen.getByLabelText('Tu mensaje'), 'sí{Enter}')
+    expect(await screen.findByText(/ha terminado/)).toBeInTheDocument()
+    expect(screen.queryByLabelText('Tu mensaje')).toBeNull()
+  })
+
+  it('opens an already finished conversation as finished', async () => {
+    mockFetch(() => chatState([opening], true))
+    render(<Chat conversationId={ID} />)
+    expect(await screen.findByText(/ha terminado/)).toBeInTheDocument()
+  })
+
+  it('says so when the conversation cannot be loaded', async () => {
+    mockFetch(() => json({}, 404))
+    render(<Chat conversationId={ID} />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('could not be loaded')
+  })
+})

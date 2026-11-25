@@ -67,12 +67,26 @@ jobs:
       - name: Build image
         run: docker build -t sazon-screening:ci .
 
+  web:
+    # The frontend runs its checks inside the same Node image it is built from, so CI needs
+    # no third-party setup action and uses the Node version the image ships.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install, type-check, lint, test, build
+        run: |
+          docker run --rm -v "$PWD/frontend:/app" -w /app node:22-alpine sh -c \
+            "npm ci && npm run typecheck && npm run lint && npm test && npm run build"
+      - name: Build the web image
+        run: docker build -t sazon-web:ci ./frontend
+
   # The single check to require in branch protection. `if: always()` is
   # load-bearing: without it a failed dependency skips this job, and GitHub
   # treats a skipped required check as passing. Fail closed: only `success`
   # counts, so a skipped fork PR shows red instead of a false green.
   ci-success:
-    needs: [lint, test, secrets, docker]
+    needs: [lint, test, secrets, docker, web]
     if: always()
     runs-on: ubuntu-24.04
     steps:

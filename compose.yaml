@@ -1,3 +1,9 @@
+# docker compose up --build        the database, the API and the web app at http://127.0.0.1:3000
+# docker compose up -d db          just the database, to run the API and the web app natively
+#
+# `api` needs the key in `.env` (copy `.env.example`); it is passed in as an environment
+# variable, never built into the image. The recruiter pages have no login, so both ports are
+# published on this machine's 127.0.0.1 only. Do not change that.
 services:
   db:
     image: postgres:17-alpine
@@ -14,6 +20,38 @@ services:
       interval: 5s
       timeout: 3s
       retries: 5
+
+  api:
+    build: .
+    image: sazon-screening-api:local
+    env_file: .env
+    environment:
+      # The host's .env points at the database on localhost:5434; inside the network it is `db`.
+      DATABASE_URL: postgresql://sazon:sazon@db:5432/sazon
+    # Inside the container the server must listen on all addresses; the port is published below
+    # on 127.0.0.1 only, so nobody else on the network can reach it.
+    command: ["python", "-m", "sazon_screening.web", "--host", "0.0.0.0", "--port", "8000"]
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  web:
+    build: ./frontend
+    image: sazon-screening-web:local
+    environment:
+      API_BASE_URL: http://api:8000
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      api:
+        condition: service_healthy
 
 volumes:
   pg_data:

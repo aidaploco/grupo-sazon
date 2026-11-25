@@ -2,7 +2,7 @@
 
 A chat agent that screens delivery-driver applicants in Spanish and English, and a recruiter tool to track every candidate. Built for a restaurant chain with 45 locations across Spain and Mexico and about 1,000 applications a week.
 
-**Status:** M1 of 11 is done (the agent in a terminal) and M2 is built on a branch: a web chat, a recruiter list and detail page, and a behind-the-scenes view that shows each turn's tool calls and what code did with them. See `PLAN.md`.
+**Status:** M1 of 11 is done (the agent in a terminal) and M2 is built on a branch: a web chat with a live behind-the-scenes panel (each turn's tool calls and what code did with them), and recruiter list and detail pages. See `PLAN.md`.
 
 ## How it works
 
@@ -45,15 +45,23 @@ uv run python -m sazon_screening.console # chat with the agent (use made-up deta
 
 The console prints the recruiter summary when the conversation ends.
 
-Or use the web app:
+Or use the web app. Everything in Docker (needs `.env` with the API key):
 
 ```bash
-uv run python -m sazon_screening.web     # http://127.0.0.1:8000
+docker compose up --build                # http://127.0.0.1:3000
 ```
 
-- `/` starts a candidate chat (Spain or Mexico). Each chat has a "ver por dentro" link.
-- `/recruiter` lists every conversation, with a state filter; each row opens the detail page (summary, transcript, timeline) and the **trace**: per turn, what the model asked for, what code accepted or rejected and why, and whether the reply was the model's or a fixed line. It refreshes every two seconds, so it can sit beside the chat.
-- There is no login. These pages show candidates' own words, so the server listens on localhost only. Do not expose it as it is.
+Or only the database in Docker and the rest natively (needs Node 22.13 or newer):
+
+```bash
+docker compose up -d db
+uv run python -m sazon_screening.web                 # the API on 127.0.0.1:8000
+cd frontend && npm ci && npm run dev                 # the web app on 127.0.0.1:3000
+```
+
+- `/` starts a candidate chat (Spain or Mexico). The chat page shows the **behind-the-scenes panel** beside it, refreshed live: per turn, what the model asked for, what code accepted or rejected and why, and whether the reply was the model's or a fixed line.
+- `/recruiter` lists every conversation with a state filter; a row opens the detail page (summary, timeline, transcript, and the same trace).
+- There is no login. These pages show candidates' own words, so both ports are published on localhost only. Do not expose them as they are.
 
 ## Tests and checks
 
@@ -61,6 +69,7 @@ uv run python -m sazon_screening.web     # http://127.0.0.1:8000
 uv run pytest                            # unit, store (starts a throwaway Postgres: needs Docker), behaviour
 uv run ruff format --check . && uv run ruff check .
 uv run pyright
+cd frontend && npm run typecheck && npm run lint && npm test    # the web app
 ```
 
 The behaviour tests play the model with a script, so they test the rules and gates exactly and need no API key. The simulated-candidate evaluation (`evals/simulate.py`) spends real API money; see the evaluation document for the commands.
@@ -77,6 +86,7 @@ Set in `.env` (see `.env.example`). The defaults are what the evaluation chose.
 | `SMALL_MODEL` | `claude-haiku-5-5` | Consent judge and the safety-net read |
 | `AGENT_EFFORT` | `low` | Fastest and cheapest setting with no loss of accuracy in the measured runs |
 | `LOOP_DEADLINE_S` | `8` | Longest a candidate waits before a fixed line goes out |
+| `API_BASE_URL` | `http://127.0.0.1:8000` | Read by the web app (`frontend/`) at request time: where its `/api/*` calls go. Compose sets it to `http://api:8000` |
 
 ## What is not here yet
 
