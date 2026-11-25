@@ -1,18 +1,80 @@
 # Grupo Sazón — Driver Screening Agent
 
-A chat agent that screens delivery-driver applicants, plus a small recruiter tool.
-Status: under construction (M1). See `PLAN.md` for the build plan and `docs/` for the design.
+A chat agent that screens delivery-driver applicants in Spanish and English, and a recruiter tool to track every candidate. Built for a restaurant chain with 45 locations across Spain and Mexico and about 1,000 applications a week.
 
-## Development
+**Status:** M1 of 11 is done: the agent runs end to end in a terminal against a real model and a real Postgres, ending in `qualified`, `disqualified` or `needs_review` with a recruiter summary. The web chat, the recruiter app and the behind-the-scenes trace view come next. See `PLAN.md`.
 
-```sh
-uv sync                                  # Python is pinned in .python-version
+## How it works
+
+The agent is a **bounded tool loop**: the model reasons about each message and acts through three tools, and code is the rulebook it cannot override.
+
+- **The model** works out what the candidate meant, says how sure it is, asks them to confirm when it is not, settles disputes, flags odd conversations, and words its replies.
+- **Code** validates every value, makes every state change and disqualification, fixes the messages that matter (the opening, the read-back, the closes), and stores everything in Postgres in one transaction per turn.
+
+```
+candidate ─> turn.py ─> agent model (Sonnet, tool loop) ─┐
+                │         save_answer / resolve_confirmation / flag_for_recruiter
+                │                                         ▼
+                │           typed values ─> validation ─> outcome rules ─> state machine
+                │                                         │
+                └─ small model (Haiku): consent judge, and a parallel read of every message
+                                                          ▼
+                                                      Postgres
+```
+
+Guards, each added because the evaluation showed the failure it prevents:
+
+- a saved answer's words must appear in the candidate's latest message (the model once invented a name);
+- when unsure, the model asks the candidate to confirm instead of saving, and several readings are confirmed in one sentence;
+- a licence "No" needs a second reading to agree before anyone is disqualified;
+- a model reply goes out only if it passes a gate (no job or pay promise, no leaked instructions, asks about the right field), otherwise the fixed line goes out;
+- nothing waits past 8 seconds, and the small model catches any answer the agent model heard but did not save.
+
+Why it is built this way, with the numbers: [`docs/tool-loop-evaluation.md`](docs/tool-loop-evaluation.md). The conversation design: [`docs/phase1-design.md`](docs/phase1-design.md). The plan: [`PLAN.md`](PLAN.md).
+
+## Quickstart
+
+Requires [uv](https://docs.astral.sh/uv/), Docker, and an Anthropic API key.
+
+```bash
+uv sync                                  # Python version is pinned in .python-version
 docker compose up -d db                  # Postgres on localhost:5434
-cp .env.example .env
-uv run pytest tests/unit                 # fast, no services
-uv run pytest                            # everything (store tests start their own Postgres, need Docker)
+cp .env.example .env                     # then set ANTHROPIC_API_KEY
+uv run python -m sazon_screening.console # chat with the agent (use made-up details)
+```
+
+The console prints the recruiter summary when the conversation ends.
+
+## Tests and checks
+
+```bash
+uv run pytest                            # unit, store (starts a throwaway Postgres: needs Docker), behaviour
 uv run ruff format --check . && uv run ruff check .
 uv run pyright
 ```
 
-A full README (architecture, decisions, sample conversations) lands in M4 and M10.
+The behaviour tests play the model with a script, so they test the rules and gates exactly and need no API key. The simulated-candidate evaluation (`evals/simulate.py`) spends real API money; see the evaluation document for the commands.
+
+## Configuration
+
+Set in `.env` (see `.env.example`). The defaults are what the evaluation chose.
+
+| Setting | Default | |
+|---|---|---|
+| `DATABASE_URL` | none (required) | Postgres |
+| `ANTHROPIC_API_KEY` | none | Required to talk to the agent |
+| `AGENT_MODEL` | `claude-sonnet-5-5` | Runs the conversation. `claude-haiku-5-5` is about 10× cheaper |
+| `SMALL_MODEL` | `claude-haiku-5-5` | Consent judge and the safety-net read |
+| `AGENT_EFFORT` | `low` | Fastest and cheapest setting with no loss of accuracy in the measured runs |
+| `LOOP_DEADLINE_S` | `8` | Longest a candidate waits before a fixed line goes out |
+
+## What is not here yet
+
+English and the Spain/Mexico overlay, the web chat, the recruiter app and trace view, input guardrails, the evaluation gate in CI, follow-up messages to silent candidates, and the design documents (ATS API, WhatsApp, deployment, scale). All are in the plan. The service-area list is a placeholder, and the FAQ entries are assumed, since neither was provided.
+
+## Known limits
+
+- The evidence behind the model choice comes from simulated candidates and small samples; many differences are inside the error bars.
+- Messages with four or more facts can take about 8 seconds on Sonnet; progress is kept, but the candidate may get a fixed line for that message.
+- Facts a candidate volunteers before giving consent are not stored (privacy by design), so they are asked again.
+- Recruiter login will be email and password only (no SSO or MFA), and WhatsApp is a design document, not a channel.

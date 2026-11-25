@@ -1,11 +1,11 @@
 # Grupo Sazón — Driver Screening Agent: Build Plan
 
-Working plan for building the project. It condenses two earlier documents, which stay the source of truth for detail:
+Working plan for the project. It condenses two earlier documents, kept in `docs/`:
 
-- **Phase 1 design** (`~/grupo-sazon-phase1-design.md`): how the conversation works. Cited below as **P1 §n**.
-- **Phase 2 build plan** (`~/grupo-sazon-phase2-build-plan.md`): architecture, data model, scope. Cited as **P2 §n**.
+- **Phase 1 design** (`docs/phase1-design.md`): how the conversation works. Cited as **P1 §n**.
+- **Phase 2 build plan** (`docs/phase2-build-plan.md`): architecture, data model, scope. Cited as **P2 §n**. Parts of it are superseded (the turn lifecycle, the LLM choice); see §2 and `docs/tool-loop-evaluation.md`.
 
-Status: **planning only, no code yet.** Values marked ASSUMED are ours, not the client's.
+Status: **M1 is done** (see §7). Values marked ASSUMED are ours, not the client's.
 
 ---
 
@@ -13,121 +13,134 @@ Status: **planning only, no code yet.** Values marked ASSUMED are ours, not the 
 
 A chat agent that screens driver applicants the way Phase 1 describes, plus a small recruiter web app to track every candidate.
 
-**Core principle: the model talks and extracts; code decides.** The LLM proposes structured field updates. Deterministic code validates them, picks the next stage, makes every disqualification, and words every message that matters. All state lives in Postgres, so a restart loses nothing.
+**Core principle: the model reasons and acts through a small set of gated tools; code is the rulebook it cannot override.**
 
-Deliverables, checked against the assignment spec on 2026-11-24 (the spec's own list first):
+- **The model decides:** what the candidate meant (it hands code a typed reading of each answer), whether it is sure, when to ask them to confirm, how to settle a dispute, when to flag a conversation, and how to word its replies.
+- **Code decides:** whether a value is valid, every state transition, every disqualification, which messages are fixed (opening, read-back, closes, the out-of-area notice), and what gets stored. All state lives in Postgres, so a restart loses nothing.
+
+Nothing the model says can change a candidate's state or stored data except through a tool call that code validates. Each of these guards was added because the evaluation showed the failure it prevents (`docs/tool-loop-evaluation.md`):
+
+| Guard | What it prevents |
+|---|---|
+| Typed values per field, validated in code | Matching free text with patterns, the main source of wrong answers |
+| Grounding: a saved answer's words must be in the candidate's latest message | The model inventing a value (it once saved a name as "placeholder") |
+| Certainty `unsure`: nothing saved until the candidate confirms, several readings confirmed in one sentence | Acting on a misread answer |
+| A licence "No" must also pass a plain check of the candidate's words, or it is confirmed first | Disqualifying someone on one reading |
+| Reply gate: length, no job or pay promise, no leaked instructions, asks about the field code expects; otherwise the fixed line | Unsafe or off-track replies |
+| Hard per-message deadline (8 s) with progress kept | A candidate waiting indefinitely |
+| A small model reads every message in parallel; code saves what the agent model heard but did not save | Dropped answers |
+
+Deliverables, checked against the assignment spec on 2026-11-24:
 
 - Git repository with source code.
 - Process design document (Phase 1 output), 1–2 pages.
 - Short demo video, 5–10 minutes (plan: about 8).
-- README: setup, architecture overview, key design decisions, potential improvements. Also justifies the LLM choice (a core requirement).
+- README: setup, architecture overview, key design decisions, potential improvements, and the justification of the LLM choice (a core requirement).
 - Sample conversations.
-- Not in the spec's list, but in the plan: eval suite with a gate, design docs (ATS API, WhatsApp, deployment, scale).
+- Not in the spec's list but in the plan: an eval suite with a gate, and design docs (ATS API, WhatsApp, deployment, scale).
 - **Phase 3, live presentation (1 hour, to an Orbio engineer):** 15 min product, 15 min architecture, 10 min discussion (improvements, scaling to 10K candidates/week), plus intro and Q&A. Prepared in M10.
 
-The spec's two required items are the conversational agent and the recruiter tracking tool. Everything else is bonus (10% of the rubric); Process Design is 25%, Technical Build 40%, Presentation 25%.
+The spec's two required items are the conversational agent and the recruiter tracking tool. Everything else is bonus (10% of the rubric). Process Design is 25%, Technical Build 40%, Presentation 25%.
 
-## 2. Decisions (defaults taken from P2 §0)
-
-These are the Phase 2 recommendations. Treat them as agreed unless you change them. The first row is already resolved by where this folder lives.
+## 2. Decisions
 
 | # | Decision | Choice |
 |---|---|---|
-| 7 | Repo | **This folder, `~/vscode/grupo-sazon/`**, package `sazon_screening`. (P2 proposed `grupo-sazon-screening`; superseded.) `git init` happens in M1. |
-| 1 | LLM | Claude Haiku 5.5 for every call; Sonnet 5.5 is a one-line settings change; the exact model id is pinned in settings. OpenAI small model is a config-switch fallback behind the adapter; compare both on the M4 smoke scenarios, keep the better. M1–M3 use Haiku. |
-| 2 | Web framework | FastAPI |
-| 3 | Recruiter UI | Server-rendered Jinja2 + about 50 lines of plain JS. No build step. |
-| 4 | Database | Postgres 17 via `compose.yaml` (needs `SKIP LOCKED`, advisory locks, JSONB, partial unique indexes; no SQLite fallback) |
-| 5 | Recruiter auth | `recruiters` table (email, argon2 hash) created by a CLI command; signed session cookie; CSRF token on every POST. No SSO or MFA, and the README says so. |
-| 6 | Voice | Not in the build. Stretch only, and only if M1–M9 are green. |
-| 8 | Visibility | Private repo, reviewers invited. Public only if required, after a full-history gitleaks pass. |
-
-Open: confirm or override any of the above before M1.
+| 1 | LLM | **Claude Sonnet 5.5 at low effort runs the conversation; Claude Haiku 5.5 judges consent and reads every message in parallel (the safety net).** Ids pinned in settings, verified 2026-11-24. Haiku as the agent model is a one-line setting (10× cheaper, but it forgets to save answers about one message in six and relies on the net). An OpenAI model is compared in M4 on the same evals. Evidence: `docs/tool-loop-evaluation.md`. |
+| 2 | Agent shape | A **bounded tool loop**: `save_answer(field, said, value, certainty)`, `resolve_confirmation`, `flag_for_recruiter`. Not multi-agent: one agent, three tools, nothing that writes to the database. The FAQ stays in the prompt (no RAG, no scheduling tool). |
+| 3 | Re-asks | **Four per field** (Phase 1 said two). The screening runs without a person in the conversation, so the agent gets more chances to settle an unclear answer itself. An unclear licence gets two clarifying questions. Out of attempts: `needs_review`, a visible queue, never a block on the candidate. A failed read-back hands over only after five attempts, as a last resort against an endless loop. |
+| 4 | Start date | An exact day is not required at screening. The agent asks once roughly which day; if the candidate cannot say, it records the week as **approximate**, in their own words, flagged for the recruiter. |
+| 5 | Repo | This folder, package `sazon_screening`. |
+| 6 | Web framework | FastAPI |
+| 7 | Recruiter UI | Server-rendered Jinja2 + about 50 lines of plain JS. No build step. |
+| 8 | Database | Postgres 17 via `compose.yaml` (needs `SKIP LOCKED`, advisory locks, JSONB, partial unique indexes; no SQLite fallback). Synchronous psycopg throughout. |
+| 9 | Recruiter auth | `recruiters` table (email, argon2 hash) created by a CLI command; signed session cookie; CSRF token on every POST. No SSO or MFA, and the README says so. |
+| 10 | Voice | Not in the build. Stretch only, and only if M1–M9 are green. |
+| 11 | Visibility | Private repo, reviewers invited. Public only if required, after a full-history gitleaks pass. |
 
 ## 3. Architecture
 
 ```
-candidate browser ─┐                                   ┌─ LLM adapter (one vendor file)
+candidate browser ─┐                                   ┌─ agent model (tool loop, Sonnet)
 console / evals  ──┼─> MessagingChannel ─> turn.py ────┤
-(WhatsApp: design) ┘         │           (lifecycle)   └─ guardrails, yes/no judge
+(WhatsApp: design) ┘         │           (lifecycle)   └─ small model (consent judge, safety net)
                              │                │
-                             │      validation ─> outcomes ─> state machine
+                             │   tools ─> typed.py / validation.py ─> outcomes ─> state machine
                              │                │
                              └────────── Postgres ──────────┐
                                   ▲           ▲             │
-                    worker (sweeper + jobs)   └── recruiter app (list, detail, actions, analytics)
-evals/run.py drives turn.py through the console channel with a fake clock
+                    worker (sweeper + jobs)   └── recruiter app (list, detail, trace, actions, analytics)
+evals/simulate.py: simulated candidates with a hidden true profile talk to the production agent
 ```
 
-**Dependency rule.** `core/` imports only the standard library, pydantic and itself. `adapters/` and `web/` import `core/`, never the reverse. A unit test walks the AST of `core/` and fails on any other import. This is what lets the whole flow run against a fake LLM and keeps a vendor swap to one file.
+**Dependency rule.** `core/` imports only the standard library, pydantic and itself. `adapters/` and `web/` import `core/`, never the reverse. A unit test walks the AST of `core/` and fails on any import it does not allow. This keeps the flow testable against a scripted model and a vendor swap to one file.
 
-### Repository layout
+### Repository layout (built files; planned ones marked)
 
 ```
 grupo-sazon/
-  PLAN.md
-  pyproject.toml            Python >=3.13,<3.14
-  compose.yaml              db, web, worker
-  .env.example, README.md
-  docs/                     phase1-design.md, ats-api.md, whatsapp.md, deployment.md
-  .github/workflows/ci.yml  gitleaks, ruff, pytest, eval smoke
+  PLAN.md, README.md, pyproject.toml (Python 3.13, uv), compose.yaml, Dockerfile, .env.example
+  docs/                     phase1-design.md, phase2-build-plan.md, tool-loop-evaluation.md
+                            (planned: ats-api.md, whatsapp.md, deployment.md)
+  .github/workflows/ci.yml  gitleaks, ruff, pyright, pytest + coverage, docker build
   src/sazon_screening/
     settings.py             pydantic-settings; missing config stops startup
+    wiring.py               builds the agent exactly as it runs in production
+    console.py              chat in a terminal
     core/                   no web, no DB driver, no vendor imports
-      models.py             TurnUpdate (extra=forbid), CandidateContext, field enums
-      states.py             State enum, TRANSITIONS table, transition() raises on illegal move
-      validation.py         one pure function per field -> (value, Outcome)
-      outcomes.py           Outcome -> line id, retryable, next step
-      lines.py              canonical ES/EN lines by id; Spain/Mexico overlay
-      prompts.py            first_contact(), resume(), reengagement()
-      guardrails.py         input verdict, output checks
-      confirm.py            yes/no judge
-      summary.py            recruiter summary built by code, never by the model
+      models.py             TurnUpdate, records, commit types, field enums
+      states.py             State, TRANSITIONS, transition() raises on an illegal move
+      outcomes.py           Outcome -> rule: line, re-ask limit, next step
+      validation.py         pattern validators: the fallback reader, the cross-check, the safety net
+      typed.py              validators for the typed values the model hands over
+      areas.py              service areas (ASSUMED placeholder list, one file)
+      lines.py              canonical Spanish lines, read-back, confirmation summary
+      persona.py            the assistant's voice and the FAQ
+      confirm.py            yes/no judge; a failure is never a yes
+      summary.py            recruiter summary built by code
       turn.py               handle_turn(): the lifecycle in §5
-      ports.py              LLM, Store, MessagingChannel, Clock protocols
+      loop.py               the tool loop: prompt, tools, gates, staged confirmations
+      ports.py              LLM, ToolLoop, Store, Clock, MessagingChannel protocols
+      (planned) guardrails.py, prompts for resume and re-engagement
     adapters/
       llm.py                the only file that imports a vendor SDK
-      store_pg.py           SQL; migrate(); migrations/001_init.sql
-      channels/web.py, channels/console.py
-    web/
-      app.py, chat.py, recruiter.py, auth.py, templates/, static/chat.js
-    worker.py               sweeper tick and job claim loop
-    privacy.py, tracing.py  scrubbing, PII-free spans
-  evals/                    run.py, scenarios.yaml, personas.py
-  tests/                    unit/, store/, behaviour/, web/
+      store_pg.py           SQL, migrate(), migrations/ (001 init, 002 message turn index)
+      clock.py, channels/console.py
+    (planned) web/          app, chat, recruiter, auth, templates, static/chat.js
+    (planned) worker.py     sweeper tick and job claim loop
+  evals/                    simulate.py, personas.py, common.py, probe_speed.py
+  tests/                    unit/, store/ (real Postgres), behaviour/ (scripted model)
 ```
 
 ## 4. Data model and state machine
 
-Tables (full columns and constraints in P2 §3): `candidates`, `conversations`, `messages`, `transitions` (insert-only), `field_history` (insert-only), `jobs`, `audit_events`, `recruiters`.
+Tables (full columns and constraints in P2 §3): `candidates`, `conversations`, `messages`, `transitions` (insert-only), `field_history` (insert-only). Planned: `jobs`, `audit_events`, `recruiters`.
 
 - Candidates and conversations are separate because reapplying opens a new conversation (P1 §2).
 - `fields` on the conversation is the current view; `field_history` is the record. A correction appends a row.
-- `pending_field` is stored because drop-off by stage cannot be derived from `state` alone.
+- `pending_field` is stored because drop-off by stage cannot be derived from `state` alone. `pending_outcome` carries a decision waiting on a yes or no, including staged readings (`confirm_values:<json>`).
 
-**Transitions** (P1 §2, unchanged, a dict in `states.py`): `new→in_progress`; `in_progress→{qualified, disqualified, needs_review, stalled, abandoned}`; `stalled→{in_progress, abandoned}`. Terminal states have no exits.
+**Transitions** (P1 §2, a dict in `states.py`): `new→in_progress`; `in_progress→{qualified, disqualified, needs_review, stalled, abandoned}`; `stalled→{in_progress, abandoned}`. Terminal states have no exits.
 
-**Write rule.** Every state change is one transaction: `UPDATE conversations SET … version = version+1 WHERE id=$1 AND state=$expected AND version=$v`, then the `transitions` row, `field_history` rows, the outbound `messages` row and any `jobs` row. Zero rows updated means someone else moved first: rerun the turn once, then send the fallback line. No lock is held across the LLM call.
+**Write rule.** Every state change is one transaction: `UPDATE conversations SET … version = version+1 WHERE id=$1 AND state=$expected AND version=$v`, then the `transitions` row, `field_history` rows and the outbound `messages` row. Zero rows updated means someone else moved first: rerun the turn once, then send the fallback line. No lock is held across a model call.
 
 **Delivery keys:** `{conversation}:turn:{n}` and `{conversation}:nudge:{k}`; a unique index makes a retried send a no-op.
 
 ## 5. Conversation turn lifecycle (`turn.handle_turn`)
 
-1. **Dedupe**: insert inbound message, `ON CONFLICT DO NOTHING` on (channel, external_message_id), commit. Duplicate of a processed message returns the stored reply; in flight returns nothing; unprocessed for over a minute is processed now.
-2. **Load** conversation, build `CandidateContext`. While `consented_at` is null, the reply goes only to `confirm.py`. Nothing is extracted before consent.
-3. **Input guardrails**: length cap in code, then one small model call (injection, abuse, off-topic). Flagged: set `flagged`, send redirect, extract nothing.
-4. **Extract**: one model call returns `TurnUpdate` (language, proposed fields with confidence and ambiguity flags, `asks_field`, `reply_draft`). Schema failure or refusal retries once, then the fallback line.
-5. **Validate** each proposed field in code, giving a typed `Outcome`.
-6. **Decide**: code applies valid values, counts re-asks, picks the next pending field and any transition. Licence No and out-of-area are decided here only.
-7. **Compose**: send the model's draft only if every proposed value validated, `asks_field` matches the field code chose, and it passes output checks (length, no hiring/pay promise, no rule leakage, no other candidate's data). Otherwise send the canonical line. Opening, read-back, disqualification, closes, nudges and fallback are always canonical.
-8. **Persist** in one transaction (write rule), which also sets `processed_at` on the inbound row.
-9. **Send** after commit.
+1. **Dedupe.** Insert the inbound message, `ON CONFLICT DO NOTHING` on (channel, external_message_id). A duplicate of a processed message returns the stored reply; one still in flight returns nothing; one unprocessed for over a minute is processed now.
+2. **Consent.** Until consent, only the yes/no judge reads the reply: obvious answers in code, otherwise the small model, and a failure is never a yes. Nothing is extracted or saved before consent.
+3. **Input guardrails** (planned, M4): a length cap in code and one small-model verdict for injection and abuse.
+4. **The loop** (`loop.py`). The agent model gets the whole conversation, the saved answers and the pending question, and calls tools. Each `save_answer` runs through code: the words must come from the candidate's latest message; the value is validated against its fixed shape; the outcome rules decide what happens next. Unsure readings are staged and the model asks the candidate to confirm them together. A licence "No" is cross-checked. One save per field per message.
+5. **The reply.** The model's reply goes out only if it passes the gate and asks about the field code expects. Otherwise the fixed line goes out. The opening, read-back, disqualification, closes and the out-of-area notice are always fixed, and the loop stops as soon as the reply is one of those.
+6. **Deadline and safety net.** Nothing waits past 8 s. Meanwhile a small model reads the same message, and anything the agent model heard but did not save is saved by code.
+7. **Persist** in one transaction (write rule), which also sets `processed_at` on the inbound row, then **send**.
 
-P2 §4 has the table mapping every Phase 1 edge case to where it lives; use it as the checklist when writing `turn.py`.
+The plain-read path (`Deps.tool_llm` unset) is kept: the tests drive it and the safety net uses its reader.
 
-## 6. Phase 1 gaps and proposed fixes
+## 6. Phase 1 gaps and fixes
 
-From P2 §11. These change the build, so they are recorded here. All are proposals until approved; the build follows them by default.
+From P2 §11. These change the build, so they are recorded here.
 
 1. **Recruiter advance/reject vs. terminal states** → a `disposition` column outside the state machine.
 2. **Web chat has no phone** → optional phone field on the start page, validated as E.164 in code; time zone from city, else market.
@@ -135,116 +148,106 @@ From P2 §11. These change the build, so they are recorded here. All are proposa
 4. **"Never edited" history vs. erasure** → erasure deletes rows and leaves an `erased` audit event.
 5. **"Flagged for a human" has no state** → a `flagged` boolean; the conversation can still finish.
 6. **Availability is one value but "part-time and weekends" is real** → store a list.
-7. **FAQ content undefined** → write about ten entries, marked ASSUMED, in the prompt (no RAG).
-8. **`stalled` depends on the sweeper** (a SHOULD item) → see cut line.
+7. **FAQ content undefined** → about ten entries, marked ASSUMED, in the prompt (no RAG).
+8. **`stalled` depends on the sweeper** (SHOULD) → see cut line.
 9. **Out of area asks the name after the decision** → `pending_outcome` step; closes after name.
 10. **Opening language unspecified** → from the link, default Spanish.
+11. **An exact start date is not always known** → approximate dates (§2, decision 4).
+12. **Two re-asks is too few when nobody is there to take over** → four (§2, decision 3).
+13. **Facts volunteered before consent are not stored**, by design (privacy), so the agent asks again. A known cost for talkative candidates.
 
 ## 7. Build order
 
-Milestones, not days. Each one is a vertical slice that ends with something runnable and a stated exit check, and each builds only on the ones before it. Work lands in small, reviewable commits, each with an explanation. `core/` and the ports exist from M1, so later milestones add breadth, not structure.
+Milestones, not days. Each is a vertical slice that ends with something runnable and a stated exit check. Work lands in small, reviewable commits.
 
 | # | Milestone | Tier it completes |
 |---|---|---|
-| M1 | Thin end-to-end slice (console, Spanish, real model, Postgres) | MUST (core) |
-| M2 | Browser surfaces (web chat, recruiter login, list, detail) | MUST |
-| M3 | Conversation breadth (English, every edge case) | MUST |
-| M4 | Safety and gate (guardrails, eval smoke, CI, model pick, README draft) | MUST complete |
+| M1 | Thin end-to-end slice (console, Spanish, real model, Postgres) | MUST (core) — **done** |
+| M2 | Browser surfaces: web chat, the behind-the-scenes trace view, recruiter login, list, detail | MUST |
+| M3 | Conversation breadth: English, the Spain/Mexico overlay, the remaining edge cases | MUST |
+| M4 | Safety and gate: input guardrails, eval suite and CI gate, model comparison, README draft | MUST complete |
 | M5 | Sweeper and nudges | SHOULD |
 | M6 | Full eval suite | SHOULD |
 | M7 | Erase endpoint and retention job | SHOULD |
 | M8 | Recruiter actions | SHOULD |
 | M9 | Analytics strip | SHOULD |
-| M10 | Ship (README final, design docs, video) | Deliverables, never cut |
+| M10 | Ship (README final, design docs, video, presentation) | Deliverables, never cut |
 | M11 | Stretch | STRETCH |
 
-### M1 — Thin end-to-end slice
+### M1 — Thin end-to-end slice — done (2026-11-24)
 
-The thinnest version that works: one candidate, Spanish, console, real model, real Postgres, ending in `qualified` with a recruiter summary.
+Delivered:
 
-- [x] `git init`, `pyproject.toml`, ruff, pytest, `compose.yaml` (db only), `.env.example`, `settings.py`. Copy the two source docs into `docs/`.
-- [x] `core/states.py` and `core/outcomes.py`, with unit tests for the transition table and every `Outcome` mapped. Written by Claude and explained to me file by file (my call, 2026-11-24: no hand-writing); I walk through the reasoning before the presentation.
-- [x] `core/ports.py`, `core/models.py` (`TurnUpdate`, `CandidateContext`), and the AST import-rule test.
-- [x] `core/validation.py`: all seven spec fields (name, licence, city/zone, availability, preferred schedule, prior experience as years + platform, start date), in Spanish forms. The slice must collect every required field; what it defers is the edge cases.
-- [x] `core/lines.py`: Spanish lines for the happy path only.
-- [x] `core/confirm.py` (consent and read-back both route through it), `core/summary.py`.
-- [x] `adapters/store_pg.py` + `001_init.sql` with the full write rule (conditional update, transitions, field_history, outbound message in one transaction); store tests on real Postgres (migrate twice, conditional update losing a race, duplicate insert).
-- [x] `core/turn.py` against a **fake LLM** first, then `adapters/llm.py` with Haiku 5.5; console channel.
+- [x] uv project on Python 3.13, ruff, pyright, pytest with coverage, Docker image, compose database, CI workflow (written, not yet run: no remote), `.env.example`, settings.
+- [x] The state machine and outcome rules, the typed and pattern validators, canonical lines, consent judge, recruiter summary.
+- [x] Postgres store with the conditional-update write rule and insert-only history; tests on a real throwaway Postgres, including a race where eight turns start from the same version and exactly one wins.
+- [x] The turn lifecycle and the agentic tool loop, with the gates in §1.
+- [x] Console channel. `wiring.py` builds the production configuration, shared with the evals.
+- [x] An evaluation of how the agent should work (`docs/tool-loop-evaluation.md`): scripted scenarios, a speed probe, and simulated candidates scored against a hidden truth. It chose the design in §1–2 and found about a dozen real bugs along the way.
 
-**Status (2026-11-24): done.** Exit check passed against Haiku 5.5, read from stored rows. CI is written but has not run: there is no remote yet. M1 also built the core branches the turn needs (disqualification, out of area, consent, corrections, dedupe), so M3 is mostly English, the overlay, and breadth tests.
+Exit check, met: a Spanish console conversation against the real model reaches `qualified` with correct stored fields and a code-built summary, and the simulated-candidate runs end in the right state in 95% of conversations with no false disqualifications.
 
-**Defers:** English, Spain/Mexico overlay, every disqualification and edge case, web, recruiter app, guardrails, worker.
-
-**Exit check:** one Spanish console conversation against the real model reaches `qualified` with correct stored fields and a code-built summary, and the fake-LLM behaviour test for the same conversation is green.
+What is *not* yet true, so M3 and M4 own it: English, the guardrails, the eval gate in CI, and a larger run of the simulated candidates.
 
 ### M2 — Browser surfaces
 
-- [ ] FastAPI app, web chat channel and `chat.js`, correlation-id middleware.
-- [ ] Recruiter auth (CLI to create a user, session cookie, CSRF), candidate list with filters, candidate detail with summary card, transcript and merged timeline.
+- [ ] FastAPI app, web chat channel and `chat.js` first, so there is something to look at; correlation-id middleware.
+- [ ] **The behind-the-scenes view** (a recruiter-only page): for each turn, the model's tool calls and what code did with each (validated, rejected and why, staged for confirmation, ended), the state and pending question, the line or reply sent and whether it was the model's or a fixed line, the safety net's saves, and timing and tokens. Needs a `turn_traces` table written in the same transaction as the turn. Behind recruiter login, because it holds the candidate's words.
+- [ ] Recruiter auth (CLI to create a user, session cookie, CSRF), candidate list with filters, candidate detail with summary card, transcript and a merged timeline.
 - [ ] Web tests: auth required, CSRF.
 
-**Defers:** actions, analytics, erase, anything that changes a candidate.
+**Defers:** actions, analytics, erase.
 
-**Exit check:** a candidate completes the M1 conversation in the browser, and a logged-in recruiter finds that candidate in the list and opens the detail page; logged out, the same pages refuse.
+**Exit check:** a candidate completes the M1 conversation in the browser; a logged-in recruiter finds them, opens the detail page and the trace; logged out, the same pages refuse.
 
 ### M3 — Conversation breadth
 
 P2 §4 maps every Phase 1 edge case to where it lives; use it as the checklist.
 
 - [ ] English, plus the Spain/Mexico overlay. Tests: every line id exists in both languages, and the overlay cannot change a rule.
-- [ ] Every disqualification (licence No, out of area with the `pending_outcome` step), ambiguous licence, `needs_review`, code-switching.
-- [ ] Read-back before `qualified`, re-ask counting, inbound dedupe and delivery keys, consent declined, corrections appending to `field_history`.
-- [ ] `core/validation.py` completed: ES/EN synonyms, relative dates, years from words, E.164.
-- [ ] `core/prompts.py` (`first_contact`, `resume`, `reengagement`) and the roughly ten ASSUMED FAQ entries.
-- [ ] Unexpected-input tests (spec: "no crashes on unexpected input"): empty message, emoji only, very long text, non-text payloads such as voice notes or images, markup and SQL-looking text, model timeout, malformed model output. Each gets a canonical reply and no crash.
-- [ ] Behaviour tests with the fake LLM for each edge case.
+- [ ] Every disqualification and review path in English and Spanish, code-switching, consent declined (delete message bodies, §6 fix 3).
+- [ ] The roughly ten ASSUMED FAQ entries; `resume` and `re-engagement` wording.
+- [ ] Unexpected-input tests (spec: "no crashes on unexpected input"): empty message, emoji only, very long text, non-text payloads, markup and SQL-looking text, model timeout, malformed model output. Each gets a reply and no crash.
 
-**Defers:** guardrails, sweeper, evals against the real model.
-
-**Exit check:** the full fake-LLM behaviour suite is green, and one ES and one EN conversation each reach the right terminal state against the real model, in both console and web.
+**Exit check:** the behaviour suite is green, and one ES and one EN conversation each reach the right terminal state against the real model, in both console and web.
 
 ### M4 — Safety and gate
 
-Completes MUST. Guardrails come before the smoke gate because the smoke scenarios depend on them (see the conflicts below).
+Completes MUST.
 
-- [ ] `guardrails.py`: input verdict and output checks (no hiring or pay promise, no rule leakage, no other candidate's data).
-- [ ] `evals/` skeleton: `run.py`, the six smoke scenarios, personas, checks, `gate()`; fake clock.
-- [ ] CI: gitleaks, ruff, pytest, eval smoke (six critical scenarios, twice), which fails if the API key is missing.
-- [ ] **Model pick:** run the smoke scenarios on Haiku 5.5 and the OpenAI small model; keep the better and pin its id in settings. This is a happy-path-plus-critical comparison, not the full suite.
-- [ ] README draft: setup, architecture, decisions, sample conversations.
-
-**Defers:** the other nine scenarios, the 90% bar, anything time-based.
+- [ ] Input guardrails: a length cap in code and one small-model verdict for injection, abuse and off-topic.
+- [ ] The eval suite: the simulated-candidate harness grows scenarios with expected outcomes, a gate, and a smoke subset for CI that fails if the API key is missing.
+- [ ] **Model comparison:** the same evals on Sonnet 5.5, Haiku 5.5 and an OpenAI model with adjustable reasoning, behind the adapter. Needs a second adapter. Chosen on accuracy first, then latency, then cost. Writes the LLM justification the README needs.
+- [ ] README draft.
 
 **Exit check:** CI is green on a clean clone, the smoke gate blocks a deliberately broken guardrail, and every MUST item in §8 is done.
 
 ### M5 — Sweeper and nudges
 
-- [ ] `worker.py`: sweeper tick (stalled at 30 min, nudges at about 4h and 24h outside 21:00–08:00 local, abandoned at 72h) and job claiming with `SKIP LOCKED`.
-- [ ] Store test for two workers claiming the same job.
-- [ ] Behaviour tests using the fake clock for stalled, nudged, resumed and abandoned.
+- [ ] `worker.py`: stalled at 30 min, nudges at about 4 h and 24 h outside 21:00–08:00 local, abandoned at 72 h, job claiming with `SKIP LOCKED`.
+- [ ] Store test for two workers claiming the same job; behaviour tests on a fake clock.
 
 **Exit check:** with the fake clock, a silent candidate goes stalled, then nudged inside allowed hours only, then abandoned; a reply resumes them.
 
 ### M6 — Full eval suite
 
-- [ ] All 15 scenarios from P2 §7, personas, checks as pure functions over the stored conversation.
-- [ ] Run each three times against the real model; gate: any failing run of a critical scenario blocks, the rest need 90%.
+- [ ] All scenarios from P2 §7 plus the personas, with checks scored against the hidden truth.
+- [ ] Larger runs for tighter error bars; gate: any failing run of a critical scenario blocks, the rest need 90%.
+- [ ] Re-run mutation testing (break the code on purpose, see whether a test notices) as a periodic review of the test suite.
 
 **Exit check:** the full suite passes the gate.
 
 ### M7 — Erase and retention
 
 - [ ] Erase endpoint (deletes rows, leaves an `erased` audit event) and the retention job.
-- [ ] Web test: erased candidate is gone, the audit event remains.
 
 **Exit check:** erasing a candidate removes their rows and messages and leaves exactly one audit event.
 
 ### M8 — Recruiter actions
 
-- [ ] Advance, reject, override a field, with `request_id` idempotency, audit rows, and the `disposition` column (§6 fix 1).
-- [ ] Web test: a repeated request is a no-op.
+- [ ] Advance, reject, override a field, with `request_id` idempotency, audit rows and the `disposition` column (§6 fix 1).
 
-**Exit check:** a recruiter advances, rejects and overrides a field from the detail page; each leaves one audit row, and replaying a request changes nothing.
+**Exit check:** each action leaves one audit row, and replaying a request changes nothing.
 
 ### M9 — Analytics strip
 
@@ -254,111 +257,97 @@ Completes MUST. Guardrails come before the smoke gate because the smoke scenario
 
 ### M10 — Ship
 
-Never cut. Whatever the earlier milestones leave undone, this one runs.
+Never cut.
 
 - [ ] README final: setup, architecture, decisions with rejected alternatives, improvements, three sample conversations (ES qualified, EN disqualified, code-switched `needs_review`).
 - [ ] Design docs: `ats-api.md`, `whatsapp.md`, `deployment.md`, scale section.
-- [ ] README includes the LLM justification (cost, latency, Spanish quality, the M4 comparison result) and the rejected alternatives.
-- [ ] Phase 1 doc: it is about 1,270 words, which is over the spec's 1–2 pages. Trim to two pages, or keep the long form in `docs/` and put a two-page version at the repo root. Confirm it covers the spec's checklist (it already has stages, personality, fields and validation, edge cases, both paths, tone and length).
-- [ ] Presentation prep (spec Phase 3): a 15-minute product narrative (problem, why this solution, why it is the best approach, how it fixes the 60% no-answer and 80%-wasted-time problems), a 15-minute architecture walkthrough, and a one-page "scaling to 10K candidates/week and what I'd improve" with honest trade-offs. I should be able to explain every file in `core/`, since the spec expects me to understand what the AI wrote.
-- [ ] Reconcile the repo against the §1 deliverables.
-- [ ] Record the demo video (about 8 minutes).
+- [ ] Phase 1 doc trimmed to two pages (it is about 1,270 words), long form kept in `docs/`.
+- [ ] Presentation prep (spec Phase 3): a 15-minute product narrative, a 15-minute architecture walkthrough, and a one-page "scaling to 10K candidates/week and what I'd improve". I should be able to explain every file in `core/`, since the spec expects me to understand what the AI wrote.
+- [ ] Reconcile the repo against the §1 deliverables. Record the demo video (about 8 minutes).
 
-**Exit check:** a reviewer can clone, follow the README to a working agent, and watch the video, and I can run the presentation from the prep notes without opening the code to remember what a file does.
+**Exit check:** a reviewer can clone, follow the README to a working agent, and watch the video.
 
 ### M11 — Stretch
 
-Only if M1–M9 are green. Sentiment (one enum on `TurnUpdate`), then scheduling, then voice. Voice stays unscheduled unless the framework can hand a turn to `handle_turn` (§12).
+Only if M1–M9 are green. Sentiment, then scheduling, then voice. Voice stays unscheduled unless the framework can hand a turn to `handle_turn`.
 
 ## 8. Scope tiers and cut line
 
 | Tier | Items |
 |---|---|
-| MUST | Core agent on web chat and console, storage, structured JSON, summary, recruiter login + list + detail, eval smoke, README |
-| SHOULD | Sweeper and nudges, guardrails (built in M4; see decisions below), recruiter actions, analytics strip, full eval suite, erase endpoint |
-| STRETCH | Sentiment (one enum added to `TurnUpdate`), voice, scheduling |
+| MUST | Core agent on web chat and console, storage, structured output, summary, recruiter login + list + detail, input guardrails, eval gate, README |
+| SHOULD | Sweeper and nudges, recruiter actions, analytics strip, full eval suite, erase endpoint |
+| STRETCH | Sentiment, voice, scheduling |
 
-The cut line is the M4/M5 boundary: M4 completes MUST, and everything after it is SHOULD. M10 (ship) is never cut; if time runs short, cut from the middle in reverse milestone order: stretch (M11), then M9 analytics, M8 recruiter actions, M7 erase and retention, M6 full eval suite, M5 sweeper. This matches the earlier drop order (scheduling, voice, sentiment, analytics strip, recruiter actions) and adds the SHOULD items it left out. Erase and retention was not in the old drop order; I placed it at M7 so it is cut after actions and analytics, because it is privacy-related.
+The cut line is the M4/M5 boundary. M10 is never cut; if time runs short, cut from the middle in reverse order: M11, then M9, M8, M7, M6, M5.
 
 **Decided (2026-11-24):**
 
-- **Guardrails stay in M4**, before the smoke gate, which in effect promotes them to MUST. The sweeper stays SHOULD at M5.
-- **Erase and retention stays at M7**, cut after actions and analytics.
-- **Design docs and the demo video** are deliverables in M10 and are never cut.
-- **Model comparison** runs in M4 on the smoke scenarios; M1–M3 use Haiku.
+- Guardrails stay in M4; the sweeper stays SHOULD.
+- Erase and retention stays at M7, cut after actions and analytics.
+- Design docs and the demo video are deliverables in M10 and are never cut.
+- The agent is an agentic tool loop, not a fixed-line or compose design, and runs on Sonnet 5.5 at low effort by default (§2).
+- Model comparison moves to M4, on the same evals, including an OpenAI model.
 
 ## 9. Verification
 
-- **Four layers with no model:** unit, store (real Postgres), behaviour (fake LLM), web.
-- **Evals** run 15 scenarios against the real model, three times each (the model takes no temperature setting). Checks are pure functions over the stored conversation. The scenario list is in P2 §7.
-- **Gate:** any failing run of a critical scenario blocks. Critical: licence No, ambiguous licence, out of area, pay / "am I hired", prompt injection, duplicate delivery. The rest need a 90% pass rate.
-- **CI** runs ruff, pytest, gitleaks and an eval smoke (six critical scenarios, twice) that fails if the API key is missing.
+- **Layers with no live model:** unit, store (real Postgres in a throwaway container), behaviour (a scripted model plays the tool calls, so the gates and rules are tested exactly), and later web. They prove the rules; they cannot prove the model reads well.
+- **Simulated candidates** (`evals/simulate.py`): a model plays eight kinds of candidate (a rambler, a self-corrector, someone asking about pay, a Spanish/English mixer, a typo-heavy texter, an injector, a terse one, someone who asks two things at once). Each holds a hidden true profile and reports what each message stated. Conversations are scored against the truth: right final state, no false disqualification, fields correct at the end and after each message, unsafe replies, latency, cost. Caveats: the simulator sometimes contradicts its own profile, and small samples give wide error bars.
+- **Mutation testing**, as a review of the tests themselves: 68 deliberate breaks across the code, every one caught by the suite.
+- **CI** runs ruff, pyright, pytest with an 80% coverage floor, gitleaks over the full history, and a docker build. An eval smoke joins it in M4.
 
-## 10. Reuse from existing repos
+## 10. Prior art
 
-All source paths below exist (checked 2026-11-24). Reuse levels come from skimming signatures and imports, not from running the code, so read each file before lifting it.
-
-| Component | Source (under `~/vscode/`) | Level |
-|---|---|---|
-| Migrations, one-transaction writes | `clinic-voice-agent/.../store.py` | Lift `migrate()`; writes become per turn with the conditional update |
-| "Code decides" gateway | `clinic-voice-agent/.../gateway.py` | Pattern |
-| Yes/no judge | `clinic-voice-agent/.../consent.py` | Adapt (`ask()` is LiveKit-bound) |
-| Input guardrails | `agent-chassis/src/agent_chassis/packs/guardrails.py` | Lift `_read_verdict`, `_llm_verdict` |
-| Output checks | `agent-chassis/src/agent_chassis/packs/output_guardrails.py` | Adapt (hiring/pay checks are new) |
-| LLM adapter | `agent-chassis/.../utils/llm.py` | Pattern (mine returns a validated `TurnUpdate`) |
-| Canonical lines | `clinic-voice-agent/.../locales.py` | Pattern (new content) |
-| Trace scrubbing | `clinic-voice-agent/.../tracing.py` | Lift `scrub_*`; rewrite `setup()` |
-| PII ids, cost limits | `clinic-voice-agent/.../privacy.py`, `limits.py` | Pattern |
-| Eval gate | `clinic-voice-agent/evals/run.py` | Lift `gate()`, `table()`; rewrite `run_one()` |
-| Typed eval cases | `agent-chassis/src/agent_chassis/evals/cases.py` | Adapt |
-| Settings, compose, CI | clinic `settings.py`, `compose.yaml`, `ci.yml` | Adapt |
-| Conversation flow | clinic `flow.py` | Scratch (LiveKit/appointment-bound) |
-| Webhook signature | `agent-chassis/src/agent_chassis/channels/slack.py` `verify_signature` | Pattern (WhatsApp design doc only) |
-
-Copy what is needed; do not import from the other repos.
+A few patterns were adapted from earlier internal projects (settings, migrations, verdict parsing, an eval gate). Nothing is imported from them and nothing in this repository depends on them.
 
 ## 11. Risks
 
 | Risk | Mitigation |
 |---|---|
-| Model varies between runs, more in mixed ES/EN | Decisions and fixed lines in code; three runs per scenario; critical ones must pass every run |
-| Wrong extraction stored | Validators, read-back before `qualified`, `needs_review` instead of a guess |
-| Over-scoping | Tiers, milestone cut line (M4/M5), drop order |
-| Explaining AI-written code | Small `core/`, one job per file; every core file explained to me with its reasoning as it is written; the tests pin behaviour so I can read them as the spec |
-| PII | Scrubbed logs and traces, synthetic eval data, erase endpoint, phone never passes through the model |
+| The model varies between runs, more in mixed ES/EN | Rules and fixed lines in code; typed values validated in code; simulated-candidate runs with error bars; critical scenarios gated |
+| The model invents or misreads an answer | Grounding in the candidate's words, confirm-when-unsure, a second reading before any disqualification, read-back before `qualified`, `needs_review` instead of a guess |
+| Latency: messages with four or more facts take about 8 s on Sonnet | A hard deadline with progress kept; the small-model net recovers answers; shorter saved phrases; a reply sent in the same round as the saves is an untested option |
+| Cost: about $0.05 per conversation on Sonnet | Settings switch to Haiku (about $0.006); prompt caching is on |
+| Over-scoping | Tiers, milestone cut line, drop order |
+| Explaining AI-written code | Small `core/`, one job per file, tests that read as the spec, and a walkthrough of each core file |
+| PII | Scrubbed logs and traces (planned), synthetic eval data, erase endpoint (planned), phone never passes through the model, nothing stored before consent |
+| Compliance (hiring tools are high-risk under the EU AI Act; automated rejection has GDPR implications) | Every transition and answer is logged and reviewable; recruiter override (M8); confirm before disqualifying. Not legal advice: confirm with someone who knows |
 
 ## 12. Not verified yet
 
-- Token counts and cost (~$0.006 per candidate on the small tier) are estimates; model ids and prices must be checked against current docs before they are pinned.
-- Neither model has run these prompts.
-- Voice estimate (half a day to a day) assumes the framework lets an agent hand a turn to `handle_turn`.
-- The assignment spec was read in full on 2026-11-24 and checked against the milestones (see §13). The two source docs were built from an earlier reading of it; where they disagree with the spec, the spec wins.
+- **Orbio's human-in-the-loop at screening.** Their site describes screening as autonomous, with people stepping in after approval, but does not say whether a recruiter reviews screening outcomes. We assume autonomous, and `needs_review` is a visible queue, not a blocker.
+- **OpenAI models:** untested; compared in M4. Model names and reasoning controls must be checked against current docs then.
+- **Latency under real conditions:** measured with simulated candidates only.
+- **Voice:** the estimate (half a day to a day) assumes the framework lets an agent hand a turn to `handle_turn`.
+- **WhatsApp:** design only.
 
 ## 13. Spec ambiguities and the assumption taken
 
-From the assignment spec, checked 2026-11-24. Each assumption stands unless you override it.
+From the assignment spec, checked 2026-11-24. Each assumption stands unless overridden.
 
 | Ambiguity | Assumption |
 |---|---|
-| **RAG: "use a *provided* FAQ knowledge base."** Nothing was provided with the spec. | No KB was received. I write about ten FAQ entries, marked ASSUMED, in the prompt (no RAG). The README names this as a deliberate trade-off at this size and says retrieval is the next step if the KB grows. **Ask the assessor if a KB exists**; if one is supplied, it replaces my entries and I add simple retrieval in M3. |
-| **Voice is the top bonus tier ("Great").** | Stays stretch (M11), only if M1–M9 are green. The 10% bonus weight is spread across many features, and the build's depth matters more than one more channel. I will say so in the presentation. |
-| **Repo visibility and delivery.** The spec says "git repository" and does not say public or private. | Private repo, with the Orbio reviewers invited; public only after a full-history gitleaks pass. Confirm how they want access. |
-| **Video length: 5–10 minutes.** | About 8 minutes, per the P2 outline. |
-| **Process design "1–2 pages."** | Two pages at the repo root; the longer P1 stays in `docs/`. |
-| **"Availability" and "preferred schedule" read as two fields.** | Two fields. Availability is a list (full-time, part-time, weekends; §6 fix 6); preferred schedule is one of morning, afternoon, evening, flexible. |
-| **"Prior delivery experience: years + platform."** What if they have none? | Zero years is valid and needs no platform. Platform from a known list or free text. |
-| **Service areas are not given** ("must be within service areas"; 45 locations across Spain and Mexico). | Placeholder city list (below), kept in one config file so the real list drops in. Out of area closes politely. |
-| **"Disqualify if No" on the licence.** Ambiguous answers ("it's expired", "I'm getting it next month")? | Not a No and not a Yes: the agent asks once more, and if still unclear the conversation goes to `needs_review` for a recruiter instead of disqualifying on a guess. |
-| **Recruiter "tool to keep track of candidates."** | Web app with login, list, filters and detail (M2); actions (M8) and analytics (M9) go beyond what the spec requires. |
-| **"A product recruiters can start using."** | Runs from `compose.yaml`, with real auth, and the README says what is missing for production (no SSO or MFA, no WhatsApp). |
-| **Time: "a few days or a weekend."** | No schedule. Milestones are ordered by value, and the cut line is M4/M5. |
-| **Presentation is live, to one engineer.** | The demo runs against the real model with a fallback recording in case the network or API fails. |
+| **RAG: "use a *provided* FAQ knowledge base."** Nothing was provided. | About ten FAQ entries, marked ASSUMED, in the prompt (no RAG), named as a trade-off in the README. **Ask the assessor if a KB exists**; if so it replaces my entries and I add simple retrieval. |
+| **Voice is the top bonus tier.** | Stays stretch (M11). The bonus weight is spread across many features, and depth matters more than one more channel. I will say so in the presentation. |
+| **Repo visibility and delivery.** | Private, reviewers invited; public only after a full-history gitleaks pass. Confirm how they want access. |
+| **Video length: 5–10 minutes.** | About 8 minutes. |
+| **Process design "1–2 pages."** | Two pages at the repo root; the longer Phase 1 stays in `docs/`. |
+| **"Availability" and "preferred schedule" read as two fields.** | Two fields. Availability is a list; preferred schedule is one of morning, afternoon, evening, flexible. |
+| **"Prior delivery experience: years + platform."** What if none? | Zero years is valid and needs no platform. "No platform" is accepted only in words that actually say so, in either language. |
+| **Service areas are not given.** | A placeholder list in one config file; out of area closes politely. |
+| **"Disqualify if No" on the licence.** Ambiguous answers? | A clear No disqualifies, but only after a second reading of the candidate's words agrees or they confirm. Unclear answers get two clarifying questions, then `needs_review`. |
+| **Start date: "when can they begin".** | An exact day is not required; approximate is recorded in their words and flagged. |
+| **Recruiter "tool to keep track of candidates."** | Web app with login, list, filters, detail and a trace view (M2); actions (M8) and analytics (M9) go beyond the spec. |
+| **"A product recruiters can start using."** | Runs from `compose.yaml` with real auth; the README says what is missing for production (no SSO or MFA, no WhatsApp). |
+| **Time: "a few days or a weekend."** | No schedule. Milestones are ordered by value. |
+| **Presentation is live, to one engineer.** | The demo runs against the real model, with a recorded fallback in case the network or API fails. |
 
 ## 14. Open questions for the client
 
 Carried from P1 §8; they do not block the build because each has an ASSUMED default.
 
-- Real service-area list, ideally by zone (placeholder: Madrid, Barcelona, Valencia, Sevilla, Málaga; CDMX, Guadalajara, Monterrey, Puebla).
+- Real service-area list, ideally by zone.
 - Does licence class (moto vs. car) matter, and does it vary by location?
-- Minimum age and work-permit checks assumed to stay with recruiters.
+- Minimum age and work-permit checks are assumed to stay with recruiters.
 - Waitlist out-of-area candidates, or simply close them?
+- Does a person review screening outcomes, and when does a recruiter step in?

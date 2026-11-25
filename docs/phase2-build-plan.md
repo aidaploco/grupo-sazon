@@ -1,5 +1,7 @@
 # Grupo Sazón — Driver Screening Agent: Phase 2 Build Plan
 
+> **Partly superseded.** The turn lifecycle (§4), the LLM choice (§0) and the re-ask limit changed after the build began: see `PLAN.md` and `docs/tool-loop-evaluation.md`. This document is kept as written for the design reasoning behind the data model and the milestones.
+
 Aida Ploco · for review; nothing here is built yet. "P1 §n" is a section of the Phase 1 design.
 
 ## 0. Decisions I need from you
@@ -12,7 +14,7 @@ Aida Ploco · for review; nothing here is built yet. "P1 §n" is a section of th
 | 4 | Database | Postgres 17 in `compose.yaml` | I need `FOR UPDATE SKIP LOCKED`, advisory locks, JSONB and partial unique indexes. SQLite has none of the first two, so no fallback. |
 | 5 | Recruiter auth | `recruiters` table (email, argon2 hash) created by a CLI command; signed session cookie; CSRF token on every POST | Simplest mechanism that gives each audit row a real person. Not SSO, no MFA; I will say so. Rejected: HTTP Basic (no logout) and the clinic's localhost-only check (not authentication). |
 | 6 | Voice | Not in the build. Stretch, started only if every SHOULD item is green by the end of day 2 | A half-working voice demo costs more than it earns. Cost in §8. |
-| 7 | Repo | `/Users/aida/vscode/grupo-sazon-screening`, new git repo, package `sazon_screening` | Not created. An empty `vscode/sazon-screening-agent/` (only `docs/`) already exists; say if you want that name. |
+| 7 | Repo | `grupo-sazon-screening` | Superseded: the repository is `grupo-sazon`, package `sazon_screening`. |
 | 8 | Visibility | Private, reviewers invited | Public only if the assignment requires it, after a full-history gitleaks pass. |
 
 **Cost per candidate (estimate; prices are illustrative, check current pricing).** About 12 turns per clean run (P1 §5). "One LLM call per turn" means one conversational call; the input guardrail is a second small one and the yes/no judge adds two.
