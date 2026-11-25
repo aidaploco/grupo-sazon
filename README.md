@@ -48,14 +48,14 @@ The console prints the recruiter summary when the conversation ends.
 Or use the web app. Everything in Docker (needs `.env` with the API key):
 
 ```bash
-docker compose up --build                # http://127.0.0.1:3000
+docker compose up --build                # http://127.0.0.1:3000, using the sazon_prod database
 ```
 
 Or only the database in Docker and the rest natively (needs Node 22.13 or newer):
 
 ```bash
 docker compose up -d db
-uv run python -m sazon_screening.web                 # the API on 127.0.0.1:8000
+uv run python -m sazon_screening.web                 # the API on 127.0.0.1:8000, using sazon_dev
 cd frontend && npm ci && npm run dev                 # the web app on 127.0.0.1:3000
 ```
 
@@ -80,7 +80,7 @@ Set in `.env` (see `.env.example`). The defaults are what the evaluation chose.
 
 | Setting | Default | |
 |---|---|---|
-| `DATABASE_URL` | none (required) | Postgres |
+| `DATABASE_URL` | none (required) | Postgres. `.env.example` uses `sazon_dev` (console, API run natively, evals). `docker compose up` sets its own `sazon_prod`, the only database the Docker web UI shows. The evals refuse `sazon_prod` |
 | `ANTHROPIC_API_KEY` | none | Required to talk to the agent |
 | `AGENT_MODEL` | `claude-sonnet-5-5` | Runs the conversation. `claude-haiku-5-5` is about 10× cheaper |
 | `SMALL_MODEL` | `claude-haiku-5-5` | Consent judge and the safety-net read |

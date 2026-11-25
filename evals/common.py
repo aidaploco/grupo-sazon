@@ -23,3 +23,13 @@ def cost_of(model: str, usage: dict[str, int]) -> float:
         + usage["cache_read_tokens"] * p_read
         + usage["cache_write_tokens"] * p_in * CACHE_WRITE_MULT
     ) / 1_000_000
+
+
+def refuse_prod_database(database_url: str) -> None:
+    """Evals write thousands of simulated conversations. They must never land in the database the
+    Docker web UI shows, so a URL for `sazon_prod` stops the run (exit code 2)."""
+    name = database_url.rsplit("/", 1)[-1].split("?")[0]
+    if name.endswith("_prod"):
+        raise SystemExit(
+            f"Refusing to run evals against {name!r}: use the dev database (sazon_dev)."
+        )

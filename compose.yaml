@@ -1,4 +1,5 @@
 # docker compose up --build        the database, the API and the web app at http://127.0.0.1:3000
+#                                  (this stack uses the sazon_prod database)
 # docker compose up -d db          just the database, to run the API and the web app natively
 #
 # `api` needs the key in `.env` (copy `.env.example`); it is passed in as an environment
@@ -10,13 +11,14 @@ services:
     environment:
       POSTGRES_USER: sazon
       POSTGRES_PASSWORD: sazon
-      POSTGRES_DB: sazon
+      POSTGRES_DB: sazon_prod # the stack's own database; db/init adds sazon_dev for dev and evals
     ports:
       - "5434:5432" # non-default host port: avoids clashing with other local stacks
     volumes:
       - pg_data:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U sazon -d sazon"]
+      test: ["CMD-SHELL", "pg_isready -U sazon -d sazon_prod"]
       interval: 5s
       timeout: 3s
       retries: 5
@@ -26,8 +28,9 @@ services:
     image: sazon-screening-api:local
     env_file: .env
     environment:
-      # The host's .env points at the database on localhost:5434; inside the network it is `db`.
-      DATABASE_URL: postgresql://sazon:sazon@db:5432/sazon
+      # The host's .env points at sazon_dev on localhost:5434; this stack uses sazon_prod, the
+      # only database the web UI shows. Inside the network the host is `db`.
+      DATABASE_URL: postgresql://sazon:sazon@db:5432/sazon_prod
     # Inside the container the server must listen on all addresses; the port is published below
     # on 127.0.0.1 only, so nobody else on the network can reach it.
     command: ["python", "-m", "sazon_screening.web", "--host", "0.0.0.0", "--port", "8000"]

@@ -14,7 +14,7 @@ import time
 from collections import defaultdict
 from dataclasses import dataclass
 
-from evals.common import SONNET, FixedClock, cost_of
+from evals.common import SONNET, FixedClock, cost_of, refuse_prod_database
 from sazon_screening.adapters.llm import AnthropicLLM
 from sazon_screening.adapters.store_pg import PgStore, migrate
 from sazon_screening.core.models import Field
@@ -64,6 +64,7 @@ def main() -> int:
         print("ANTHROPIC_API_KEY is not set", file=sys.stderr)
         return 2
     key = settings.anthropic_api_key.get_secret_value()
+    refuse_prod_database(settings.database_url)
     migrate(settings.database_url)
     store = PgStore(settings.database_url)
     jobs = [(v, m, r) for v in VARIANTS for m in MESSAGES for r in range(REPS)]

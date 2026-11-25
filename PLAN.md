@@ -53,7 +53,7 @@ The spec's two required items are the conversational agent and the recruiter tra
 | 5 | Repo | This folder, package `sazon_screening`. |
 | 6 | Web framework | FastAPI, as a JSON API only (`/api/...`). The pages are a separate frontend (decision 7). |
 | 7 | Frontend | **Next.js 16 + React 19 + TypeScript + Tailwind 4**, in `frontend/`, as its own service (changed 2026-11-25: the first version was server-rendered Jinja pages and looked dated). It proxies `/api/*` to the API at runtime (`API_BASE_URL`), so one image runs anywhere. All dependencies pinned. Candidate words are rendered as text only. Cost: a Node toolchain, a second container and a CI job. |
-| 8 | Database | Postgres 17 via `compose.yaml` (needs `SKIP LOCKED`, advisory locks, JSONB, partial unique indexes; no SQLite fallback). Synchronous psycopg throughout. |
+| 8 | Database | Postgres 17 via `compose.yaml` (needs `SKIP LOCKED`, advisory locks, JSONB, partial unique indexes; no SQLite fallback). Synchronous psycopg throughout. One container, two databases (decided 2026-11-25): `sazon_prod` for the Docker stack and its web UI, `sazon_dev` for the console, the native API and the evals, which refuse `sazon_prod`. The store tests use their own throwaway container. |
 | 9 | Recruiter auth | **None for now** (decided 2026-11-25): the spec does not ask for a login, so it is a nice-to-have. The recruiter pages show candidates' own words, so the server binds to localhost by default and the README says so. If added later: a `recruiters` table, a signed session cookie and CSRF on every POST. |
 | 10 | Voice | Not in the build. Stretch only, and only if M1–M9 are green. |
 | 11 | Visibility | Private repo, reviewers invited. Public only if required, after a full-history gitleaks pass. |
