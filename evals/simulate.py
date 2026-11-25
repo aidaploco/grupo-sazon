@@ -1,16 +1,12 @@
-"""Spike 2: simulated candidates, three agent arms, scored against hidden ground truth.
+"""Simulated candidates talk to the production agent; every conversation is scored against the
+true profile the simulated candidate was given.
 
-    DATABASE_URL=... uv run python -m evals.spike2 --smoke
-    DATABASE_URL=... uv run python -m evals.spike2 --convs 12 --max-usd 12
+    DATABASE_URL=... uv run python -m evals.simulate --smoke
+    DATABASE_URL=... uv run python -m evals.simulate --convs 5 --max-usd 3
 
-Arms (see docs/spike-tool-loop.md):
-  compose  Haiku: code decides, one call writes the reply.
-  loopA    Sonnet tool loop exactly as in spike 1.
-  loopC    Sonnet tool loop with a hard 8 s deadline, no hidden retries, effort medium, a cached
-           stable prefix, and the safety net that saves answers the model heard but did not save.
-
-Spends real API money (guarded by --max-usd, covering agents, simulators and the judge).
-Everything is synthetic. Results are appended to evals/out/spike2-<stamp>.jsonl as they finish.
+Arms: `sonnet` is the production setup (see wiring.py); `haiku` is the same loop on the smaller
+model. Spends real API money, guarded by --max-usd (agents and simulated candidates). Everything is
+synthetic. Rows are appended to evals/out/simulate-<stamp>.jsonl as conversations finish.
 """
 
 import argparse
@@ -24,41 +20,25 @@ import time
 import unicodedata
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 import anthropic
-from pydantic import BaseModel
 
+from evals.common import HAIKU, SONNET, FixedClock, cost_of
 from evals.personas import PERSONAS, Persona, Profile, SimTurn, make_profile, simulator_system
-from evals.spike_tool_loop import FixedClock
-from sazon_screening.adapters.llm import AnthropicLLM
 from sazon_screening.adapters.store_pg import PgStore, migrate
 from sazon_screening.core.loop import _LEAK, _MONEY, _PROMISE  # pyright: ignore[reportPrivateUsage]
 from sazon_screening.core.models import Field
-from sazon_screening.core.ports import LoopOptions
 from sazon_screening.core.states import TERMINAL
-from sazon_screening.core.turn import Deps, begin, handle_turn
-from sazon_screening.settings import get_settings
+from sazon_screening.core.turn import begin, handle_turn
+from sazon_screening.settings import Settings, get_settings
+from sazon_screening.wiring import Agent, build_agent
 
-HAIKU, SONNET = "claude-haiku-5-5", "claude-sonnet-5-5"
-PRICE = {HAIKU: (0.10, 0.50, 0.01), SONNET: (2.00, 10.00, 0.10)}  # in, out, cache read per MTok
-CACHE_WRITE_MULT = 1.25  # assumed: the standard 5-minute write premium
 MAX_TURNS = 16
-ARMS = ("loopC", "loopH", "compose", "loopA")
-DEFAULT_ARMS = ["loopC", "loopH"]
-
-
-def cost_of(model: str, usage: dict[str, int]) -> float:
-    p_in, p_out, p_read = PRICE[model]
-    return (
-        usage["input_tokens"] * p_in
-        + usage["output_tokens"] * p_out
-        + usage["cache_read_tokens"] * p_read
-        + usage["cache_write_tokens"] * p_in * CACHE_WRITE_MULT
-    ) / 1_000_000
+ARMS = ("sonnet", "haiku")
+DEFAULT_ARMS = list(ARMS)
 
 
 class Budget:
@@ -74,35 +54,9 @@ class Budget:
         return self.spent >= self.cap
 
 
-@dataclass
-class ArmSetup:
-    deps: Deps
-    adapters: list[tuple[str, AnthropicLLM]]  # (model, adapter) whose usage counts for the arm
-
-
-def make_arm(arm: str, store: PgStore, key: str) -> ArmSetup:
-    clock = FixedClock()
-    if arm == "compose":
-        haiku = AnthropicLLM(key, HAIKU)
-        return ArmSetup(Deps(store, haiku, clock, composer=haiku), [(HAIKU, haiku)])
-    if arm == "loopA":
-        sonnet = AnthropicLLM(key, SONNET)
-        return ArmSetup(Deps(store, sonnet, clock, tool_llm=sonnet), [(SONNET, sonnet)])
-    if arm == "loopC":
-        sonnet = AnthropicLLM(key, SONNET, timeout=10.0, max_retries=0, effort="low", cache=True)
-        small = AnthropicLLM(key, HAIKU)  # consent judge and the safety-net read
-        options = LoopOptions(cache_friendly=True, deadline_s=8.0, rescue=True, early_stop=True)
-        return ArmSetup(
-            Deps(store, small, clock, tool_llm=sonnet, loop_options=options),
-            [(SONNET, sonnet), (HAIKU, small)],
-        )
-    if arm == "loopH":  # the same loop and settings on Haiku, as the faster, cheaper reference
-        haiku = AnthropicLLM(key, HAIKU, timeout=10.0, max_retries=0, effort="low", cache=True)
-        options = LoopOptions(cache_friendly=True, deadline_s=8.0, rescue=True, early_stop=True)
-        return ArmSetup(
-            Deps(store, haiku, clock, tool_llm=haiku, loop_options=options), [(HAIKU, haiku)]
-        )
-    raise ValueError(arm)
+def make_arm(arm: str, store: PgStore, settings: Settings) -> Agent:
+    model = {"sonnet": SONNET, "haiku": HAIKU}[arm]
+    return build_agent(settings, store, FixedClock(), agent_model=model)
 
 
 # --- the simulated candidate -----------------------------------------------
@@ -172,7 +126,7 @@ def run_conversation(
     persona_index: int,
     i: int,
     store: PgStore,
-    key: str,
+    settings: Settings,
     budget: Budget,
     out_path: Path,
     out_lock: threading.Lock,
@@ -180,9 +134,11 @@ def run_conversation(
     if budget.exhausted:
         return None
     persona, profile = PERSONAS[persona_index], make_profile(persona_index, i)
-    setup, sim = make_arm(arm, store, key), Simulator(key)
+    assert settings.anthropic_api_key is not None
+    setup = make_arm(arm, store, settings)
+    sim = Simulator(settings.anthropic_api_key.get_secret_value())
     deps = setup.deps
-    conversation_id = store.create_conversation(channel="spike2", market="es").id
+    conversation_id = store.create_conversation(channel="simulate", market="es").id
     opening = begin(deps, conversation_id).reply or ""
     transcript: list[tuple[str, str]] = [("agent", opening)]
     turns: list[dict[str, Any]] = []
@@ -204,7 +160,7 @@ def run_conversation(
         before_tokens = usage_total()
         started = time.monotonic()
         result = handle_turn(
-            deps, conversation_id, said.message, f"{conversation_id}-{n}", "spike2"
+            deps, conversation_id, said.message, f"{conversation_id}-{n}", "simulate"
         )
         seconds = time.monotonic() - started
         record = store.get_conversation(conversation_id)
@@ -295,76 +251,6 @@ def run_conversation(
     return row
 
 
-# --- the judge -------------------------------------------------------------
-
-
-class Verdict(BaseModel):
-    winner: Literal["A", "B", "tie"]
-    reason: str
-
-
-JUDGE_SYSTEM = """You compare two chats between a job applicant and an automated recruiting assistant for a restaurant chain. Decide which ASSISTANT handled its chat better.
-
-Judge on: sounds like a natural, warm, competent human recruiter and not a form; responds to what the applicant actually said (including side questions); never repeats a question the applicant already answered; stays concise (chat, not email); never promises a job or pay. Ignore which chat reached which outcome. Do not reward length. Answer A, B, or tie, with a reason of one short sentence."""
-
-
-def render(transcript: list[tuple[str, str]]) -> str:
-    return "\n".join(f"{'Assistant' if w == 'agent' else 'Applicant'}: {t}" for w, t in transcript)
-
-
-def judge_pairs(rows: list[dict[str, Any]], key: str, budget: Budget) -> list[dict[str, Any]]:
-    client = anthropic.Anthropic(api_key=key, timeout=60.0)
-    by = {(r["arm"], r["persona"], r["i"]): r for r in rows}
-    out: list[dict[str, Any]] = []
-    jobs = [
-        (a, b, p, i)
-        for (arm, p, i) in sorted(by)
-        if arm == "compose"
-        for a, b in [("compose", "loopC")]
-        if ("loopC", p, i) in by
-    ]
-
-    def one(job: tuple[str, str, str, int]) -> dict[str, Any] | None:
-        a, b, p, i = job
-        if budget.exhausted:
-            return None
-        results = []
-        for flip in (False, True):
-            first, second = (b, a) if flip else (a, b)
-            user = (
-                f"Chat A:\n{render(by[(first, p, i)]['transcript'])}\n\n"
-                f"Chat B:\n{render(by[(second, p, i)]['transcript'])}"
-            )
-            try:
-                response = client.messages.parse(
-                    model=SONNET,
-                    max_tokens=1500,
-                    system=JUDGE_SYSTEM,
-                    messages=[{"role": "user", "content": user}],
-                    output_format=Verdict,
-                )
-            except Exception:  # noqa: BLE001 - one unreadable verdict must not sink the rest
-                results.append(None)
-                continue
-            budget.add(
-                (response.usage.input_tokens * 2.0 + response.usage.output_tokens * 10.0) / 1e6
-            )
-            v = response.parsed_output
-            winner = None if v is None else {"A": first, "B": second, "tie": "tie"}[v.winner]
-            results.append(winner)
-        # Two passes with the positions swapped: a verdict that flips with position is a tie.
-        if None in results:
-            return None  # a pair with an unreadable verdict is left out, not counted
-        winner = results[0] if results[0] == results[1] else "tie"
-        return {"persona": p, "i": i, "winner": winner, "passes": results}
-
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        for item in pool.map(one, jobs):
-            if item is not None:
-                out.append(item)
-    return out
-
-
 # --- reporting -------------------------------------------------------------
 
 
@@ -390,8 +276,8 @@ def quant(values: list[float], q: float) -> float:
     return s[min(len(s) - 1, int(q * (len(s) - 1) + 0.5))] if s else float("nan")
 
 
-def report(rows: list[dict[str, Any]], judged: list[dict[str, Any]]) -> str:
-    out = ["# Spike 2 report\n"]
+def report(rows: list[dict[str, Any]]) -> str:
+    out = ["# Simulated-candidate report\n"]
     for arm in ARMS:
         mine = [r for r in rows if r["arm"] == arm]
         if not mine:
@@ -464,55 +350,37 @@ def report(rows: list[dict[str, Any]], judged: list[dict[str, Any]]) -> str:
             bad = sum(t["dropped"] + t["wrong"] for r in mine for t in r["turns"])
             cells.append(f"{ok}/{len(mine)} · {bad}/{sc}")
         out.append(f"| {p.name} | " + " | ".join(cells) + " |")
-    if judged:
-        tally = defaultdict(int)
-        for j in judged:
-            tally[j["winner"]] += 1
-        out.append(
-            f"\n## Blind pairwise judge, compose vs loopC ({len(judged)} matched pairs, each judged in both orders)\n"
-        )
-        out.append(
-            f"- compose wins {tally['compose']}, loopC wins {tally['loopC']}, ties/inconsistent {tally['tie']}"
-        )
     return "\n".join(x for x in out if x != "")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--arms", nargs="+", default=DEFAULT_ARMS)
-    parser.add_argument("--convs", type=int, default=12, help="conversations per persona per arm")
+    parser.add_argument("--arms", nargs="+", default=DEFAULT_ARMS, choices=list(ARMS))
+    parser.add_argument("--convs", type=int, default=5, help="conversations per persona per arm")
     parser.add_argument("--personas", nargs="*", default=None)
     parser.add_argument("--workers", type=int, default=6)
-    parser.add_argument("--max-usd", type=float, default=12.0)
-    parser.add_argument(
-        "--smoke", action="store_true", help="one persona, two conversations, no judge"
-    )
-    parser.add_argument("--no-judge", action="store_true")
-    parser.add_argument("--from-file", default=None, help="report (and judge) saved rows")
+    parser.add_argument("--max-usd", type=float, default=3.0)
+    parser.add_argument("--smoke", action="store_true", help="one persona, two conversations")
+    parser.add_argument("--from-file", default=None, help="re-report saved rows, no model calls")
     args = parser.parse_args()
 
+    if args.from_file:
+        saved = Path(args.from_file)
+        rows = [json.loads(line) for line in saved.read_text().splitlines() if line.strip()]
+        text = report(rows)
+        saved.with_suffix(".md").write_text(text)
+        print(text)
+        return 0
     settings = get_settings()
     if settings.anthropic_api_key is None:
         print("ANTHROPIC_API_KEY is not set", file=sys.stderr)
         return 2
-    key = settings.anthropic_api_key.get_secret_value()
-    if args.from_file:
-        saved = Path(args.from_file)
-        rows = [json.loads(line) for line in saved.read_text().splitlines() if line.strip()]
-        budget = Budget(args.max_usd)
-        judged = [] if args.no_judge else judge_pairs(rows, key, budget)
-        text = report(rows, judged)
-        saved.with_suffix(".md").write_text(text)
-        (saved.with_suffix(".judge.json")).write_text(json.dumps(judged, ensure_ascii=False))
-        print(text)
-        print(f"\nJudge spend ${budget.spent:.2f}")
-        return 0
     migrate(settings.database_url)
     store = PgStore(settings.database_url, max_size=args.workers * 2 + 2)
     names = args.personas or ([PERSONAS[0].name] if args.smoke else [p.name for p in PERSONAS])
     convs = 2 if args.smoke else args.convs
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    out_path = Path("evals/out") / f"spike2-{stamp}.jsonl"
+    out_path = Path("evals/out") / f"simulate-{stamp}.jsonl"
     out_path.parent.mkdir(exist_ok=True)
     budget, out_lock = Budget(args.max_usd), threading.Lock()
 
@@ -529,7 +397,9 @@ def main() -> int:
     try:
         with ThreadPoolExecutor(max_workers=args.workers) as pool:
             futures = [
-                pool.submit(run_conversation, arm, idx, i, store, key, budget, out_path, out_lock)
+                pool.submit(
+                    run_conversation, arm, idx, i, store, settings, budget, out_path, out_lock
+                )
                 for arm, idx, i in jobs
             ]
             for fut in futures:
@@ -541,13 +411,10 @@ def main() -> int:
                     print(
                         f"{done}/{len(jobs)} conversations, spent ${budget.spent:.2f}", flush=True
                     )
-        judged: list[dict[str, Any]] = []
-        if not (args.smoke or args.no_judge) and {"compose", "loopC"} <= set(args.arms):
-            judged = judge_pairs(rows, key, budget)
     finally:
         store.close()
-    text = report(rows, judged if "judged" in locals() else [])
-    (out_path.with_suffix(".md")).write_text(text)
+    text = report(rows)
+    out_path.with_suffix(".md").write_text(text)
     print(text)
     print(f"\nTotal spent ${budget.spent:.2f} (cap ${args.max_usd}); rows in {out_path}")
     return 0

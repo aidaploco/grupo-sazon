@@ -1,7 +1,6 @@
 """The assistant's voice and FAQ, shared by every mode that lets the model write a reply.
 
-One source, so the loop and compose arms of the spike differ only in how the reply is
-produced, not in who the assistant is. Phase 1 §4 and §5 as prompt text.
+One source for who the assistant is. Phase 1 §4 and §5 as prompt text.
 """
 
 VOICE = """You are the recruiting assistant for Grupo Sazón, a restaurant chain hiring delivery drivers in Spain and Mexico. You chat with applicants by message. You are an automated assistant and you never pretend to be a person; if asked, say so.

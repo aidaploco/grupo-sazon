@@ -13,7 +13,7 @@ this adapter never has to invent a plausible-looking answer.
 import json
 import time
 from collections.abc import Callable
-from typing import Any, Literal, cast
+from typing import Any, Literal
 
 import anthropic
 from pydantic import BaseModel
@@ -238,37 +238,3 @@ class AnthropicLLM:
                 return LoopReply(reply="", asks_field=None, language="es"), stats
         stats.seconds = time.monotonic() - started
         raise LLMError("the model did not finish within the allowed rounds")
-
-    def compose(self, *, system: str, messages: list[HistoryItem]) -> tuple[LoopReply, LoopStats]:
-        """Write one reply, no tools. Thinking is off: there is nothing to decide here."""
-        wire: list[Any] = [
-            {"role": "user" if m.role == "candidate" else "assistant", "content": m.text}
-            for m in messages
-        ]
-        if not wire or wire[0]["role"] != "user":
-            wire.insert(0, {"role": "user", "content": "(el candidato abre el chat)"})
-        started = time.monotonic()
-        response = self._client.messages.create(
-            model=self._model,
-            max_tokens=_LOOP_MAX_TOKENS,
-            system=system,
-            messages=wire,
-            output_config=cast(Any, _REPLY_FORMAT),
-            thinking={"type": "disabled"},
-        )
-        self._count(response)
-        stats = LoopStats(
-            model_calls=1,
-            input_tokens=response.usage.input_tokens,
-            output_tokens=response.usage.output_tokens,
-            seconds=time.monotonic() - started,
-        )
-        if response.stop_reason == "refusal":
-            raise LLMError("the model declined to answer")
-        if response.stop_reason == "max_tokens":
-            raise LLMError("the reply was cut off")
-        text = next((b.text for b in response.content if b.type == "text"), "")
-        try:
-            return LoopReply.model_validate(json.loads(text)), stats
-        except ValueError as exc:
-            raise LLMError("the reply did not match the schema") from exc

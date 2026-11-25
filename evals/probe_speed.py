@@ -14,8 +14,7 @@ import time
 from collections import defaultdict
 from dataclasses import dataclass
 
-from evals.spike2 import SONNET, cost_of
-from evals.spike_tool_loop import FixedClock
+from evals.common import SONNET, FixedClock, cost_of
 from sazon_screening.adapters.llm import AnthropicLLM
 from sazon_screening.adapters.store_pg import PgStore, migrate
 from sazon_screening.core.models import Field

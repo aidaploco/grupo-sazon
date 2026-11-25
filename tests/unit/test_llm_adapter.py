@@ -72,7 +72,7 @@ def test_judge_returns_the_answer():
     assert client.calls[0]["messages"][0]["content"] == "claro que sí"
 
 
-# --- the tool loop and compose, against a stub client ------------------------------------------
+# --- the tool loop, against a stub client ------------------------------------------
 
 
 import anthropic  # noqa: E402
@@ -260,19 +260,3 @@ def test_the_loop_can_stop_as_soon_as_the_outcome_is_a_fixed_message():
 def test_an_unusable_final_reply_raises(response, message):
     with pytest.raises(LLMError, match=message):
         _run(LoopClient(response))
-
-
-def test_compose_writes_one_reply_with_thinking_off():
-    client = LoopClient(_reply())
-    llm = AnthropicLLM("key", "m", client=client)  # type: ignore[arg-type]
-    reply, stats = llm.compose(system="S", messages=CHAT)
-    assert reply.reply == "hola" and stats.model_calls == 1
-    assert client.requests[0]["thinking"] == {"type": "disabled"}
-    assert "tools" not in client.requests[0]
-
-
-def test_compose_raises_on_a_refusal_or_bad_json():
-    for response in (_reply(stop="refusal"), _reply(text="nope")):
-        llm = AnthropicLLM("key", "m", client=LoopClient(response))  # type: ignore[arg-type]
-        with pytest.raises(LLMError):
-            llm.compose(system="S", messages=CHAT)

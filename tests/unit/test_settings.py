@@ -17,7 +17,16 @@ def test_database_url_is_read_from_the_environment(monkeypatch):
 
 def test_a_settings_error_never_echoes_the_values_it_read(monkeypatch):
     monkeypatch.delenv("DATABASE_URL", raising=False)
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-secret-value-123456")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "not-a-real-key-0123456789")
     with pytest.raises(ValidationError) as caught:
         Settings(_env_file=None)  # type: ignore[call-arg]
-    assert "secret-value" not in str(caught.value)
+    assert "0123456789" not in str(caught.value)
+
+
+def test_the_defaults_are_the_configuration_the_evaluation_chose(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@localhost:5434/db")
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+    assert settings.agent_model == "claude-sonnet-5-5"
+    assert settings.small_model == "claude-haiku-5-5"
+    assert settings.agent_effort == "low"
+    assert settings.loop_deadline_s == 8.0

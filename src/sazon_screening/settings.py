@@ -13,9 +13,14 @@ class Settings(BaseSettings):
 
     database_url: str
     anthropic_api_key: SecretStr | None = None
-    # Pinned on purpose: a model id that moves under us changes behaviour silently.
-    # Verified against the Claude API model list on 2026-11-24.
-    llm_model: str = "claude-haiku-5-5"
+    # Pinned on purpose: a model id that moves under us changes behaviour silently. Both ids
+    # were verified against the Claude API model list on 2026-11-24.
+    agent_model: str = "claude-sonnet-5-5"  # runs the conversation (the tool loop)
+    small_model: str = "claude-haiku-5-5"  # consent judge and the safety-net read of each message
+    # Low effort was the fastest and cheapest setting with no loss of accuracy on the
+    # conversations we measured (docs/tool-loop-evaluation.md).
+    agent_effort: str = "low"
+    loop_deadline_s: float = 8.0  # longest a candidate waits before the fixed line goes out
     log_level: str = "INFO"
 
 

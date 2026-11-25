@@ -9,13 +9,12 @@ import sys
 import uuid
 
 from sazon_screening.adapters.channels.console import ConsoleChannel
-from sazon_screening.adapters.clock import SystemClock
-from sazon_screening.adapters.llm import AnthropicLLM
 from sazon_screening.adapters.store_pg import PgStore, migrate
 from sazon_screening.core.states import TERMINAL
 from sazon_screening.core.summary import build_summary
-from sazon_screening.core.turn import Deps, begin, handle_turn
+from sazon_screening.core.turn import begin, handle_turn
 from sazon_screening.settings import get_settings
+from sazon_screening.wiring import build_agent
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -30,11 +29,7 @@ def main(argv: list[str] | None = None) -> int:
 
     migrate(settings.database_url)
     store = PgStore(settings.database_url)
-    deps = Deps(
-        store=store,
-        llm=AnthropicLLM(settings.anthropic_api_key.get_secret_value(), settings.llm_model),
-        clock=SystemClock(),
-    )
+    deps = build_agent(settings, store).deps
     channel = ConsoleChannel()
     try:
         conversation_id = store.create_conversation(channel="console", market=args.market).id

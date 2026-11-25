@@ -1,4 +1,4 @@
-"""Spike: one turn as a bounded tool loop.
+"""One turn as a bounded tool loop.
 
 The model chooses what to do with a candidate's message by calling tools, and writes
 the reply. Code still decides everything that matters: every tool call runs through the

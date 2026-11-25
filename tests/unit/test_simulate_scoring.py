@@ -1,5 +1,6 @@
+from evals.common import HAIKU, SONNET, cost_of
 from evals.personas import PERSONAS, make_profile
-from evals.spike2 import HAIKU, SONNET, Budget, cost_of, quant, same, wilson
+from evals.simulate import Budget, quant, same, wilson
 
 from sazon_screening.core.models import Field
 
@@ -35,7 +36,9 @@ def test_same_compares_the_way_the_agent_stores_values():
 
 def test_wilson_interval_and_quantiles():
     lo, hi = wilson(1, 105)
-    assert 0.001 < lo < 0.003 and 0.04 < hi < 0.06  # the 0.2%-5.2% quoted in the spike notes
+    assert (
+        0.001 < lo < 0.003 and 0.04 < hi < 0.06
+    )  # the 0.2%-5.2% quoted in docs/tool-loop-evaluation.md
     assert wilson(0, 0) == (0.0, 0.0)
     assert quant([1, 2, 3, 4, 100], 0.5) == 3 and quant([], 0.5) != quant([], 0.5)  # nan
 

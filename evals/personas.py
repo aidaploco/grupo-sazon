@@ -1,4 +1,4 @@
-"""Simulated candidates for spike 2.
+"""Simulated candidates: a hidden true profile and a way of texting for each one.
 
 Each conversation gets a hidden true profile and a persona (a way of texting). A model plays the
 candidate: it reacts to what the agent actually asked, states only facts from its profile, and

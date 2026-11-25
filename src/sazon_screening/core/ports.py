@@ -71,7 +71,7 @@ class MessagingChannel(Protocol):
     def send(self, conversation_id: UUID, text: str) -> None: ...
 
 
-# --- the tool loop (spike) -------------------------------------------------
+# --- the tool loop -------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -93,7 +93,8 @@ class LoopReply(BaseModel):
 
 @dataclass(frozen=True)
 class LoopOptions:
-    """Spike 2 switches for the tool loop; the defaults reproduce spike 1."""
+    """Switches for the tool loop. The defaults are the plainest behaviour; `wiring.py` sets the
+    production configuration (see docs/tool-loop-evaluation.md for why each one is on)."""
 
     cache_friendly: bool = False  # stable prompt + volatile part kept apart, all tools always
     deadline_s: float | None = None  # hard wall-clock limit per message, then the fixed line
@@ -135,10 +136,4 @@ class ToolLoop(Protocol):
         when it raises. After each round of tool calls, `should_stop()` true ends the loop at
         once with an empty reply: the caller already knows what will be sent.
         """
-        ...
-
-
-class Composer(Protocol):
-    def compose(self, *, system: str, messages: list[HistoryItem]) -> tuple[LoopReply, LoopStats]:
-        """Write the reply to the last message, given what code has already decided."""
         ...

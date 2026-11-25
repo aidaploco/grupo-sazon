@@ -37,7 +37,7 @@ from sazon_screening.core.models import (
     TurnUpdate,
 )
 from sazon_screening.core.outcomes import RULES, Next, Outcome, decide
-from sazon_screening.core.ports import LLM, Clock, Composer, LoopOptions, Store, ToolLoop
+from sazon_screening.core.ports import LLM, Clock, LoopOptions, Store, ToolLoop
 from sazon_screening.core.states import TERMINAL, Reason, State
 from sazon_screening.core.validation import Result, validate
 
@@ -64,11 +64,10 @@ class Deps:
     store: Store
     llm: LLM
     clock: Clock
-    # Spike: when set, turns after consent run as a bounded tool loop (core/loop.py).
+    # When set, turns after consent run as the bounded tool loop (core/loop.py); otherwise as a
+    # plain read of the message (used by the tests and as the safety net's reader).
     tool_llm: ToolLoop | None = None
     loop_options: LoopOptions = field(default_factory=LoopOptions)
-    # Spike: when set, code decides first and this writes the reply from the outcome.
-    composer: Composer | None = None
 
 
 @dataclass(frozen=True)
@@ -186,7 +185,9 @@ def _run_turn(
     elif record.consented_at is None:
         _consent(deps, record, text, plan)
     elif deps.tool_llm is not None:
-        from sazon_screening.core.loop import run_loop_turn  # spike: avoids an import cycle
+        from sazon_screening.core.loop import (
+            run_loop_turn,  # imported here to avoid an import cycle
+        )
 
         run_loop_turn(deps, record, inbound, text, plan)
         if plan.language is not None:
@@ -198,13 +199,6 @@ def _run_turn(
         if reader.update is not None:
             language = reader.update.language
             lang = _lang(language)
-        if deps.composer is not None:
-            from sazon_screening.core.compose import compose_reply  # spike: avoids an import cycle
-
-            compose_reply(deps, record, inbound, text, plan)
-            if plan.language is not None:
-                language = plan.language
-                lang = _lang(language)
 
     reply = plan.reply_text or line(plan.reply_id or "fallback", lang, **plan.reply_vars)
     commit = TurnCommit(
