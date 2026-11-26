@@ -2,7 +2,7 @@
 
 A chat agent that screens delivery-driver applicants in Spanish and English, and a recruiter tool to track every candidate. Built for a restaurant chain with 45 locations across Spain and Mexico and about 1,000 applications a week.
 
-**Status:** M1 of 11 is done (the agent in a terminal) and M2 is built on a branch: a web chat with a live behind-the-scenes panel (each turn's tool calls and what code did with them), and recruiter list and detail pages. See `PLAN.md`.
+**Status:** M1 (the agent in a terminal) and M2 (a web chat with a live behind-the-scenes panel, and recruiter list and detail pages) are done. M3 is built on a branch: English and the Spain/Mexico wording, the FAQ, and handling of unexpected input. See `PLAN.md`.
 
 ## How it works
 
@@ -41,6 +41,7 @@ uv sync                                  # Python version is pinned in .python-v
 docker compose up -d db                  # Postgres on localhost:5434
 cp .env.example .env                     # then set ANTHROPIC_API_KEY
 uv run python -m sazon_screening.console # chat with the agent (use made-up details)
+# add --lang en for an English opening, --market mx for Mexico's wording
 ```
 
 The console prints the recruiter summary when the conversation ends.
@@ -90,7 +91,7 @@ Set in `.env` (see `.env.example`). The defaults are what the evaluation chose.
 
 ## What is not here yet
 
-English and the Spain/Mexico overlay, recruiter actions and analytics, input guardrails, the evaluation gate in CI, follow-up messages to silent candidates, and the design documents (ATS API, WhatsApp, deployment, scale). All are in the plan. The service-area list is a placeholder, and the FAQ entries are assumed, since neither was provided.
+Recruiter actions and analytics, input guardrails, the evaluation gate in CI, follow-up messages to silent candidates, and the design documents (ATS API, WhatsApp, deployment, scale). All are in the plan. The service-area list is a placeholder, and the FAQ entries are assumed, since neither was provided.
 
 ## Known limits
 

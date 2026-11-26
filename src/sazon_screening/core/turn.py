@@ -5,8 +5,7 @@ compose, persist (one transaction), return the reply. The model's only job is st
 "extract". Which field comes next, every disqualification, and every word the
 candidate reads are decided here and in `lines.py`.
 
-M1 scope: Spanish, the happy path and the core branches. Input guardrails, output
-checks on model drafts, the sweeper and English arrive in later milestones.
+Input guardrails (M4) and the sweeper (M5) are not here yet; Spanish and English are.
 """
 
 import time
