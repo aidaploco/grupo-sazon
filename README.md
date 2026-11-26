@@ -30,6 +30,15 @@ Guards, each added because the evaluation showed the failure it prevents:
 - a model reply goes out only if it passes a gate (no job or pay promise, no leaked instructions, asks about the right field), otherwise the fixed line goes out;
 - nothing waits past 8 seconds, and the small model catches any answer the agent model heard but did not save.
 
+**Structured output.** Every model output is a Pydantic model, and the JSON Schema the vendor is told to produce is derived from that same model (`core/schemas.py`), so what the model is asked for and what the code accepts cannot drift apart:
+
+| Model output | Pydantic model |
+|---|---|
+| The agent's final reply | `LoopReply` |
+| Each tool call's arguments (`save_answer`, `resolve_confirmation`, `flag_for_recruiter`) | `SaveAnswerArgs`, `ResolveArgs`, `FlagArgs`: a malformed call is refused with an error the model can read, and saves nothing |
+| The small model's read of a message, its yes/no verdict, and the input guard's verdict | `TurnUpdate`, `_Verdict`, `_Screen` |
+| The readings held back for confirmation (stored as JSON) | `StagedReading` |
+
 Why it is built this way, with the numbers: [`docs/tool-loop-evaluation.md`](docs/tool-loop-evaluation.md). The conversation design: [`docs/phase1-design.md`](docs/phase1-design.md). The plan: [`PLAN.md`](PLAN.md).
 
 ## Quickstart

@@ -11,7 +11,6 @@ raises. The turn code retries once and then sends the canonical fallback line, s
 this adapter never has to invent a plausible-looking answer.
 """
 
-import json
 import time
 from collections.abc import Callable
 from typing import Any, Literal
@@ -22,6 +21,7 @@ from pydantic import BaseModel
 from sazon_screening.core.models import CandidateContext, HistoryItem, TurnUpdate
 from sazon_screening.core.ports import GuardLabel, LoopReply, LoopStats, ToolSpec, YesNo
 from sazon_screening.core.prompts import extraction_system_prompt
+from sazon_screening.core.schemas import strict_json_schema
 
 _EXTRACT_MAX_TOKENS = 2048
 _JUDGE_MAX_TOKENS = 256
@@ -60,22 +60,9 @@ class LLMError(RuntimeError):
     """The model did not give a usable answer."""
 
 
-# The model's final message in a tool loop: its reply, and which field it asks about.
-_REPLY_FORMAT = {
-    "format": {
-        "type": "json_schema",
-        "schema": {
-            "type": "object",
-            "properties": {
-                "reply": {"type": "string"},
-                "asks_field": {"type": ["string", "null"]},
-                "language": {"type": "string", "enum": ["es", "en"]},
-            },
-            "required": ["reply", "asks_field", "language"],
-            "additionalProperties": False,
-        },
-    }
-}
+# The model's final message in a tool loop: its reply, and which field it asks about. The schema is
+# derived from `LoopReply`, the model that validates it, so the two cannot drift apart.
+_REPLY_FORMAT = {"format": {"type": "json_schema", "schema": strict_json_schema(LoopReply)}}
 _LOOP_MAX_TOKENS = 2048  # 1024 cut Haiku's reply off ten times in 400 messages
 
 
@@ -249,7 +236,7 @@ class AnthropicLLM:
                 text = next((b.text for b in response.content if b.type == "text"), "")
                 stats.seconds = time.monotonic() - started
                 try:
-                    return LoopReply.model_validate(json.loads(text)), stats
+                    return LoopReply.model_validate_json(text), stats
                 except ValueError as exc:
                     raise LLMError("the reply did not match the schema") from exc
             # Thinking blocks go back unchanged, then every tool result in one user message.

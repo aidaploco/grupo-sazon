@@ -150,3 +150,39 @@ def test_an_applicant_who_refuses_to_give_a_name_is_never_recorded_under_the_ref
     assert Field.NAME not in chat.record.fields
     assert result.state is State.IN_PROGRESS and chat.record.pending_field == "name"
     assert chat.record.reask_counts.get("name") == 1
+
+
+# --- a tool call is model output: it is parsed, and a bad one changes nothing -----------------
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        ({"field": "salary", "said": "sí", "value": "yes", "certainty": "clear"}, "unknown field"),
+        (
+            {"field": "licence", "said": "sí", "value": {"yes": True}, "certainty": "clear"},
+            "invalid arguments",
+        ),
+        (
+            {"field": "licence", "said": "sí", "value": "yes", "certainty": "very"},
+            "invalid arguments",
+        ),
+        (
+            {"field": "licence", "said": "sí", "value": "yes", "certainty": "clear", "x": 1},
+            "invalid arguments",
+        ),
+    ],
+)
+def test_a_malformed_tool_call_is_refused_with_a_readable_error_and_saves_nothing(
+    store, args, expected
+):
+    chat = LoopChat(store)
+    result = chat.say("sí", [("save_answer", args)], reply("¿Tienes carnet?", "licence"))
+    assert expected in chat.loop.results[-1][0] and chat.record.fields == {}
+    assert result.state is State.IN_PROGRESS and result.reply
+
+
+def test_an_unknown_tool_is_refused(store):
+    chat = LoopChat(store)
+    chat.say("sí", [("approve_candidate", {"id": 1})], reply("¿Tienes carnet?", "licence"))
+    assert chat.loop.results[-1][0] == "error: unknown tool" and chat.record.fields == {}

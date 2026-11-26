@@ -378,3 +378,18 @@ def test_openai_small_model_counts_tokens_split_into_fresh_and_cached():
     small.judge_yes_no("no")
     assert small.usage["calls"] == 1 and small.usage["output_tokens"] == 5
     assert small.usage["input_tokens"] == 6 and small.usage["cache_read_tokens"] == 4
+
+
+def test_both_vendors_are_told_to_produce_exactly_what_the_reply_model_validates():
+    from sazon_screening.core.ports import LoopReply
+    from sazon_screening.core.schemas import strict_json_schema
+
+    expected = strict_json_schema(LoopReply)
+    a = _anthropic()
+    anthropic_client = Stub("create", [a.final(REPLY)])
+    run(AnthropicLLM("k", "m", client=anthropic_client))  # type: ignore[arg-type]
+    assert anthropic_client.requests[0]["output_config"]["format"]["schema"] == expected
+    o = _openai()
+    openai_client = Stub("create", [o.final(REPLY)])
+    run(OpenAILoop("k", "m", client=openai_client))  # type: ignore[arg-type]
+    assert openai_client.requests[0]["text"]["format"]["schema"] == expected

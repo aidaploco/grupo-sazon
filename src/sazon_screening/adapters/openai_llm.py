@@ -37,22 +37,15 @@ from sazon_screening.adapters.llm import (
 from sazon_screening.core.models import CandidateContext, HistoryItem, TurnUpdate
 from sazon_screening.core.ports import GuardLabel, LoopReply, LoopStats, ToolSpec, YesNo
 from sazon_screening.core.prompts import extraction_system_prompt
+from sazon_screening.core.schemas import strict_json_schema
 
+# The final answer: a strict JSON schema derived from `LoopReply`, the model that validates it.
 _REPLY_FORMAT: dict[str, Any] = {
     "format": {
         "type": "json_schema",
         "name": "reply",
         "strict": True,
-        "schema": {
-            "type": "object",
-            "properties": {
-                "reply": {"type": "string"},
-                "asks_field": {"type": ["string", "null"]},
-                "language": {"type": "string", "enum": ["es", "en"]},
-            },
-            "required": ["reply", "asks_field", "language"],
-            "additionalProperties": False,
-        },
+        "schema": strict_json_schema(LoopReply),
     }
 }
 # Reasoning tokens count against this, so it is generous (the Anthropic loop uses 2048).
@@ -171,7 +164,7 @@ class OpenAILoop:
             if not calls:
                 stats.seconds = time.monotonic() - started
                 try:
-                    return LoopReply.model_validate(json.loads(response.output_text)), stats
+                    return LoopReply.model_validate_json(response.output_text), stats
                 except ValueError as exc:
                     raise LLMError("the reply did not match the schema") from exc
             # Everything the model produced goes back unchanged (reasoning items included), then
