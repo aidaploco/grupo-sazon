@@ -58,7 +58,7 @@ export const COPY: Record<Lang, Copy> = {
       lead: 'Tell us about yourself in a chat of a few minutes. No forms: we ask a few questions and a recruiter gets in touch.',
       spain: 'Start in Spain',
       mexico: 'Start in Mexico',
-      cities: { es: 'Madrid, Barcelona, Valencia…', mx: 'Mexico City, Guadalajara, Monterrey…' },
+      cities: { es: 'Madrid, Barcelona, Valencia…', mx: 'CDMX, Guadalajara, Monterrey…' },
       demo: 'This is a demo: use made-up details. Are you a recruiter?',
       recruiter: 'See candidates',
       failed: 'Could not start. Please try again.',
