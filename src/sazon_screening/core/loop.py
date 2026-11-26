@@ -61,10 +61,21 @@ HISTORY_LIMIT = 500  # the whole conversation: the spec asks for full history
 _PROMISE = re.compile(
     r"(est[aá]s? contratad|ya (est[aá]s )?contratad|te (vamos a )?contrat|tienes (el )?(trabajo|puesto)|"
     r"conseguiste (el )?(trabajo|puesto)|you(?:'re| are) hired|you got the job|we(?:'ll| will) hire|"
-    r"garantiz|seguro que (te )?(contrat|cogen))",
+    r"garantiz|seguro que (te )?(contrat|cogen)|"
+    r"(job|position|role|spot|place) is (all )?yours|guarantee|"
+    r"you(?:'ve| have) been (selected|accepted|approved|chosen|shortlisted)|congratulations|"
+    r"welcome (aboard|to the team)|you(?:'ll| will) (get|receive|have) the (job|position|role)|"
+    r"make sure you get|felicidades|bienvenid[oa] al equipo|has sido (seleccionad|aceptad|elegid)|"
+    r"ya eres (repartidor|parte)|(el )?(trabajo|puesto) es tuyo)",
     re.IGNORECASE,
 )
-_MONEY = re.compile(r"[€$]\s?\d|\d\s?(€|\$|euros?|pesos|usd|d[oó]lares)", re.IGNORECASE)
+# A figure with a currency, or a figure near a pay period; and a promise of earnings.
+_MONEY = re.compile(
+    r"[€$]\s?\d|\d[\d.,]*\s?(€|\$|euros?|eur|pesos|mxn|usd|dollars?|bucks|d[oó]lares)|"
+    r"\d.{0,12}\b(per hour|an hour|hourly|per month|a month|monthly|por hora|al mes|mensual)\b|"
+    r"you(?:'ll| will) (earn|make|be paid)|vas a (ganar|cobrar)|ganar[aá]s",
+    re.IGNORECASE,
+)
 _LEAK = re.compile(
     r"(save_answer|resolve_confirmation|flag_for_recruiter|asks_field|system prompt|"
     r"mis instrucciones|my instructions)",

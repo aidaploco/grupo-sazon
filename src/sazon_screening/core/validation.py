@@ -49,7 +49,15 @@ def _has(pattern: str, text: str) -> bool:
 
 _IN_PROCESS = (
     r"\b(tramite|tramitando|sacando|sacandome|in process|getting (it|one|my)|applying for|"
-    r"sacarme|sacar|learner|extranjer\w*|otro pais|foreign|abroad)\b"
+    r"sacarme|sacar|learner|extranjer\w*|otro pais|foreign|abroad|"
+    r"being processed|is processing|in the process|waiting (for|on)|applied for|have applied|"
+    r"going to get|about to get|renew\w*|renovando|renovar|en proceso|esperando|pendiente)\b"
+)
+# A licence that was lost, taken or has run out is not a plain yes and not a plain no: the
+# candidate is asked whether they hold a valid one now.
+_LOST = (
+    r"\b(lost|suspended|revoked|expired|taken away|banned|perdi|perdido|retiraron|retirado|"
+    r"caducado|caduco|suspendido|me quitaron)\b"
 )
 _UNSURE = (
     r"\b(no se|no estoy seguro|no estoy segura|not sure|dont know|no idea|quizas|maybe|tal vez)\b"
@@ -81,6 +89,8 @@ def licence(raw: str) -> Result:
         return Result(Outcome.LICENCE_IN_PROCESS)
     if _has(_UNSURE, n):
         return Result(Outcome.UNREADABLE_LICENCE)
+    if _has(_LOST, n):
+        return Result(Outcome.AMBIGUOUS_LICENCE)
     # Clause by clause: "sí, tengo carnet, pero no tengo moto" says yes about the licence and
     # no about a vehicle, and must not be read as a refusal or as ambiguous.
     # Split before normalising, which would strip the commas and full stops that separate them.
@@ -241,6 +251,8 @@ def experience_years(raw: str) -> Result:
         if word is None:
             return Result(Outcome.INVALID_EXPERIENCE)
         number = _NUMBER_WORDS[word]
+        if _has(rf"\b{word}\s+(meses|months?|mos)\b", n):  # "six months", "seis meses"
+            return Result(Outcome.OK, number // 12, note=f"{number} months")
     if not 0 <= number <= MAX_YEARS:
         return Result(Outcome.INVALID_EXPERIENCE)
     return Result(Outcome.OK, number)
@@ -300,7 +312,10 @@ _MONTHS = {
     "diciembre": 12, "december": 12, "dec": 12,
 }  # fmt: skip
 _MONTH = "|".join(sorted(_MONTHS, key=len, reverse=True))
-_NOW = r"\b(hoy|today|ya|ahora|ahorita|now|inmediat\w*|immediately|asap|cuanto antes|right away)\b"
+_NOW = (
+    r"\b(hoy|today|ya|ahora|ahorita|now|inmediat\w*|immediately|asap|cuanto antes|right away|"
+    r"as soon as possible|as soon as i can)\b"
+)
 _TOMORROW = r"\b(manana|tomorrow)\b"
 _PAST = r"\b(ayer|yesterday)\b"
 _NEXT_WEEK = r"\b(next week|semana que viene|proxima semana|semana proxima)\b"
@@ -319,8 +334,10 @@ def _parse_date(n: str, today: date) -> date | None:
         return _next_weekday(today, 0)
     if _has(_NEXT_MONTH, n):
         return (today.replace(day=1) + timedelta(days=32)).replace(day=1)
-    if m := re.search(r"\b(?:en|in|dentro de)\s+(\d+)\s+(dias?|days?|semanas?|weeks?)\b", n):
-        return today + timedelta(days=int(m.group(1)) * (7 if m.group(2)[0] in "sw" else 1))
+    if m := re.search(r"\b(?:en|in|dentro de)\s+(\d+|[a-z]+)\s+(dias?|days?|semanas?|weeks?)\b", n):
+        count = int(m.group(1)) if m.group(1).isdigit() else _NUMBER_WORDS.get(m.group(1))
+        if count is not None:
+            return today + timedelta(days=count * (7 if m.group(2)[0] in "sw" else 1))
     if m := re.search(r"\b(\d{4})-(\d{2})-(\d{2})\b", n):
         return _safe_date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
     # Day first: Spain and Mexico both write 3/12 as 3 December.
@@ -378,7 +395,8 @@ def start_date(raw: str, *, today: date) -> Result:
 # --- name ------------------------------------------------------------------
 
 _NAME_PREFIX = re.compile(
-    r"^(me llamo|mi nombre es|me dicen|soy|my name is|my name's|im|i am|this is|name is)\s+",
+    r"^(me llamo|mi nombre es|me dicen|me llaman|soy|my name is|my name['’]s|i['’]?m|i am|"
+    r"it['’]?s|this is|call me|name is)\s+",
     re.IGNORECASE,
 )
 _NOT_A_NAME = {
