@@ -276,6 +276,12 @@ class PgStore:
                     "UPDATE messages SET processed_at = now() WHERE id = %s",
                     (commit.inbound_message_id,),
                 )
+            if commit.erase_candidate_text:
+                # Every message they sent, including an earlier unclear answer. Our own lines stay.
+                conn.execute(
+                    "UPDATE messages SET body = '' WHERE conversation_id = %s AND direction = 'in'",
+                    (commit.conversation_id,),
+                )
         return CommitResult(ok=True, record=ConversationRecord.model_validate(row))
 
     # --- read side, for the web views (not part of the core Store protocol) --------------

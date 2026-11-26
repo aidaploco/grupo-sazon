@@ -230,3 +230,19 @@ def test_candidate_words_come_back_as_data_not_markup(site):
     chat = site.client.get(f"/api/conversations/{cid}").json()
     assert chat["messages"][-2]["text"] == attack
     assert _trace(site, cid)["turns"][-1]["candidate"] == attack
+
+
+def test_a_declined_conversation_still_loads_with_the_candidates_text_blank(site):
+    cid = site.start()
+    res = site.say(cid, "no, gracias")
+    assert res.json()["done"] is True and res.json()["state"] == "abandoned"
+    chat = site.client.get(f"/api/conversations/{cid}").json()
+    assert [(m["role"], m["text"]) for m in chat["messages"] if m["role"] == "candidate"] == [
+        ("candidate", "")
+    ]
+    assert (
+        chat["messages"][-1]["role"] == "agent" and chat["messages"][-1]["text"]
+    )  # our line stays
+    detail = site.client.get(f"/api/recruiter/conversations/{cid}").json()
+    assert detail["conversation"]["state"] == "abandoned"
+    assert _trace(site, cid)["turns"][0]["candidate"] == ""  # the trace copes with a blank body

@@ -430,3 +430,32 @@ def test_a_duplicate_left_unprocessed_for_over_a_minute_is_processed_now(chat):
     result = handle_turn(chat.deps, chat.id, "sí", "crashed-1")
     assert not result.duplicate and result.reply == ES["ask_licence"]
     assert chat.record.consented_at is not None
+
+
+def test_declining_consent_erases_everything_the_candidate_wrote_but_keeps_the_record(chat):
+    chat.llm.yes_no.append("unclear")
+    chat.say("tengo carnet y vivo en Madrid, pero qué es esto")  # an unclear answer first
+    result = chat.say("no")
+    assert result.state is State.ABANDONED
+
+    rows = chat.rows(
+        "SELECT direction, body FROM messages WHERE conversation_id = %s ORDER BY created_at, id"
+    )
+    inbound = [body for direction, body in rows if direction == "in"]
+    outbound = [body for direction, body in rows if direction == "out"]
+    assert len(inbound) == 2 and inbound == ["", ""]  # both blanked, the earlier one too
+    assert ES["close_consent_declined"] in outbound  # our own lines stay
+    # The conversation and its transition remain: the record that it happened and why it ended.
+    assert chat.record.state is State.ABANDONED
+    assert [r[0] for r in chat.rows("SELECT to_state FROM transitions WHERE conversation_id = %s")][
+        -1
+    ] == "abandoned"
+    # Retrying the same message returns the stored reply and does not process it again.
+    again = chat.say("no", message_id="m2")
+    assert again.duplicate and again.reply == ES["close_consent_declined"]
+
+
+def test_accepting_consent_keeps_what_they_wrote(chat):
+    chat.say("claro")
+    rows = chat.rows("SELECT body FROM messages WHERE conversation_id = %s AND direction = 'in'")
+    assert [r[0] for r in rows] == ["claro"]

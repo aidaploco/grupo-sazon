@@ -2,7 +2,7 @@
 
 import { Check, ChevronDown, Flag, Hourglass, ShieldAlert, X } from 'lucide-react'
 import { useState } from 'react'
-import { time } from '@/lib/format'
+import { messageText, time } from '@/lib/format'
 import { type CallKind, type Tone, describeTurn } from '@/lib/trace'
 import type { Turn } from '@/lib/types'
 
@@ -38,7 +38,7 @@ export default function TurnCard({ turn, defaultOpen }: { turn: Turn; defaultOpe
       >
         <span className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-full bg-soft text-xs font-semibold">{view.number}</span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm">“{view.candidate}”</span>
+          <span className="block truncate text-sm">{view.candidate === '' ? messageText('') : `“${view.candidate}”`}</span>
           <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
             <span>{time(turn.at)}</span>
             <span>{view.seconds.toFixed(1)} s</span>

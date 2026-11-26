@@ -177,6 +177,10 @@ class TurnCommit(_Strict):
     field_writes: list[FieldWrite] = []
     inbound_message_id: UUID | None = None
     outbound: OutboundMessage | None = None
+    # Consent declined: the candidate said no to being stored, so their messages' text is blanked in
+    # the same transaction. The row, the transition and our own reply stay (the record that a
+    # conversation happened and ended).
+    erase_candidate_text: bool = False
     # How the turn ran, for the behind-the-scenes view. Stored with the turn, never read by it.
     trace: dict[str, Any] | None = None
 

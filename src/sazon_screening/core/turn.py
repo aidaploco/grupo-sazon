@@ -101,6 +101,7 @@ class _Plan:
     readback_fields: dict[Field, FieldValue] | None = None
     confirm_items: list[tuple[Field, FieldValue]] | None = None
     net_language: Lang | None = None  # the safety-net read's language, a fallback
+    erase_candidate_text: bool = False  # consent declined: blank what they wrote
     flagged: bool = False
     language: Lang | None = None  # set by the loop, from the model's read of the message
     stats: dict[str, Any] = field(default_factory=dict)
@@ -228,6 +229,7 @@ def _run_turn(
             language=language,
             delivery_key=f"{record.id}:turn:{inbound.turn}",
         ),
+        erase_candidate_text=plan.erase_candidate_text,
         trace=_trace(record, plan, reply, time.monotonic() - started),
     )
     return commit, reply, plan.stats
@@ -332,6 +334,7 @@ def _consent(deps: Deps, record: ConversationRecord, text: str, plan: _Plan) -> 
         plan.new_state = State.ABANDONED
         plan.reason = Reason.CONSENT_DECLINED
         plan.reply_id = "close_consent_declined"
+        plan.erase_candidate_text = True
     else:
         plan.reasks["consent"] = asked_before + 1
         plan.reply_id = "consent_unclear"

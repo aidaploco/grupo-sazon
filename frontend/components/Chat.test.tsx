@@ -94,6 +94,13 @@ describe('Chat', () => {
     expect(await screen.findByText(/ha terminado/)).toBeInTheDocument()
   })
 
+  it('shows an erased candidate message (consent declined) as a note, not a blank bubble', async () => {
+    mockFetch(() => chatState([opening, { id: 'm1', role: 'candidate', text: '', at: '' }, { ...opening, id: 'm2', text: 'Sin problema.' }], true))
+    render(<Chat conversationId={ID} />)
+    expect(await screen.findByText('(message deleted: consent declined)')).toBeInTheDocument()
+    expect(screen.getByText('Sin problema.')).toBeInTheDocument()
+  })
+
   it('says so when the conversation cannot be loaded', async () => {
     mockFetch(() => json({}, 404))
     render(<Chat conversationId={ID} />)

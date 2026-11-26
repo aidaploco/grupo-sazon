@@ -4,6 +4,7 @@ import { ArrowUp } from 'lucide-react'
 import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
 import { ApiError, getChat, sendMessage } from '@/lib/api'
+import { messageText } from '@/lib/format'
 import { newId } from '@/lib/id'
 import type { ChatMessage } from '@/lib/types'
 
@@ -104,7 +105,7 @@ export default function Chat({ conversationId, onTurn }: Props) {
                 : 'mr-auto rounded-bl-md border border-line bg-card'
             }`}
           >
-            {m.text}
+            {m.role === 'candidate' ? messageText(m.text) : m.text}
           </li>
         ))}
         {sending && (

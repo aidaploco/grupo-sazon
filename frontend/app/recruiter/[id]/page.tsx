@@ -8,7 +8,7 @@ import Header from '@/components/Header'
 import StatePill from '@/components/StatePill'
 import TracePanel from '@/components/TracePanel'
 import { getDetail } from '@/lib/api'
-import { dateTime, reasonLabel, time } from '@/lib/format'
+import { dateTime, messageText, reasonLabel, time } from '@/lib/format'
 import type { Detail } from '@/lib/types'
 
 type Tab = 'transcript' | 'trace'
@@ -113,7 +113,7 @@ export default function CandidateDetail() {
                           m.role === 'candidate' ? 'ml-auto rounded-br-md bg-accent text-accent-ink' : 'mr-auto rounded-bl-md border border-line bg-card'
                         }`}
                       >
-                        {m.text}
+                        {m.role === 'candidate' ? messageText(m.text) : m.text}
                       </li>
                     ))}
                   </ol>
