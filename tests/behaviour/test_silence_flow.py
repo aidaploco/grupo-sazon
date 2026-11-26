@@ -249,3 +249,45 @@ def test_the_nudge_is_in_the_applicants_language(store, language):
     sweep(chat)
     sent = chat.rows("SELECT body FROM messages WHERE conversation_id = %s AND line_id = 'nudge_1'")
     assert [r[0] for r in sent] == [LINES[language]["nudge_1"]]
+
+
+# --- going quiet in the middle of a confirmation --------------------------------------------------
+
+
+def test_going_quiet_while_a_confirmation_is_pending_loses_nothing(store):
+    chat = LoopChat(store)
+    chat.say("sí", [save(Field.LICENCE, "sí", "yes")], reply("¿Dónde vives?", "city"))
+    first = chat.say("vivo en Lima", [save(Field.CITY, "Lima", "Lima")], reply("Ah.", "city"))
+    assert first.reply == ES["confirm_out_of_area"].format(city="Lima")
+    assert chat.record.pending_outcome == "out_of_area:Lima"
+
+    silent_for(chat, 15 * MIN)
+    sweep(chat)
+    assert chat.record.state is State.STALLED
+    assert chat.record.pending_outcome == "out_of_area:Lima"  # stalling kept the open question
+
+    # They come back and answer it: the conversation picks up exactly where it was.
+    chat.say("sí, ahí vivo", [("resolve_confirmation", {"answer": "yes"})], reply("Vale.", "name"))
+    last = chat.say(
+        "Ana López", [save(Field.NAME, "Ana López", "Ana López")], reply("Gracias.", None)
+    )
+    assert last.state is State.DISQUALIFIED and chat.record.outcome_reason is Reason.OUT_OF_AREA
+
+
+def test_going_quiet_while_readings_wait_for_confirmation_loses_nothing(store):
+    chat = LoopChat(store)
+    chat.say("sí", [save(Field.LICENCE, "sí", "yes")], reply("¿Dónde vives?", "city"))
+    chat.say(
+        "madrid o barcelona, no sé",
+        [save(Field.CITY, "madrid o barcelona", "Madrid", certainty="unsure")],
+        reply("¿Madrid?", "confirm"),
+    )
+    held = chat.record.pending_outcome
+    assert held and held.startswith("confirm_values:")
+    silent_for(chat, 15 * MIN)
+    sweep(chat)
+    assert chat.record.state is State.STALLED and chat.record.pending_outcome == held
+    chat.say(
+        "sí, Madrid", [("resolve_confirmation", {"answer": "yes"})], reply("Vale.", "availability")
+    )
+    assert chat.values()[Field.CITY] == "Madrid" and chat.record.state is State.IN_PROGRESS
