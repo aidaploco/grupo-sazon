@@ -34,6 +34,19 @@ def quick(text: str) -> YesNo | None:
     return None
 
 
+# A yes that can just as well mean "I'm here, go on" as "that is correct".
+_BARE_YES = {
+    "si", "yes", "y", "s", "claro", "vale", "ok", "okay", "dale", "adelante", "seguimos", "sip",
+    "yep", "yeah", "sure", "continuar", "continua", "continue", "de acuerdo", "por supuesto",
+    "of course", "go ahead",
+}  # fmt: skip
+
+
+def is_bare_yes(text: str) -> bool:
+    """A yes with nothing in it that says what is being agreed to ("sí", "vale", "ok")."""
+    return normalise(text) in _BARE_YES
+
+
 def judge(llm: LLM, text: str) -> YesNo:
     answer = quick(text)
     if answer is not None:

@@ -105,6 +105,7 @@ class _Plan:
     readback_fields: dict[Field, FieldValue] | None = None
     confirm_items: list[tuple[Field, FieldValue]] | None = None
     net_language: Lang | None = None  # the safety-net read's language, a fallback
+    resumed: bool = False  # this message ended a silence: the conversation was stalled until now
     erase_candidate_text: bool = False  # consent declined: blank what they wrote
     flagged: bool = False
     language: Lang | None = None  # set by the loop, from the model's read of the message
@@ -180,8 +181,12 @@ def handle_turn(
             resumed = _resume(deps, record)
             if resumed is None:
                 continue  # someone else moved it first: look again
-            record = resumed
-        commit_and_text = _run_turn(deps, record, inbound, text, too_long=too_long)
+            record, came_back = resumed, True
+        else:
+            came_back = False
+        commit_and_text = _run_turn(
+            deps, record, inbound, text, too_long=too_long, resumed=came_back
+        )
         if commit_and_text is None:
             break
         commit, reply, stats = commit_and_text
@@ -221,8 +226,9 @@ def _run_turn(
     text: str,
     *,
     too_long: bool = False,
+    resumed: bool = False,
 ) -> tuple[TurnCommit, str, dict[str, Any]] | None:
-    plan = _Plan(reasks=dict(record.reask_counts), notes=list(record.notes))
+    plan = _Plan(reasks=dict(record.reask_counts), notes=list(record.notes), resumed=resumed)
     started = time.monotonic()
 
     if record.state is State.NEW:

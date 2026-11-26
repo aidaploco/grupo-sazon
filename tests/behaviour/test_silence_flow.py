@@ -291,3 +291,61 @@ def test_going_quiet_while_readings_wait_for_confirmation_loses_nothing(store):
         "sí, Madrid", [("resolve_confirmation", {"answer": "yes"})], reply("Vale.", "availability")
     )
     assert chat.values()[Field.CITY] == "Madrid" and chat.record.state is State.IN_PROGRESS
+
+
+# --- a bare "yes" after a long silence is not a confirmation --------------------------------------
+# Found with the real model: stalled at the read-back and nudged, an applicant who replied "sí" was
+# qualified at once. They may have meant "I'm back", and had not looked at the summary again.
+
+
+def _stalled_at_the_read_back(store):
+    from tests.behaviour.test_loop import to_read_back
+
+    chat = LoopChat(store)
+    to_read_back(chat)
+    assert chat.record.pending_field == "readback"
+    silent_for(chat, 15 * MIN)
+    sweep(chat)
+    assert chat.record.state is State.STALLED
+    return chat
+
+
+@pytest.mark.parametrize("bare", ["sí", "vale", "ok", "claro"])
+def test_a_bare_yes_after_a_silence_shows_the_read_back_again_instead_of_qualifying(store, bare):
+    from sazon_screening.core.lines import readback
+
+    chat = _stalled_at_the_read_back(store)
+    result = chat.say(bare, [("resolve_confirmation", {"answer": "yes"})], reply("Perfecto.", None))
+    assert result.state is State.IN_PROGRESS and chat.record.pending_field == "readback"
+    assert result.reply == readback(chat.record.fields, "es", "es")  # the summary, in full, again
+    # Now that they have seen it again, the next yes is a confirmation.
+    done = chat.say("sí", [("resolve_confirmation", {"answer": "yes"})], reply("Listo.", None))
+    assert done.state is State.QUALIFIED
+
+
+def test_an_explicit_confirmation_after_a_silence_still_qualifies(store):
+    chat = _stalled_at_the_read_back(store)
+    done = chat.say(
+        "sí, todo correcto", [("resolve_confirmation", {"answer": "yes"})], reply("Listo.", None)
+    )
+    assert done.state is State.QUALIFIED  # they said what they were agreeing to
+
+
+def test_a_bare_yes_with_no_silence_is_a_confirmation_as_before(store):
+    from tests.behaviour.test_loop import to_read_back
+
+    chat = LoopChat(store)
+    to_read_back(chat)
+    done = chat.say("sí", [("resolve_confirmation", {"answer": "yes"})], reply("Listo.", None))
+    assert done.state is State.QUALIFIED
+
+
+def test_the_extra_caution_applies_only_to_the_turn_that_ended_the_silence(store):
+    chat = _stalled_at_the_read_back(store)
+    chat.say("sí", [("resolve_confirmation", {"answer": "yes"})], reply("x", None))  # shown again
+    assert chat.record.state is State.IN_PROGRESS
+    # They go quiet again and come back with a bare yes: shown again once more, not qualified.
+    silent_for(chat, 15 * MIN)
+    sweep(chat)
+    again = chat.say("sí", [("resolve_confirmation", {"answer": "yes"})], reply("x", None))
+    assert again.state is State.IN_PROGRESS

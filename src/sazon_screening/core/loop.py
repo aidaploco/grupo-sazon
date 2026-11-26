@@ -20,6 +20,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from sazon_screening.core.confirm import is_bare_yes
 from sazon_screening.core.lines import ASK_LINE, MAX_CHARS, confirm_summary
 from sazon_screening.core.models import (
     FIELD_ORDER,
@@ -539,6 +540,14 @@ def _resolve(run: _Run, args: ResolveArgs) -> str:
     _reset_reply(plan)
     plan.pending_outcome = None
     if kind == "readback":
+        if verdict == "yes" and plan.resumed and is_bare_yes(run.text):
+            # Found with the real model: after hours of silence, a bare "sí" qualified an applicant
+            # who may have meant "I'm back", and who had not looked at the summary again. A
+            # qualification should be a deliberate confirmation, so the read-back is shown again.
+            _reset_reply(plan)
+            plan.pending_field, plan.reply_id = READBACK, "readback"
+            plan.readback_fields = dict(fields)
+            return _describe(run)
         if verdict == "yes":
             _finish(run.record, plan, fields)
         else:
