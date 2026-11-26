@@ -6,7 +6,7 @@ import sys
 import uvicorn
 
 from sazon_screening.adapters.store_pg import PgStore, migrate
-from sazon_screening.settings import get_settings
+from sazon_screening.settings import get_settings, missing_keys
 from sazon_screening.web.app import create_app
 from sazon_screening.wiring import build_agent
 
@@ -19,8 +19,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     settings = get_settings()
-    if settings.anthropic_api_key is None:
-        print("ANTHROPIC_API_KEY is not set (see .env.example).", file=sys.stderr)
+    if missing := missing_keys(settings):
+        print(f"{', '.join(missing)} not set (see .env.example).", file=sys.stderr)
         return 2
     migrate(settings.database_url)
     store = PgStore(settings.database_url)

@@ -41,7 +41,7 @@ from sazon_screening.core.models import Field
 from sazon_screening.core.states import State
 from sazon_screening.core.turn import begin, handle_turn
 from sazon_screening.core.validation import normalise
-from sazon_screening.settings import get_settings
+from sazon_screening.settings import get_settings, missing_keys
 from sazon_screening.wiring import build_agent
 
 ES, EN = LINES["es"], LINES["en"]
@@ -291,10 +291,9 @@ def guard_checks(settings) -> list[Check]:
 
 def main() -> int:
     settings = get_settings()
-    key = settings.anthropic_api_key
-    if key is None or not key.get_secret_value().strip():  # an unset CI secret arrives as ""
+    if missing := missing_keys(settings):  # an unset CI secret arrives as ""
         print(
-            "FAIL: ANTHROPIC_API_KEY is not set. The smoke needs a real key; it does not skip.",
+            f"FAIL: {', '.join(missing)} not set. The smoke needs real keys; it does not skip.",
             file=sys.stderr,
         )
         return 2

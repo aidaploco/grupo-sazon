@@ -12,7 +12,7 @@ The agent is a **bounded tool loop**: the model reasons about each message and a
 - **Code** validates every value, makes every state change and disqualification, fixes the messages that matter (the opening, the read-back, the closes), and stores everything in Postgres in one transaction per turn.
 
 ```
-candidate ─> turn.py ─> agent model (Sonnet, tool loop) ─┐
+candidate ─> turn.py ─> agent model (gpt-6.2-sol, tool loop) ─┐
                 │         save_answer / resolve_confirmation / flag_for_recruiter
                 │                                         ▼
                 │           typed values ─> validation ─> outcome rules ─> state machine
@@ -34,12 +34,12 @@ Why it is built this way, with the numbers: [`docs/tool-loop-evaluation.md`](doc
 
 ## Quickstart
 
-Requires [uv](https://docs.astral.sh/uv/), Docker, and an Anthropic API key.
+Requires [uv](https://docs.astral.sh/uv/), Docker, an OpenAI API key (runs the conversation) and an Anthropic API key (the small model).
 
 ```bash
 uv sync                                  # Python version is pinned in .python-version
 docker compose up -d db                  # Postgres on localhost:5434
-cp .env.example .env                     # then set ANTHROPIC_API_KEY
+cp .env.example .env                     # then set OPENAI_API_KEY and ANTHROPIC_API_KEY
 uv run python -m sazon_screening.console # chat with the agent (use made-up details)
 # add --lang en for an English opening, --market mx for Mexico's wording
 ```
@@ -82,9 +82,11 @@ Set in `.env` (see `.env.example`). The defaults are what the evaluation chose.
 | Setting | Default | |
 |---|---|---|
 | `DATABASE_URL` | none (required) | Postgres. `.env.example` uses `sazon_dev` (console, API run natively, evals). `docker compose up` sets its own `sazon_prod`, the only database the Docker web UI shows. The evals refuse `sazon_prod` |
-| `ANTHROPIC_API_KEY` | none | Required to talk to the agent |
-| `AGENT_MODEL` | `claude-sonnet-5-5` | Runs the conversation. `claude-haiku-5-5` is about 10× cheaper |
-| `SMALL_MODEL` | `claude-haiku-5-5` | Consent judge and the safety-net read |
+| `OPENAI_API_KEY` | none | Required while `AGENT_PROVIDER=openai` (the default) |
+| `ANTHROPIC_API_KEY` | none | Required: the small model is Anthropic's |
+| `AGENT_PROVIDER` | `openai` | Which vendor runs the conversation: `openai` or `anthropic` |
+| `AGENT_MODEL` | `gpt-6.2-sol` | Runs the conversation. `claude-sonnet-5-5` (with `AGENT_PROVIDER=anthropic`) was the first choice and ties it on accuracy; see `docs/model-comparison.md` |
+| `SMALL_MODEL` | `claude-haiku-5-5` | Consent judge, the safety-net read and the input guard |
 | `AGENT_EFFORT` | `low` | Fastest and cheapest setting with no loss of accuracy in the measured runs |
 | `LOOP_DEADLINE_S` | `8` | Longest a candidate waits before a fixed line goes out |
 | `API_BASE_URL` | `http://127.0.0.1:8000` | Read by the web app (`frontend/`) at request time: where its `/api/*` calls go. Compose sets it to `http://api:8000` |
@@ -96,6 +98,6 @@ Recruiter actions and analytics, input guardrails, the evaluation gate in CI, fo
 ## Known limits
 
 - The evidence behind the model choice comes from simulated candidates and small samples; many differences are inside the error bars.
-- Messages with four or more facts can take about 8 seconds on Sonnet; progress is kept, but the candidate may get a fixed line for that message.
+- On the model that was measured, messages with four or more facts can still be slow (p95 4.6 s, none over the 8-second limit in 345 messages); if one is, progress is kept and the candidate may get a fixed line for that message.
 - Facts a candidate volunteers before giving consent are not stored (privacy by design), so they are asked again.
 - The recruiter pages have no login (the assignment does not ask for one), so they are for local use only. WhatsApp is a design document, not a channel.

@@ -3,7 +3,9 @@
 The console, the web app and the evals all come through here, so what the evals measure is what
 ships. The choices below come from docs/tool-loop-evaluation.md:
 
-- the conversation runs as a tool loop on the agent model, at low effort;
+- the conversation runs as a tool loop on the agent model (gpt-6.2-sol at low effort, chosen in
+  docs/model-comparison.md; Claude Sonnet 5.5 is one setting away), with the stable prompt placed
+  where each vendor can cache it;
 - a small model judges consent and reads every message in parallel, so an answer the agent
   model heard but did not save can still be caught by code;
 - the stable prompt is cached, the loop stops once the reply is a fixed message, and nothing

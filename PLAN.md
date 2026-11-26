@@ -46,7 +46,7 @@ The spec's two required items are the conversational agent and the recruiter tra
 
 | # | Decision | Choice |
 |---|---|---|
-| 1 | LLM | **Claude Sonnet 5.5 at low effort runs the conversation; Claude Haiku 5.5 judges consent and reads every message in parallel (the safety net).** Ids pinned in settings, verified 2026-11-24. Haiku as the agent model is a one-line setting (10× cheaper, but it forgets to save answers about one message in six and relies on the net). An OpenAI model is compared in M4 on the same evals. Evidence: `docs/tool-loop-evaluation.md`. |
+| 1 | LLM | **OpenAI `gpt-6.2-sol` at low effort runs the conversation; Claude Haiku 5.5 judges consent, reads every message in parallel (the safety net) and screens for injection and abuse.** Chosen on 2026-11-25 by a pre-registered comparison of four models (`docs/model-comparison.md`): Sol tied Sonnet 5.5 on accuracy, had the steadier tail latency (p95 30% lower, no deadline hits), and with prompt caching cost about a quarter as much. Claude Sonnet 5.5 is one setting away (`AGENT_PROVIDER=anthropic`). Haiku and `gpt-6-luna` were ruled out as agent models by answering in the wrong language. Ids pinned in settings. Evidence: `docs/tool-loop-evaluation.md`, `docs/model-comparison.md`. |
 | 2 | Agent shape | A **bounded tool loop**: `save_answer(field, said, value, certainty)`, `resolve_confirmation`, `flag_for_recruiter`. Not multi-agent: one agent, three tools, nothing that writes to the database. The FAQ stays in the prompt (no RAG, no scheduling tool). |
 | 3 | Re-asks | **Four per field** (Phase 1 said two). The screening runs without a person in the conversation, so the agent gets more chances to settle an unclear answer itself. An unclear licence gets two clarifying questions. Out of attempts: `needs_review`, a visible queue, never a block on the candidate. A failed read-back hands over only after five attempts, as a last resort against an endless loop. |
 | 4 | Start date | An exact day is not required at screening. The agent asks once roughly which day; if the candidate cannot say, it records the week as **approximate**, in their own words, flagged for the recruiter. |
@@ -61,7 +61,7 @@ The spec's two required items are the conversational agent and the recruiter tra
 ## 3. Architecture
 
 ```
-candidate browser ─┐                                   ┌─ agent model (tool loop, Sonnet)
+candidate browser ─┐                                   ┌─ agent model (tool loop, gpt-6.2-sol)
 console / evals  ──┼─> MessagingChannel ─> turn.py ────┤
 (WhatsApp: design) ┘         │           (lifecycle)   └─ small model (consent judge, safety net)
                              │                │
@@ -302,7 +302,7 @@ The cut line is the M4/M5 boundary. M10 is never cut; if time runs short, cut fr
 - Guardrails stay in M4; the sweeper stays SHOULD.
 - Erase and retention stays at M7, cut after actions and analytics.
 - Design docs and the demo video are deliverables in M10 and are never cut.
-- The agent is an agentic tool loop, not a fixed-line or compose design, and runs on Sonnet 5.5 at low effort by default (§2).
+- The agent is an agentic tool loop, not a fixed-line or compose design, and runs on gpt-6.2-sol at low effort by default (§2; Sonnet 5.5 was the first choice and is one setting away).
 - Model comparison moves to M4, on the same evals, including an OpenAI model.
 
 ## 9. Verification
