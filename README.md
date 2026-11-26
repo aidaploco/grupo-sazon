@@ -4,7 +4,7 @@ A chat agent that screens delivery-driver applicants in Spanish and English, and
 
 An applicant chats; the agent collects eight answers (licence, city, availability, schedule, delivery experience and platform, start date, name); and the conversation ends in one of three states: `qualified`, `disqualified` (no licence, or outside the service area) or `needs_review`, with a summary a recruiter can act on.
 
-**Status:** milestones M1 to M4 are built: the agent, the web chat with a live behind-the-scenes view, English and Spain/Mexico wording, the input guard, and a CI gate that runs the real agent. Follow-ups to silent applicants, recruiter actions, analytics and the design documents come next. See [What is not here yet](#what-is-not-here-yet) and `PLAN.md`.
+**Status:** milestones M1 to M5 are built: the agent, the web chat with a live behind-the-scenes view, English and Spain/Mexico wording, the input guard, a CI gate that runs the real agent, and follow-ups to applicants who go quiet. Recruiter actions, analytics and the design documents come next. See [What is not here yet](#what-is-not-here-yet) and `PLAN.md`.
 
 ## Try it
 
@@ -27,6 +27,7 @@ uv sync                                  # Python version is pinned in .python-v
 docker compose up -d db                  # Postgres on localhost:5434
 uv run python -m sazon_screening.console # chat in the terminal; --lang en, --market mx
 uv run python -m sazon_screening.web     # the API on 127.0.0.1:8000, using sazon_dev
+uv run python -m sazon_screening.worker  # the sweeper (follow-ups); docker compose starts it too
 cd frontend && npm ci && npm run dev     # the web app on 127.0.0.1:3000 (Node 22.13 or newer)
 ```
 
@@ -56,7 +57,8 @@ Nothing the model says can change a state or a stored answer except through a to
 - a model reply goes out only if it passes a gate (no job or pay promise, no figures, no leaked instructions, asks about the right field), otherwise a fixed line goes out;
 - an **input guard** screens every message for prompt injection and abuse; a flagged message is dropped whole, and a fixed redirect goes out;
 - nothing waits past 8 seconds, and the small model catches any answer the agent model heard but did not save;
-- nothing is stored before the applicant consents, and declining consent erases what they wrote.
+- nothing is stored before the applicant consents, and declining consent erases what they wrote;
+- an applicant who goes quiet is **stalled after 10 minutes**, nudged at about 4 and 24 hours (never between 21:00 and 08:00 local time, and never before they consented), and abandoned at 72 hours. A small worker applies these rules from the database alone, so it can be stopped or run twice safely.
 
 **Structured output.** Every model output is a Pydantic model, and the JSON Schema the vendor is told to produce is derived from that same model (`core/schemas.py`), so what the model is asked for and what the code accepts cannot drift apart:
 
@@ -124,6 +126,7 @@ Set in `.env` (see `.env.example`). The defaults are what the evaluation chose.
 | `AGENT_PROVIDER` / `AGENT_MODEL` / `AGENT_EFFORT` | `openai` / `gpt-6.2-sol` / `low` | Runs the conversation. `anthropic` / `claude-sonnet-5-5` is one setting away |
 | `SMALL_PROVIDER` / `SMALL_MODEL` / `SMALL_EFFORT` | `openai` / `gpt-6-luna` / `none` | Consent judge, the safety-net read and the input guard. `anthropic` / `claude-haiku-5-5` (effort unset) is one setting away |
 | `LOOP_DEADLINE_S` | `8` | Longest an applicant waits before a fixed line goes out |
+| `STALL_AFTER_MINUTES` / `NUDGE_AFTER_HOURS` / `ABANDON_AFTER_HOURS` | `10` / `[4, 24]` / `72` | When a silent applicant is stalled, nudged and abandoned. Fractions are allowed, so a demo can use seconds. `QUIET_HOURS_START` / `QUIET_HOURS_END` (`21` / `8`) are the local hours with no nudges |
 | `API_BASE_URL` | `http://127.0.0.1:8000` | Read by the web app at request time: where its `/api/*` calls go. Compose sets it to `http://api:8000` |
 
 ## Tests and checks
@@ -140,7 +143,7 @@ The simulated-applicant evaluation (`evals/simulate.py`) spends real API money; 
 
 ## What is not here yet
 
-- Follow-up messages to silent applicants (the wording exists in both languages; the sweeper that sends them does not), recruiter actions (advance, reject, override), an analytics strip, and erasing a candidate's data on request.
+- Recruiter actions (advance, reject, override), an analytics strip, and erasing a candidate's data on request.
 - The design documents the assignment asks for: ATS API, WhatsApp, deployment, and scaling.
 - The service-area list is a placeholder, and the FAQ entries are assumed, since neither was provided.
 
@@ -160,6 +163,9 @@ The simulated-applicant evaluation (`evals/simulate.py`) spends real API money; 
 - Facts an applicant volunteers before giving consent are not stored (privacy by design), so they are asked again.
 - A message the input guard flags is dropped whole, including any real answer in it; the applicant has to send that part again.
 - The guard fails open: if it errors or is slow the message goes through, with the code-side gates still in force and the trace saying so.
+- A nudge reaches a web applicant only while their chat is open (it polls every 5 seconds); the web has no push. A real channel such as WhatsApp would deliver it.
+- Languages other than Spanish and English (Catalan, Portuguese and French were tried) are understood and the answers are stored correctly, but the agent keeps replying in Spanish and the record's language stays `es`. A licence "no" written in another language is confirmed first, then the applicant is disqualified, so it is safe but takes one extra turn.
+- A bare "sí" to a reminder at the licence question is saved as a yes to that question; the read-back that follows lets the applicant correct it. At the read-back itself, a bare "sí" after a period of silence does not confirm: the summary is shown again first.
 - The recruiter pages have no login, so they are for local use only. WhatsApp is a design document, not a channel.
 
 ## Documents

@@ -105,6 +105,7 @@ class _Plan:
     readback_fields: dict[Field, FieldValue] | None = None
     confirm_items: list[tuple[Field, FieldValue]] | None = None
     net_language: Lang | None = None  # the safety-net read's language, a fallback
+    resumed: bool = False  # this message ended a silence: the conversation was stalled until now
     erase_candidate_text: bool = False  # consent declined: blank what they wrote
     flagged: bool = False
     language: Lang | None = None  # set by the loop, from the model's read of the message
@@ -172,7 +173,20 @@ def handle_turn(
     # The turn is rerun once if another turn moved the conversation first, then falls back.
     for _ in range(2):
         record = deps.store.get_conversation(conversation_id)
-        commit_and_text = _run_turn(deps, record, inbound, text, too_long=too_long)
+        if record.state is State.STALLED:
+            # Any reply resumes a stalled conversation. It is its own commit, before the turn
+            # runs: a stalled conversation may only go back to in_progress or on to abandoned, so
+            # a turn that ends it (qualified, disqualified, needs_review) could not be committed
+            # from there.
+            resumed = _resume(deps, record)
+            if resumed is None:
+                continue  # someone else moved it first: look again
+            record, came_back = resumed, True
+        else:
+            came_back = False
+        commit_and_text = _run_turn(
+            deps, record, inbound, text, too_long=too_long, resumed=came_back
+        )
         if commit_and_text is None:
             break
         commit, reply, stats = commit_and_text
@@ -185,6 +199,26 @@ def handle_turn(
 # --- the turn --------------------------------------------------------------
 
 
+def _resume(deps: Deps, record: ConversationRecord) -> ConversationRecord | None:
+    """stalled -> in_progress, everything else as it was. None if the conversation moved first."""
+    result = deps.store.commit_turn(
+        TurnCommit(
+            conversation_id=record.id,
+            expected_state=State.STALLED,
+            expected_version=record.version,
+            new_state=State.IN_PROGRESS,
+            trigger="reply",
+            actor="candidate",
+            pending_field=record.pending_field,
+            pending_outcome=record.pending_outcome,
+            language=record.language,
+            reask_counts=record.reask_counts,
+            notes=record.notes,
+        )
+    )
+    return result.record if result.ok else None
+
+
 def _run_turn(
     deps: Deps,
     record: ConversationRecord,
@@ -192,14 +226,17 @@ def _run_turn(
     text: str,
     *,
     too_long: bool = False,
+    resumed: bool = False,
 ) -> tuple[TurnCommit, str, dict[str, Any]] | None:
-    plan = _Plan(reasks=dict(record.reask_counts), notes=list(record.notes))
+    plan = _Plan(reasks=dict(record.reask_counts), notes=list(record.notes), resumed=resumed)
     started = time.monotonic()
 
     if record.state is State.NEW:
         return None  # not opened yet: the channel must call begin() first
     if record.state in TERMINAL:
-        plan.reply_id = "already_closed"
+        # Someone we stopped hearing from has not been passed to a recruiter: do not say they have.
+        silent = record.state is State.ABANDONED and record.outcome_reason is Reason.SILENCE
+        plan.reply_id = "closed_for_silence" if silent else "already_closed"
         plan.stats["mode"] = "closed"
     elif too_long:
         # Not read at all (no model call, no guard, nothing saved): a fixed line asks for less.

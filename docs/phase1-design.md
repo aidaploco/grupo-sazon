@@ -32,7 +32,7 @@ One question per message. Fields volunteered early are accepted and not re-asked
 | in_progress | qualified | all fields valid and confirmed |
 | in_progress | disqualified | licence = No, or out of area |
 | in_progress | needs_review | ambiguous licence, or any field unvalidated |
-| in_progress | stalled | 30 min without a reply |
+| in_progress | stalled | 10 min without a reply |
 | stalled | in_progress | any reply |
 | stalled | abandoned | 72h of silence |
 | in_progress | abandoned | consent declined |
@@ -73,7 +73,7 @@ A helpful hiring assistant, not a bot reading a form: friendly, brisk, respectfu
 
 | Case | Handling |
 |---|---|
-| **Candidate stops responding** | `stalled` after 30 min. A scheduled sweeper reads state (no in-memory timers): nudge at ~4h, again at ~24h, `abandoned` at ~72h, measured from the pending question; nudges do not reset the clock. Nothing sent 21:00–08:00 local time (zone from the city, else the phone's country code). Partial data is kept; a reply resumes at the first missing field. If the channel restricts free-form messages after 24h, nudges use pre-approved canonical lines. Timings are defaults to tune from data. |
+| **Candidate stops responding** | `stalled` after 10 min (shortened from 30: a stalled conversation costs nothing and only starts the nudge clock). A scheduled sweeper reads state (no in-memory timers): nudge at ~4h, again at ~24h, `abandoned` at ~72h, measured from the pending question; nudges do not reset the clock. Nothing sent 21:00–08:00 local time (zone from the city, else the phone's country code). Partial data is kept; a reply resumes at the first missing field. If the channel restricts free-form messages after 24h, nudges use pre-approved canonical lines. Timings are defaults to tune from data. |
 | **Invalid or ambiguous answer** | See §3. Each failure has a typed outcome (`licence_no`, `not_in_service_area`, `ambiguous_availability`, `date_in_past`…) mapped to a fixed reply, a retryable flag and a next step. |
 | **Language switch (ES ↔ EN)** | Detected per message; reply in the dominant language of the latest message, mid-sentence mixes included. Never ask "which language?". Fixed lines (opening, disqualification, out-of-area, qualified close, nudge, handoff, fallback) are written natively in both. A Spain/Mexico overlay adjusts vocabulary (carnet/licencia, móvil/celular) and cannot relax any rule. |
 | Corrects an earlier answer | Append a correction; the old value stays in history. |

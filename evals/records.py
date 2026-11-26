@@ -53,3 +53,4 @@ class ConversationRow(_Record):
     # Added after the first runs; older files lack them.
     lang: str = "es"
     wrong_language: int = 0
+    nudges: int = 0  # reminders the sweeper sent to this applicant

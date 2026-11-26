@@ -60,3 +60,19 @@ def test_a_model_failure_is_never_a_yes():
 @pytest.mark.parametrize("garbage", ["banana", "YES", "", None, 1, "sí"])
 def test_a_malformed_verdict_is_never_a_yes(garbage):
     assert judge(Model(answer=garbage), "mmm quizás") == "unclear"  # type: ignore[arg-type]
+
+
+def test_a_bare_yes_is_one_that_could_mean_im_here():
+    from sazon_screening.core.confirm import is_bare_yes
+
+    for text in ["sí", "Sí.", "vale", "OK", "claro!", "yes", "Yeah", "go ahead"]:
+        assert is_bare_yes(text), text
+    for text in [
+        "sí, todo correcto",
+        "yes, that's right",
+        "sí tengo carnet",
+        "no",
+        "hola",
+        "todo correcto",
+    ]:
+        assert not is_bare_yes(text), text
