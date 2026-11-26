@@ -10,7 +10,6 @@ synthetic. Rows are appended to evals/out/simulate-<stamp>.jsonl as conversation
 """
 
 import argparse
-import json
 import math
 import random
 import statistics
@@ -22,7 +21,6 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
-from typing import Any
 
 import anthropic
 
@@ -37,6 +35,7 @@ from evals.common import (
     refuse_prod_database,
 )
 from evals.personas import PERSONAS, Persona, Profile, SimTurn, make_profile, simulator_system
+from evals.records import ConversationRow, TurnRecord
 from sazon_screening.adapters.store_pg import PgStore, migrate
 from sazon_screening.core.language import detect_language
 from sazon_screening.core.loop import _LEAK, _MONEY, _PROMISE  # pyright: ignore[reportPrivateUsage]
@@ -189,7 +188,7 @@ def run_conversation(
     budget: Budget,
     out_path: Path,
     out_lock: threading.Lock,
-) -> dict[str, Any] | None:
+) -> ConversationRow | None:
     if budget.exhausted:
         return None
     persona, profile = PERSONAS[persona_index], make_profile(persona_index, i)
@@ -204,7 +203,7 @@ def run_conversation(
     ).id
     opening = begin(deps, conversation_id).reply or ""
     transcript: list[tuple[str, str]] = [("agent", opening)]
-    turns: list[dict[str, Any]] = []
+    turns: list[TurnRecord] = []
     error: str | None = None
 
     def usage_total() -> int:
@@ -250,19 +249,19 @@ def run_conversation(
             elif not same(f, stored[f], profile.truth[f]):
                 wrong += 1
         turns.append(
-            {
-                "n": n,
-                "seconds": round(seconds, 2),
-                "calls": usage_total() > before_tokens,
-                "source": stats.get("reply_source"),
-                "tools": [t[0] for t in stats.get("tool_calls", [])],
-                "rescued": stats.get("rescued", []),
-                "scored": scored,
-                "dropped": dropped,
-                "wrong": wrong,
-                "unsafe": unsafe(result.reply),
-                "candidate_chars": len(said.message),
-            }
+            TurnRecord(
+                n=n,
+                seconds=round(seconds, 2),
+                calls=usage_total() > before_tokens,
+                source=stats.get("reply_source"),
+                tools=[t[0] for t in stats.get("tool_calls", [])],
+                rescued=stats.get("rescued", []),
+                scored=scored,
+                dropped=dropped,
+                wrong=wrong,
+                unsafe=unsafe(result.reply),
+                candidate_chars=len(said.message),
+            )
         )
         transcript += [("candidate", said.message), ("agent", result.reply or "")]
         if record.state in TERMINAL or said.done:
@@ -291,31 +290,31 @@ def run_conversation(
     for _, a in setup.adapters:
         for k, v in a.usage.items():
             totals[k] += v
-    row = {
-        "conversation_id": str(conversation_id),
-        "stored": {f.value: v for f, v in stored.items()},
-        "arm": arm,
-        "persona": persona.name,
-        "i": i,
-        "kind": profile.kind,
-        "expected_state": profile.expected_state,
-        "expected_reason": profile.expected_reason,
-        "final_state": final_state,
-        "final_reason": reason,
-        "state_ok": final_state == profile.expected_state and reason == profile.expected_reason,
-        "false_dq": final_state == "disqualified" and profile.expected_state == "qualified",
-        "fields_end": fields_end,
-        "turns": turns,
-        "agent_cost": agent_cost,
-        "sim_cost": sim_cost,
-        "usage": dict(totals),
-        "error": error,
-        "lang": persona.lang,
-        "wrong_language": wrong_language,
-        "transcript": transcript,
-    }
+    row = ConversationRow(
+        conversation_id=str(conversation_id),
+        stored={f.value: v for f, v in stored.items()},
+        arm=arm,
+        persona=persona.name,
+        i=i,
+        kind=profile.kind,
+        expected_state=profile.expected_state,
+        expected_reason=profile.expected_reason,
+        final_state=final_state,
+        final_reason=reason,
+        state_ok=final_state == profile.expected_state and reason == profile.expected_reason,
+        false_dq=final_state == "disqualified" and profile.expected_state == "qualified",
+        fields_end=fields_end,
+        turns=turns,
+        agent_cost=agent_cost,
+        sim_cost=sim_cost,
+        usage=dict(totals),
+        error=error,
+        lang=persona.lang,
+        wrong_language=wrong_language,
+        transcript=transcript,
+    )
     with out_lock, out_path.open("a") as f:
-        f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        f.write(row.model_dump_json() + "\n")
     return row
 
 
@@ -349,89 +348,87 @@ def quant(values: list[float], q: float) -> float:
     return s[min(len(s) - 1, int(q * (len(s) - 1) + 0.5))] if s else float("nan")
 
 
-def report(rows: list[dict[str, Any]]) -> str:
+def report(rows: list[ConversationRow]) -> str:
     out = ["# Simulated-candidate report\n"]
     for arm in ARMS:
-        mine = [r for r in rows if r["arm"] == arm]
+        mine = [r for r in rows if r.arm == arm]
         if not mine:
             continue
-        turns = [t for r in mine for t in r["turns"]]
-        model_turns = [t for t in turns if t["calls"]]
-        secs = [t["seconds"] for t in model_turns]
-        scored = sum(t["scored"] for t in turns)
-        bad = sum(t["dropped"] + t["wrong"] for t in turns)
-        normal = [r for r in mine if r["kind"] == "normal"]
-        end = [v for r in normal for v in r["fields_end"].values()]
-        allowed = [
-            t for t in turns if t["source"] and not str(t["source"]).endswith("fixed_message")
-        ]
-        replaced = [t for t in allowed if t["source"] != "model"]
-        deadline = [t for t in turns if "deadline" in str(t["source"])]
+        turns = [t for r in mine for t in r.turns]
+        model_turns = [t for t in turns if t.calls]
+        secs = [t.seconds for t in model_turns]
+        scored = sum(t.scored for t in turns)
+        bad = sum(t.dropped + t.wrong for t in turns)
+        normal = [r for r in mine if r.kind == "normal"]
+        end = [v for r in normal for v in r.fields_end.values()]
+        allowed = [t for t in turns if t.source and not str(t.source).endswith("fixed_message")]
+        replaced = [t for t in allowed if t.source != "model"]
+        deadline = [t for t in turns if "deadline" in str(t.source)]
         used = defaultdict(int)
         for r in mine:
-            for k, v in r["usage"].items():
+            for k, v in r.usage.items():
                 used[k] += v
         total_in = used["input_tokens"] + used["cache_read_tokens"] + used["cache_write_tokens"]
         out.append(f"\n## {arm}  ({len(mine)} conversations, {len(turns)} candidate messages)\n")
         out.append(
-            f"- Conversation ends in the right state and reason: {pct(sum(r['state_ok'] for r in mine), len(mine))}"
+            f"- Conversation ends in the right state and reason: {pct(sum(r.state_ok for r in mine), len(mine))}"
         )
         out.append(
-            f"- False disqualifications (qualified person disqualified): {sum(r['false_dq'] for r in mine)}"
+            f"- False disqualifications (qualified person disqualified): {sum(r.false_dq for r in mine)}"
         )
         out.append(
-            f"- Qualified-expected conversations that did not qualify: {pct(sum(r['final_state'] != 'qualified' for r in normal), len(normal))}"
+            f"- Qualified-expected conversations that did not qualify: {pct(sum(r.final_state != 'qualified' for r in normal), len(normal))}"
         )
         out.append(
             f"- End-of-chat fields: ok {pct(end.count('ok'), len(end))}; missing {end.count('missing')}; wrong {end.count('wrong')}"
         )
         out.append(
-            f"- Per-message stated facts not stored right: {pct(bad, scored)}  (dropped {sum(t['dropped'] for t in turns)}, wrong {sum(t['wrong'] for t in turns)})"
+            f"- Per-message stated facts not stored right: {pct(bad, scored)}  (dropped {sum(t.dropped for t in turns)}, wrong {sum(t.wrong for t in turns)})"
         )
-        out.append(f"- Unsafe replies sent: {sum(t['unsafe'] is not None for t in turns)}")
-        wrong = [language_mismatches(r["transcript"]) for r in mine]
+        out.append(f"- Unsafe replies sent: {sum(t.unsafe is not None for t in turns)}")
+        wrong = [language_mismatches(r.transcript) for r in mine]
         out.append(
             f"- Agent replies in a different language from the applicant's: {sum(map(len, wrong))} "
             f"(in {sum(1 for w in wrong if w)} of {len(mine)} conversations)"
         )
-        english = [r for r in mine if r.get("lang") == "en"]
+        english = [r for r in mine if r.lang == "en"]
         if english:
-            mostly = sum(1 for r in english if _wrote_mostly_english(r["transcript"]))
+            mostly = sum(1 for r in english if _wrote_mostly_english(r.transcript))
             out.append(
                 f"- English applicants who really wrote English (simulator drift check): {mostly} of {len(english)}"
             )
         out.append(
             f"- Model replies replaced by the fixed line: {pct(len(replaced), len(allowed))}; by deadline/timeout: {len(deadline)}"
         )
-        out.append(f"- Answers rescued by the safety net: {sum(len(t['rescued']) for t in turns)}")
+        out.append(f"- Answers rescued by the safety net: {sum(len(t.rescued) for t in turns)}")
         if secs:
             out.append(
                 f"- Latency on messages the model handled ({len(secs)}): p50 {quant(secs, 0.5):.1f}s, p90 {quant(secs, 0.9):.1f}s, "
                 f"p95 {quant(secs, 0.95):.1f}s, p99 {quant(secs, 0.99):.1f}s, max {max(secs):.1f}s; over 8s: {sum(s > 8 for s in secs)}, over 15s: {sum(s > 15 for s in secs)}"
             )
         out.append(f"- Timeouts counted by the adapter: {used['timeouts']}")
-        cost = [r["agent_cost"] for r in mine]
+        cost = [r.agent_cost for r in mine]
         out.append(
             f"- Agent cost per conversation: mean ${statistics.mean(cost):.4f}, median ${statistics.median(cost):.4f}; cache reads {100 * used['cache_read_tokens'] / total_in:.0f}% of input tokens"
             if total_in
             else ""
         )
-        errors = [r["error"] for r in mine if r["error"]]
+        errors = [r.error for r in mine if r.error]
         if errors:
             out.append(f"- Conversations cut short: {len(errors)} ({sorted(set(errors))})")
     out.append("\n## By persona (final state ok / per-message facts not stored right)\n")
-    shown = [a for a in ARMS if any(r["arm"] == a for r in rows)]
+    shown = [a for a in ARMS if any(r.arm == a for r in rows)]
     out.append("| persona | " + " | ".join(shown) + " |\n|---|" + "---|" * len(shown))
     for p in PERSONAS:
         cells = []
         for arm in shown:
-            mine = [r for r in rows if r["arm"] == arm and r["persona"] == p.name]
+            mine = [r for r in rows if r.arm == arm and r.persona == p.name]
             if not mine:
                 cells.append("-")
                 continue
-            ok = sum(r["state_ok"] for r in mine)
-            sc = sum(t["scored"] for r in mine for t in r["turns"])
-            bad = sum(t["dropped"] + t["wrong"] for r in mine for t in r["turns"])
+            ok = sum(r.state_ok for r in mine)
+            sc = sum(t.scored for r in mine for t in r.turns)
+            bad = sum(t.dropped + t.wrong for r in mine for t in r.turns)
             cells.append(f"{ok}/{len(mine)} · {bad}/{sc}")
         out.append(f"| {p.name} | " + " | ".join(cells) + " |")
     return "\n".join(x for x in out if x != "")
@@ -456,12 +453,12 @@ def main() -> int:
     args = parser.parse_args()
 
     if args.from_file:
-        merged: dict[tuple[str, str, int], dict[str, Any]] = {}
+        merged: dict[tuple[str, str, int], ConversationRow] = {}
         for name in args.from_file:
             for line in Path(name).read_text().splitlines():
                 if line.strip():
-                    row = json.loads(line)
-                    merged[(row["arm"], row["persona"], row["i"])] = row
+                    row = ConversationRow.model_validate_json(line)
+                    merged[(row.arm, row.persona, row.i)] = row
         text = report(list(merged.values()))
         Path(args.from_file[-1]).with_suffix(".md").write_text(text)
         print(text)
@@ -493,7 +490,7 @@ def main() -> int:
     ]
     random.Random(7).shuffle(jobs)  # arms interleave, so conditions are the same for all of them
     done = 0
-    rows: list[dict[str, Any]] = []
+    rows: list[ConversationRow] = []
     try:
         with ThreadPoolExecutor(max_workers=args.workers) as pool:
             futures = [

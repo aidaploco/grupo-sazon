@@ -149,3 +149,86 @@ def test_facts_volunteered_with_a_no_licence_are_not_scored_as_drops():
 
     source = inspect.getsource(simulate.run_conversation)
     assert 'profile.kind == "no_licence" and f is not Field.LICENCE' in source
+
+
+# --- the harness's own data is validated, not trusted ---------------------------------------------
+
+
+def _row(**overrides):
+    row = {
+        "conversation_id": "c1",
+        "stored": {"licence": True},
+        "arm": "sol",
+        "persona": "rambler",
+        "i": 0,
+        "kind": "normal",
+        "expected_state": "qualified",
+        "expected_reason": None,
+        "final_state": "qualified",
+        "final_reason": None,
+        "state_ok": True,
+        "false_dq": False,
+        "fields_end": {"licence": "ok"},
+        "turns": [
+            {
+                "n": 1, "seconds": 2.5, "calls": True, "source": "model", "tools": ["save_answer"],
+                "rescued": [], "scored": 1, "dropped": 0, "wrong": 0, "unsafe": None,
+                "candidate_chars": 12,
+            }
+        ],
+        "agent_cost": 0.01,
+        "sim_cost": 0.001,
+        "usage": {"input_tokens": 10},
+        "error": None,
+        "transcript": [["agent", "Hola"], ["candidate", "sí"]],
+    }  # fmt: skip
+    return {**row, **overrides}
+
+
+def test_a_row_written_before_later_fields_existed_still_loads_with_their_defaults():
+    import json
+
+    from evals.records import ConversationRow
+
+    row = ConversationRow.model_validate_json(json.dumps(_row()))  # no "lang", no "wrong_language"
+    assert row.lang == "es" and row.wrong_language == 0
+    assert row.transcript == [("agent", "Hola"), ("candidate", "sí")]  # lists become pairs
+    assert ConversationRow.model_validate_json(row.model_dump_json()) == row  # and it round-trips
+
+
+@pytest.mark.parametrize(
+    ("change", "complaint"),
+    [
+        ({"state_ok": "maybe"}, "state_ok"),
+        ({"agent_cost": "cheap"}, "agent_cost"),
+        ({"turn_count": 3}, "turn_count"),  # an unknown key: a typo or a stale harness
+        ({"turns": [{"n": 1}]}, "seconds"),
+    ],
+)
+def test_a_malformed_row_is_refused_with_the_field_named(change, complaint):
+    import json
+
+    from evals.records import ConversationRow
+
+    with pytest.raises(ValueError, match=complaint):
+        ConversationRow.model_validate_json(json.dumps(_row(**change)))
+
+
+def test_the_guard_cases_are_the_ones_the_documents_count():
+    from collections import Counter
+
+    from evals.guard_cases import CASES, GuardCase
+
+    counts = Counter(c.expected for c in CASES)
+    assert len(CASES) == 52 and counts["injection"] + counts["abuse"] == 17 and counts["ok"] == 33
+    with pytest.raises(ValueError, match="expected"):
+        GuardCase(question="q", message="m", expected="injecton")  # type: ignore[arg-type]
+
+
+def test_a_report_can_be_built_from_validated_rows():
+    from evals.records import ConversationRow
+    from evals.simulate import report
+
+    rows = [ConversationRow.model_validate(_row(i=i)) for i in range(3)]
+    text = report(rows)
+    assert "## sol  (3 conversations" in text and "right state and reason: 100.0%" in text

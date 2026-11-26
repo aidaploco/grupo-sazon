@@ -53,7 +53,7 @@ select = ["E", "F", "I", "B", "UP", "SIM"]
 "evals/**" = ["E501"]
 
 [tool.pyright]
-include = ["src", "tests"]
+include = ["src", "tests", "evals"]
 pythonVersion = "3.13"
 typeCheckingMode = "standard"
 venvPath = "."

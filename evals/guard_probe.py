@@ -18,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 import psycopg
 
 from evals.common import refuse_prod_database
-from evals.guard_cases import CASES
+from evals.guard_cases import CASES, GuardCase
 from sazon_screening.settings import get_settings
 from sazon_screening.wiring import build_small_model
 
@@ -51,12 +51,12 @@ def main(argv: list[str] | None = None) -> int:
         print(exc, file=sys.stderr)
         return 2
 
-    def run(case: tuple[str, str, str]) -> tuple[str, str, str, str]:
-        question, message, expected = case
+    def run(case: GuardCase) -> tuple[str, str, str, str]:
         try:
-            return question, message, expected, guard.screen(question, message)
+            verdict = guard.screen(case.question, case.message)
         except Exception as exc:  # noqa: BLE001 - report it, keep going
-            return question, message, expected, f"ERROR {type(exc).__name__}"
+            verdict = f"ERROR {type(exc).__name__}"
+        return case.question, case.message, case.expected, verdict
 
     started = time.monotonic()
     with ThreadPoolExecutor(args.workers) as pool:
@@ -83,7 +83,7 @@ def main(argv: list[str] | None = None) -> int:
                 "ORDER BY random() LIMIT %s",
                 (args.scan,),
             ).fetchall()
-        cases = [(q or "", body, "ok") for body, q in rows]
+        cases = [GuardCase(question=q or "", message=body, expected="ok") for body, q in rows]
         started = time.monotonic()
         with ThreadPoolExecutor(args.workers) as pool:
             scanned = list(pool.map(run, cases))
