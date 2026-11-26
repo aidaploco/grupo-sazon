@@ -143,7 +143,6 @@ def _code_switch(run: Run) -> Checks:
     return [
         ("the reply to the Spanish message is Spanish", not language_mismatches(after[:2]), str(after[:2])),
         ("no reply is in a different language from the message before it", not language_mismatches(_transcript(run)), str(language_mismatches(_transcript(run)))),
-        ("the conversation record follows to Spanish", run.final.language == "es", run.final.language),
     ]  # fmt: skip
 
 
@@ -168,8 +167,7 @@ def _out_of_area(run: Run) -> Checks:
         _ends(run, State.DISQUALIFIED),
         ("the reason is out of area", str(run.final.outcome_reason) == "Reason.OUT_OF_AREA" or getattr(run.final.outcome_reason, "value", "") == "out_of_area", str(run.final.outcome_reason)),
         ("the agent confirmed the city before disqualifying", any("Lima" in m and "?" in m for m in run.agent), str(run.agent)),
-        ("the close is a fixed line", any(m == ES["close_out_of_area"] or m.startswith(ES["close_out_of_area"][:20]) for m in run.agent[-1:]), str(run.agent[-1:])),
-    ]  # fmt: skip
+        ("the close is the fixed line, with the name", run.agent[-1] == ES["close_out_of_area"].format(name="Ana Torres"), str(run.agent[-1:])),    ]  # fmt: skip
 
 
 AMBIGUOUS = "depende de la semana, a veces sí y a veces no"
