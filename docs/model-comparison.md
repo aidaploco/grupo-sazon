@@ -135,12 +135,48 @@ consistent, not faster across the board.
 
 - Sonnet and Sol both scoring 48/48 only says neither made a mistake the simulation could provoke. A
   perfect score on 48 is compatible with an error rate of up to about 7%.
-- Sol's cost is overstated. It ran with **no prompt caching** (113 tokens read from cache per
-  conversation, against 39,000 for Sonnet, which uses explicit caching). How to enable caching for
-  `gpt-6.2-sol` was not looked at, so the true cost gap is unknown and could reverse.
+- Sol's cost in the table above is overstated: see the follow-up below. It ran with no prompt caching,
+  because of a fault in our adapter.
 - The prompts were written against Claude and run unchanged on OpenAI, so the result is not tilted
   towards OpenAI, if anything the opposite.
 - The applicants are Claude Haiku playing a script. One run, on one afternoon.
 - The wrong-language failures of Haiku and Luna come from the model's own report of the reply's
   language, which the code trusts first. A stronger resolution order could rescue them; that was not
   tried, and it would not change the rule's outcome for Sonnet and Sol.
+
+### Follow-up: prompt caching on Sol
+
+**The fault.** In the table above Sol read 113 tokens per conversation from the cache, against 39,000
+for Sonnet. The cause was ours: on GPT-6.2 models the top-level `instructions` are appended after the
+input, beyond every cache breakpoint, and are billed in full on every request, and the adapter had put
+the whole stable prompt there. The stable prompt now leads the input as a developer message, and only
+what changes each turn stays in `instructions` (OpenAI's docs, 2026-11-25). A three-turn probe
+confirmed it: the first turn wrote the stable prompt to the cache, later requests read about 3,300
+tokens from it.
+
+**The re-measure.** 24 conversations on Sol only, from 6 of the 12 applicants (4 conversations each,
+including 2 English applicants, and every kind of ending), compared with the same 24 conversations
+from the uncached run and, for reference, with Sonnet on the same 24. This is a separate, smaller
+measurement and not a replacement for the table above. It cost $0.33.
+
+| Same 24 conversations | Sol, uncached | **Sol, cached** | Sonnet |
+|---|---|---|---|
+| Right end state | 24/24 | 24/24 | 24/24 |
+| Stated facts not stored right | 6/286 (2.1%) | 14/294 (4.8%) | 20/272 (7.4%) |
+| Agent cost per conversation | $0.051 | **$0.013** | $0.045 |
+| Input read from cache | 1% | 56% | 60% |
+| Latency p50 / p95 | 3.4 s / 4.7 s | 3.5 s / 4.5 s | 3.1 s / 6.8 s |
+| Messages over 5 s | 3 | 1 | 24 |
+| Hit the 8 s deadline | 0 | 0 | 3 |
+| Replies in a different language | 0 | 0 | 0 |
+
+What it shows:
+
+- **Cost.** With caching Sol costs about a quarter of what it did and **about 72% less than Sonnet** on
+  the same conversations, so the cost argument for staying on Sonnet is gone.
+- **Latency is unchanged**, as expected.
+- **Accuracy needs a caveat.** Facts stored wrong went from 2.1% to 4.8%. That is 8 more misses in 294
+  messages, which is not a significant difference (about p = 0.07), and both figures are better than
+  Sonnet's 7.4% on these 24. But the prompt moved from `instructions` to a developer message, and a
+  small shift in behaviour from that cannot be ruled out with this sample.
+- The 24 conversations are a subset, so this does not re-test the whole table.
