@@ -58,6 +58,12 @@ class LoopChat:
     def record(self):
         return self.store.get_conversation(self.id)
 
+    def execute(self, sql, params=()):
+        """A write the tests make directly, for example to move a conversation's clock back."""
+        conninfo = self.store._pool.conninfo  # pyright: ignore[reportPrivateUsage]
+        with psycopg.connect(conninfo, autocommit=True) as conn:
+            conn.execute(sql, params)
+
     def rows(self, sql):
         conninfo = self.store._pool.conninfo  # pyright: ignore[reportPrivateUsage]
         with psycopg.connect(conninfo) as conn:

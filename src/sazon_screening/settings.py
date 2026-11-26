@@ -38,6 +38,14 @@ class Settings(BaseSettings):
     # gpt-6.2-sol takes no "none", so "low" is also as light as it runs.
     agent_effort: str = "low"
     loop_deadline_s: float = 8.0  # longest a candidate waits before the fixed line goes out
+    # Silence (Phase 1 §6): measured from the assistant's last question; nudges do not restart it.
+    # Fractions are allowed, so a demo can use seconds (STALL_AFTER_MINUTES=0.1).
+    stall_after_minutes: float = 10  # in_progress -> stalled
+    nudge_after_hours: tuple[float, ...] = (4, 24)  # the wording exists for two nudges
+    abandon_after_hours: float = 72  # stalled -> abandoned
+    quiet_hours_start: int = 21  # no nudge from this local hour...
+    quiet_hours_end: int = 8  # ...until this one
+    worker_interval_s: float = 30  # how often the sweeper looks
     log_level: str = "INFO"
 
 

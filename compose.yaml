@@ -45,6 +45,17 @@ services:
       timeout: 3s
       retries: 10
 
+  # The sweeper: stalls, nudges and abandons conversations whose applicant has gone quiet. It sends
+  # nothing and calls no model, so it gets the database URL and none of the keys in .env.
+  worker:
+    image: sazon-screening-api:local
+    command: ["python", "-m", "sazon_screening.worker"]
+    environment:
+      DATABASE_URL: postgresql://sazon:sazon@db:5432/sazon_prod
+    depends_on:
+      api:
+        condition: service_healthy
+
   web:
     build: ./frontend
     image: sazon-screening-web:local

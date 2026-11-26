@@ -137,14 +137,16 @@ _EN: dict[str, str] = {
     "redirect_abuse": "I want to help with your application, but I need us to keep things respectful. Shall we go back to my last question?",
     "message_too_long": "Your message is too long for me to read. Could you send it shorter?",
     # Silence (sent by the sweeper, M5; the words are settled here).
-    "nudge_1": "Hi, it's Grupo Sazón's assistant. Your driver application is still open. Want to carry on whenever you can?",
+    "nudge_1": "Hi, it's Grupo Sazón's assistant. Your driver application is still open: reply whenever you can and we'll carry on.",
+    "closed_for_silence": "We hadn't heard from you in a while, so your application was closed. If you're still interested, you're welcome to start a new one.",
     "nudge_2": "Last reminder: if you're still interested in delivering for Grupo Sazón, reply whenever suits you and we'll pick up where we left off.",
     "resume": "Welcome back! Let's pick up where we left off.",
 }
 
 _ES.update(
     {
-        "nudge_1": "Hola, soy el asistente de Grupo Sazón. Tu solicitud de repartidor sigue abierta. ¿Quieres continuar cuando puedas?",
+        "nudge_1": "Hola, soy el asistente de Grupo Sazón. Tu solicitud de repartidor sigue abierta: cuando puedas, respóndeme y la continuamos.",
+        "closed_for_silence": "Hace tiempo que no sabíamos de ti y cerramos tu solicitud. Si sigues interesado, puedes empezar una nueva cuando quieras.",
         "nudge_2": "Último recordatorio: si aún te interesa repartir con Grupo Sazón, responde cuando te venga bien y seguimos donde lo dejamos.",
         "resume": "¡Hola de nuevo! Seguimos donde lo dejamos.",
     }

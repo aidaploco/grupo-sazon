@@ -7,6 +7,9 @@ and the caller reruns the turn instead of overwriting their work.
 """
 
 import json
+import logging
+from collections.abc import Callable
+from datetime import datetime
 from importlib import resources
 from typing import Any, Literal, LiteralString, cast
 from uuid import UUID
@@ -24,7 +27,10 @@ from sazon_screening.core.models import (
     MessageRecord,
     TurnCommit,
 )
-from sazon_screening.core.states import TERMINAL, transition
+from sazon_screening.core.silence import Nudge, SilenceAction, Stall
+from sazon_screening.core.states import TERMINAL, Reason, State, transition
+
+log = logging.getLogger(__name__)
 
 # Two processes migrating at once take this lock in turn, so each migration runs once.
 _MIGRATION_LOCK = 7_264_002
@@ -141,8 +147,9 @@ class PgStore:
                 )
             existing = conn.execute(
                 "SELECT m.id, m.turn, m.created_at, m.processed_at, "
-                "  (SELECT o.body FROM messages o WHERE o.conversation_id = m.conversation_id "
-                "   AND o.direction = 'out' AND o.turn = m.turn) AS reply "
+                # By delivery key, not by turn number: a nudge is also an outbound message.
+                "  (SELECT o.body FROM messages o "
+                "   WHERE o.delivery_key = m.conversation_id::text || ':turn:' || m.turn) AS reply "
                 "FROM messages m WHERE m.channel = %s AND m.external_message_id = %s "
                 "AND m.direction = 'in'",
                 (channel, external_message_id),
@@ -184,7 +191,11 @@ class PgStore:
                 "  outcome_reason = COALESCE(%s, outcome_reason), "
                 "  consented_at = COALESCE(consented_at, %s), "
                 "  pending_field = %s, pending_outcome = %s, "
-                "  pending_since = CASE WHEN %s::text IS NULL THEN NULL ELSE now() END, "
+                # The silence clock restarts whenever the assistant says something (a question, or
+                # the opening) and stops when the conversation ends. A nudge does not touch it.
+                "  pending_since = CASE WHEN %s THEN NULL WHEN %s THEN now() "
+                "                       ELSE pending_since END, "
+                "  nudges_sent = 0, "
                 "  language = %s, reask_counts = %s, notes = %s, "
                 "  flagged = flagged OR %s, "
                 "  fields = fields || %s, "
@@ -198,7 +209,8 @@ class PgStore:
                     commit.consented_at,
                     commit.pending_field,
                     commit.pending_outcome,
-                    commit.pending_field,
+                    new_state in TERMINAL,
+                    commit.outbound is not None,
                     commit.language,
                     _json(commit.reask_counts),
                     _json(commit.notes),
@@ -333,3 +345,106 @@ class PgStore:
                 "WHERE conversation_id = %s ORDER BY turn, id",
                 (conversation_id,),
             ).fetchall()
+
+    # --- silence: the sweeper's side ---------------------------------------------------------
+
+    def sweep(
+        self,
+        decide: Callable[[ConversationRecord], SilenceAction | None],
+        *,
+        due_before: datetime,
+        in_flight_after: datetime,
+        limit: int = 50,
+    ) -> list[tuple[UUID, SilenceAction]]:
+        """Apply `decide` to the conversations that have waited on an applicant since `due_before`.
+
+        Each conversation is claimed with `FOR UPDATE SKIP LOCKED` in its own transaction, so two
+        workers can never act on the same one and a bad row cannot roll back the rest. A
+        conversation with an inbound message that arrived after `in_flight_after` and is not yet
+        processed is skipped: a turn is running for it, and stalling or abandoning it now would
+        pull the rug from under the reply the applicant is about to get.
+        """
+        with self._pool.connection() as conn:
+            ids = [
+                row["id"]
+                for row in conn.execute(
+                    "SELECT c.id FROM conversations c "
+                    "WHERE c.state IN ('in_progress', 'stalled') "
+                    "  AND c.pending_since IS NOT NULL AND c.pending_since <= %s "
+                    "  AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id "
+                    "    AND m.direction = 'in' AND m.processed_at IS NULL AND m.created_at > %s) "
+                    "ORDER BY c.pending_since LIMIT %s",
+                    (due_before, in_flight_after, limit),
+                ).fetchall()
+            ]
+        done: list[tuple[UUID, SilenceAction]] = []
+        for conversation_id in ids:
+            try:
+                with self._pool.connection() as conn, conn.transaction():
+                    row = conn.execute(
+                        "SELECT * FROM conversations WHERE id = %s FOR UPDATE SKIP LOCKED",
+                        (conversation_id,),
+                    ).fetchone()
+                    if row is None:  # another worker has it, or it is gone
+                        continue
+                    record = ConversationRecord.model_validate(row)
+                    action = decide(record)  # on the row as it is now, under the lock
+                    if action is None:
+                        continue
+                    self._apply_silence(conn, record, action)
+                    done.append((conversation_id, action))
+            except Exception:  # noqa: BLE001 - one bad row must not stop the rest of the sweep
+                log.exception("could not sweep conversation %s", conversation_id)
+        return done
+
+    def _apply_silence(self, conn: Any, record: ConversationRecord, action: SilenceAction) -> None:
+        if isinstance(action, Nudge):
+            assert record.pending_since is not None
+            # One per silence: the key carries the moment the question was asked, so a second
+            # silence later gets its own nudges, and a retry of this one is a no-op.
+            episode = int(record.pending_since.timestamp() * 1000)
+            conn.execute(
+                "INSERT INTO messages (conversation_id, channel, direction, turn, delivery_key, "
+                "  body, line_id, language) VALUES (%s, %s, 'out', 0, %s, %s, %s, %s) "
+                "ON CONFLICT (delivery_key) WHERE delivery_key IS NOT NULL DO NOTHING",
+                (
+                    record.id,
+                    record.channel,
+                    f"{record.id}:nudge:{episode}:{action.index}",
+                    action.body,
+                    action.line_id,
+                    action.language,
+                ),
+            )
+            changed = conn.execute(
+                "UPDATE conversations SET nudges_sent = nudges_sent + %s, version = version + 1 "
+                "WHERE id = %s AND version = %s",
+                (action.skipped + 1, record.id, record.version),
+            )
+            assert changed.rowcount == 1, "the conversation row is locked: nobody else moved it"
+            return
+        target = State.STALLED if isinstance(action, Stall) else State.ABANDONED
+        transition(record.state, target)  # raises on anything Phase 1 forbids
+        reason = Reason.SILENCE.value if target is State.ABANDONED else None
+        changed = conn.execute(
+            "UPDATE conversations SET state = %s, version = version + 1, "
+            "  outcome_reason = COALESCE(%s, outcome_reason), "
+            "  ended_at = CASE WHEN %s THEN now() ELSE ended_at END, "
+            "  pending_since = CASE WHEN %s THEN NULL ELSE pending_since END "
+            "WHERE id = %s AND state = %s AND version = %s",
+            (
+                target.value,
+                reason,
+                target in TERMINAL,
+                target in TERMINAL,
+                record.id,
+                record.state.value,
+                record.version,
+            ),
+        )
+        assert changed.rowcount == 1, "the conversation row is locked: nobody else moved it"
+        conn.execute(
+            "INSERT INTO transitions (conversation_id, from_state, to_state, trigger, actor) "
+            "VALUES (%s, %s, %s, 'silence', 'worker')",
+            (record.id, record.state.value, target.value),
+        )
