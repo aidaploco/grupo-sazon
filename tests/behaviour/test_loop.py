@@ -2,6 +2,7 @@
 
 from typing import Any
 
+import psycopg
 import pytest
 
 from sazon_screening.core.lines import LINES
@@ -49,6 +50,11 @@ class LoopChat:
     @property
     def record(self):
         return self.store.get_conversation(self.id)
+
+    def rows(self, sql):
+        conninfo = self.store._pool.conninfo  # pyright: ignore[reportPrivateUsage]
+        with psycopg.connect(conninfo) as conn:
+            return conn.execute(sql, (self.id,)).fetchall()
 
     def values(self):
         return {f: v.value for f, v in self.record.fields.items()}

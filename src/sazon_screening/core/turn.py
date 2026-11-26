@@ -149,6 +149,9 @@ def handle_turn(
     external_message_id: str,
     channel: str = "console",
 ) -> TurnResult:
+    # Postgres text cannot hold a NUL byte, and nothing a person types needs one. Without this a
+    # single stray character would raise inside the store and the candidate would get no reply.
+    text = text.replace("\x00", "")
     # 1. Dedupe: the inbound row is committed first, so a redelivery never runs twice.
     inbound = deps.store.record_inbound(conversation_id, channel, external_message_id, text)
     if inbound.duplicate:

@@ -246,3 +246,11 @@ def test_a_declined_conversation_still_loads_with_the_candidates_text_blank(site
     detail = site.client.get(f"/api/recruiter/conversations/{cid}").json()
     assert detail["conversation"]["state"] == "abandoned"
     assert _trace(site, cid)["turns"][0]["candidate"] == ""  # the trace copes with a blank body
+
+
+def test_a_nul_character_through_the_api_does_not_crash_the_turn(site):
+    cid = site.start()
+    site.say(cid, "sí")
+    site.loop.script.append(([], reply("¿Tienes carnet?", "licence")))
+    res = site.say(cid, "hola\u0000mundo")
+    assert res.status_code == 200 and res.json()["reply"]

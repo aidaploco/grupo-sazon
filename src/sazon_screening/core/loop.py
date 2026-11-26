@@ -54,6 +54,11 @@ PENDING_CONFIRM = "confirm"  # pending_field while the candidate confirms staged
 # A last resort against an endless read-back, not a policy: the model is expected to settle a
 # dispute itself, and gets this many tries before a person is asked to step in.
 READBACK_MAX_ATTEMPTS = 5
+# Another last resort: this many messages in a row that moved nothing (no answer saved, no
+# confirmation settled, no re-ask counted) end in needs_review. Without it a candidate who only
+# sends emoji, or only asks questions, would be answered forever. High on purpose: a person who
+# asks a few things about the job is not stuck.
+NO_PROGRESS_MAX = 6
 HISTORY_LIMIT = 500  # the whole conversation: the spec asks for full history
 
 # --- the reply gate --------------------------------------------------------
@@ -538,6 +543,35 @@ def _flag(run: _Run, args: dict[str, Any]) -> str:
 # --- the turn --------------------------------------------------------------
 
 
+def _track_progress(run: _Run, record: ConversationRecord, rescued: list[str]) -> None:
+    """Count messages that moved nothing, and hand over after NO_PROGRESS_MAX in a row."""
+    plan = run.plan
+
+    def others(counts: dict[str, int]) -> dict[str, int]:
+        return {k: v for k, v in counts.items() if k != "no_progress"}
+
+    other_counter_moved = others(plan.reasks) != others(record.reask_counts) or run.readback_counted
+    asking_to_confirm = plan.pending_outcome != record.pending_outcome
+    moved = bool(
+        plan.writes
+        or rescued
+        or run.resolved
+        or run.staged
+        or other_counter_moved
+        or asking_to_confirm
+    )
+    if plan.new_state is not None or moved:
+        plan.reasks.pop("no_progress", None)
+        return
+    count = record.reask_counts.get("no_progress", 0) + 1
+    plan.reasks["no_progress"] = count
+    if count >= NO_PROGRESS_MAX:
+        plan.new_state, plan.reason = State.NEEDS_REVIEW, Reason.NO_PROGRESS
+        plan.reply_id, plan.reply_text, plan.reply_vars = "close_needs_review", None, {}
+        plan.pending_field = plan.pending_outcome = None
+        plan.notes.append(f"No usable answer in {count} messages in a row")
+
+
 def run_loop_turn(
     deps: Deps, record: ConversationRecord, inbound: InboundResult, text: str, plan: _Plan
 ) -> None:
@@ -634,6 +668,7 @@ def run_loop_turn(
             if rescued:  # the next question has moved on: recompute it
                 _reset_reply(plan)
                 _finalize(run)
+    _track_progress(run, record, rescued)
     plan.stats["rescued"] = rescued
     plan.stats.update(
         mode="loop",
