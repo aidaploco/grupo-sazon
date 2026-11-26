@@ -16,6 +16,12 @@ ES = LINES["es"]
 ASK = reply("¿Tienes carnet de conducir?", "licence")
 
 
+def test_the_limit_is_six_messages_in_a_row():
+    # The other tests are written in terms of the constant, so they would follow it anywhere;
+    # this one pins the rule the design states (found by the mutation review).
+    assert NO_PROGRESS_MAX == 6
+
+
 def test_messages_that_move_nothing_end_in_review_instead_of_looping_forever(store):
     chat = LoopChat(store)
     for _ in range(NO_PROGRESS_MAX - 1):

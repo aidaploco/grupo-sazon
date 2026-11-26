@@ -1,0 +1,141 @@
+"""Review the tests by breaking the code on purpose.
+
+    uv run python scripts/mutate.py            # every mutation, about 10 minutes, no model calls
+    uv run python scripts/mutate.py silence    # only mutations whose name contains "silence"
+
+Each mutation changes one thing in the source (flips a boundary, drops a condition, swaps a value),
+runs the test suite, and puts the file back. A test run that fails, errors or hangs has noticed the
+break (the mutant is "killed"). A run that still passes means the tests would not notice that bug
+in the code (the mutant "survived"): a gap to close with a test, or a change that does not alter
+behaviour, which the note says.
+
+The list below is hand-picked, aimed at what the rules depend on: the silence schedule, the
+sweeper's database rules, the resume path, the bare-yes rule, the input caps and the guard. It never
+calls a model: the tests use fakes. The source is restored after each run, even on Ctrl-C.
+"""
+
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SRC = ROOT / "src" / "sazon_screening"
+TIMEOUT_S = 180  # a hang counts as noticed: CI would time out too
+
+
+@dataclass(frozen=True)
+class Mutation:
+    name: str
+    file: str
+    old: str
+    new: str
+    equivalent: str = ""  # why no test can tell this from the original, when that is so
+
+
+M = Mutation
+MUTATIONS = [
+    # silence.py: the schedule
+    M("silence: stall one tick late", "core/silence.py", "silent >= policy.stall_after", "silent > policy.stall_after"),
+    M("silence: never stall", "core/silence.py", "return Stall() if silent >= policy.stall_after else None", "return None"),
+    M("silence: abandon one tick late", "core/silence.py", "if silent >= policy.abandon_after:", "if silent > policy.abandon_after:"),
+    M("silence: abandon never", "core/silence.py", "if silent >= policy.abandon_after:", "if False:"),
+    M("silence: nudge before consent", "core/silence.py", "if record.consented_at is None:", "if False:"),
+    M("silence: ignore the grace period", "core/silence.py", "if silent >= due + policy.grace:", "if False:"),
+    M("silence: grace much too long", "core/silence.py", "if silent >= due + policy.grace:", "if silent >= due + policy.grace * 100:"),
+    M("silence: send in quiet hours", "core/silence.py", "if silent < due or in_quiet_hours(now, record.market, policy):", "if silent < due:"),
+    M("silence: 21:00 is not quiet", "core/silence.py", "hour >= policy.quiet_from or", "hour > policy.quiet_from or"),
+    M("silence: 08:00 is still quiet", "core/silence.py", "hour < policy.quiet_until", "hour <= policy.quiet_until"),
+    M("silence: Madrid read as UTC", "core/silence.py", 'ZoneInfo("Europe/Madrid")', 'ZoneInfo("UTC")'),
+    M("silence: Mexico read as Madrid", "core/silence.py", 'ZoneInfo("America/Mexico_City")', 'ZoneInfo("Europe/Madrid")'),
+    M("silence: stalled only", "core/silence.py", "(State.IN_PROGRESS, State.STALLED)", "(State.IN_PROGRESS,)"),
+    M("silence: skipped nudges not counted", "core/silence.py", "index - sent", "0"),
+    M("silence: second nudge starts from zero", "core/silence.py", "range(sent, len(policy.nudge_after))", "range(0, len(policy.nudge_after))"),
+    M("silence: nudge in the wrong language", "core/silence.py", "line(line_id, record.language, market=record.market)", 'line(line_id, "es", market=record.market)'),
+    # store_pg.py: the sweeper and the clock
+    M("store: nudge count ignores skipped", "adapters/store_pg.py", "(action.skipped + 1, record.id, record.version)", "(1, record.id, record.version)"),
+    M("store: one nudge key for every silence", "adapters/store_pg.py", 'f"{record.id}:nudge:{episode}:{action.index}"', 'f"{record.id}:nudge:{action.index}"'),
+    M("store: abandoned without the reason", "adapters/store_pg.py", "Reason.SILENCE.value if target is State.ABANDONED else None", "None"),
+    M("store: a reply keeps the nudge count", "adapters/store_pg.py", '"  nudges_sent = 0, "', '"  nudges_sent = nudges_sent, "'),
+    M("store: any commit restarts the clock", "adapters/store_pg.py", '"                       ELSE pending_since END, "', '"                       ELSE now() END, "'),
+    M("store: sweep ignores `only`", "adapters/store_pg.py", '"  AND (%s::uuid IS NULL OR c.id = %s) "', '"  AND (%s::uuid IS NULL OR c.id = %s OR TRUE) "'),
+    M("store: sweep ignores a reply in flight", "adapters/store_pg.py", "AND m.created_at > %s) ", "AND m.created_at > %s AND FALSE) "),
+    M("store: sweep takes any state", "adapters/store_pg.py", "WHERE c.state IN ('in_progress', 'stalled') ", "WHERE c.state IS NOT NULL ", equivalent="a pre-filter: decide() ignores every other state, and finished rows have no pending_since"),
+    M("store: workers wait for each other", "adapters/store_pg.py", "%s FOR UPDATE SKIP LOCKED", "%s FOR UPDATE"),
+    M("store: a bad row stops the sweep", "adapters/store_pg.py", "except Exception:  # noqa: BLE001 - one bad row must not stop the rest of the sweep", "except ZeroDivisionError:"),
+    # turn.py: resuming and the caps
+    M("turn: the reply is not marked as a return", "core/turn.py", "record, came_back = resumed, True", "record, came_back = resumed, False"),
+    M("turn: resume loses the re-ask counts", "core/turn.py", "reask_counts=record.reask_counts,\n            notes=record.notes,\n        )\n    )\n    return result.record", "reask_counts={},\n            notes=record.notes,\n        )\n    )\n    return result.record"),
+    M("turn: resume loses the pending question", "core/turn.py", "pending_field=record.pending_field,\n            pending_outcome=record.pending_outcome,\n            language=record.language,\n            reask_counts=record.reask_counts,\n            notes=record.notes,\n        )\n    )\n    return result.record", "pending_field=None,\n            pending_outcome=record.pending_outcome,\n            language=record.language,\n            reask_counts=record.reask_counts,\n            notes=record.notes,\n        )\n    )\n    return result.record"),
+    M("turn: no length cap", "core/turn.py", "too_long = len(text) > MAX_INPUT_CHARS", "too_long = False"),
+    M("turn: the stored text is not capped", "core/turn.py", "text = text[:MAX_INPUT_CHARS]", "text = text"),
+    # loop.py and confirm.py: the bare yes, progress, the guard
+    M("loop: a bare yes after silence confirms", "core/loop.py", 'verdict == "yes" and plan.resumed and is_bare_yes(run.text)', "False"),
+    M("loop: every yes after silence is re-shown", "core/loop.py", 'verdict == "yes" and plan.resumed and is_bare_yes(run.text)', 'verdict == "yes" and plan.resumed'),
+    M("loop: a bare yes counts only when not resumed", "core/loop.py", 'verdict == "yes" and plan.resumed and is_bare_yes(run.text)', 'verdict == "yes" and not plan.resumed and is_bare_yes(run.text)'),
+    M("confirm: everything is a bare yes", "core/confirm.py", "return normalise(text) in _BARE_YES", "return True"),
+    M("loop: never hand over for no progress", "core/loop.py", "NO_PROGRESS_MAX = 6", "NO_PROGRESS_MAX = 600"),
+    M("loop: hand over one message late", "core/loop.py", "if count >= NO_PROGRESS_MAX:", "if count > NO_PROGRESS_MAX:"),
+    M("loop: a flagged message is not dropped", "core/loop.py", 'dropped = verdict.label in ("injection", "abuse")', "dropped = False"),
+    M("loop: abuse is not dropped", "core/loop.py", 'dropped = verdict.label in ("injection", "abuse")', 'dropped = verdict.label == "injection"'),
+    M("loop: a dropped turn keeps its saves", "core/loop.py", "plan.writes.clear()", "pass"),
+    M("loop: a dropped turn is not flagged", "core/loop.py", "    plan.flagged = True\n    run.resolved", "    run.resolved"),
+    M("loop: a guard error blocks the turn", "core/loop.py", "return _Guarded(None, f\"{type(exc).__name__}\", time.monotonic() - started)", "raise"),
+    # worker.py
+    M("worker: the sweep ignores the stall limit", "worker.py", "due_before=now - policy.stall_after,", "due_before=now,", equivalent="a pre-filter: decide() applies the stall limit itself"),
+]  # fmt: skip
+
+
+def run_tests() -> tuple[bool, str]:
+    """True when the suite still passes (the mutant survived)."""
+    try:
+        done = subprocess.run(
+            [sys.executable, "-m", "pytest", "-x", "-q", "-p", "no:cacheprovider", "tests"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired:
+        return False, "hung"
+    tail = [line for line in done.stdout.splitlines() if line.startswith("FAILED")]
+    return done.returncode == 0, tail[0][:110] if tail else f"exit {done.returncode}"
+
+
+def main() -> int:
+    pattern = sys.argv[1] if len(sys.argv) > 1 else ""
+    chosen = [m for m in MUTATIONS if pattern in m.name]
+    baseline_ok, why = run_tests()
+    if not baseline_ok:
+        print(f"the tests do not pass on the unmodified code ({why}); fix that first")
+        return 2
+    survivors: list[Mutation] = []
+    for m in chosen:
+        path = SRC / m.file
+        original = path.read_text()
+        if original.count(m.old) != 1:
+            print(f"SKIP   {m.name}: the text to change is found {original.count(m.old)} times")
+            survivors.append(m)
+            continue
+        started = time.monotonic()
+        try:
+            path.write_text(original.replace(m.old, m.new, 1))
+            survived, why = run_tests()
+        finally:
+            path.write_text(original)
+        print(
+            f"{'SURVIVED' if survived else 'killed  '} {m.name}  [{time.monotonic() - started:.0f}s] {'' if survived else why}"
+        )
+        if survived and not m.equivalent:
+            survivors.append(m)
+        elif survived:
+            print(f"         equivalent: {m.equivalent}")
+    print(f"\n{len(chosen) - len(survivors)}/{len(chosen)} mutations noticed by the tests")
+    for m in survivors:
+        print(f"  not noticed: {m.name}")
+    return 1 if survivors else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

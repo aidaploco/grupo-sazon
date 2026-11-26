@@ -44,6 +44,7 @@ select = ["E", "F", "I", "B", "UP", "SIM"]
 # Candidate-facing text and prompts are read as prose; their length limit is tested.
 [tool.ruff.lint.per-file-ignores]
 "src/sazon_screening/core/lines.py" = ["E501"]
+"scripts/mutate.py" = ["E501"]  # a table of one-line mutations
 "src/sazon_screening/core/prompts.py" = ["E501"]
 "src/sazon_screening/core/loop.py" = ["E501"]
 "src/sazon_screening/core/compose.py" = ["E501"]

@@ -160,6 +160,19 @@ def test_a_stalled_applicant_whose_reply_qualifies_them_is_not_an_error(store):
     assert result.state is State.QUALIFIED and ANSWERS  # the same turn that resumed it ended it
 
 
+def test_coming_back_from_silence_keeps_the_count_of_messages_that_moved_nothing(store):
+    from tests.behaviour.test_unexpected_input import ASK
+
+    chat = LoopChat(store)
+    for _ in range(2):
+        chat.say("😀", [], ASK)
+    silent_for(chat, 15 * MIN)
+    sweep(chat)
+    assert chat.record.state is State.STALLED
+    chat.say("😀", [], ASK)  # the third in a row, not the first again
+    assert chat.record.reask_counts["no_progress"] == 3
+
+
 # --- quiet hours, consent, and the sweeper meeting a turn ------------------------------------------------
 
 
