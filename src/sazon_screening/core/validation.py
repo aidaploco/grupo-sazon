@@ -405,9 +405,21 @@ _NOT_A_NAME = {
 }  # fmt: skip
 
 
+# Declining to give a name is an answer, but not a name. Found by the CI smoke: "no quiero dar mi
+# nombre" was stored as the name "No Quiero Dar Mi Nombre" and the applicant qualified.
+_NAME_REFUSAL = re.compile(
+    r"\b(no (quiero|puedo|voy a|te lo|se lo|lo (digo|doy)|digo|doy|tengo nombre|gracias)|"
+    r"prefiero no|mejor no|sin nombre|anonim[oa]|paso de|no comment|no name|"
+    r"(i )?(do not|dont|wont|will not|cannot|cant) (want|say|give|share|tell)|"
+    r"(id )?(rather|prefer) not|not telling|none of your|anonymous)\b"
+)
+
+
 def name(raw: str) -> Result:
     cleaned = re.sub(r"\s+", " ", raw.strip())
     cleaned = _NAME_PREFIX.sub("", cleaned).strip(" .,!")
+    if _NAME_REFUSAL.search(normalise(cleaned)):
+        return Result(Outcome.INVALID_NAME)
     tokens = normalise(cleaned).split()
     letters = sum(c.isalpha() for c in cleaned)
     if (

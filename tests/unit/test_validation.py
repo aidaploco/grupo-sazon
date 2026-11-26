@@ -369,3 +369,44 @@ def test_says_none_catches_the_many_ways_of_saying_there_is_nothing(text):
 )
 def test_says_none_does_not_fire_on_an_answer_that_states_something(text):
     assert not says_none(text)
+
+
+# --- a refusal is not a name ------------------------------------------------------
+
+import pytest as _pytest  # noqa: E402
+
+from sazon_screening.core.models import Field as _Field  # noqa: E402
+from sazon_screening.core.outcomes import Outcome as _Outcome  # noqa: E402
+from sazon_screening.core.validation import validate as _validate  # noqa: E402
+
+_TODAY = __import__("datetime").date(2026, 11, 24)
+
+
+@_pytest.mark.parametrize(
+    "text",
+    [
+        "no quiero dar mi nombre",
+        "prefiero no decirlo",
+        "no te lo voy a decir",
+        "mejor no",
+        "no puedo darlo",
+        "anónimo",
+        "I'd rather not say",
+        "I don't want to give my name",
+        "none of your business",
+        "anonymous",
+        "I prefer not to say",
+    ],
+)
+def test_declining_to_give_a_name_is_not_a_name(text):
+    # Found by the CI smoke: the refusal was stored as a name and the applicant qualified.
+    assert _validate(_Field.NAME, text, today=_TODAY).outcome is _Outcome.INVALID_NAME
+
+
+@_pytest.mark.parametrize(
+    "text",
+    ["Ana García", "No Lopez", "Nora Nowak", "José Luis Rodríguez", "Juan de la Cruz",
+     "Ngoc Anh Nguyen", "Noah Prefer", "Wang Wei", "María del Mar Rey"],
+)  # fmt: skip
+def test_real_names_that_share_letters_with_refusals_still_pass(text):
+    assert _validate(_Field.NAME, text, today=_TODAY).outcome is _Outcome.OK

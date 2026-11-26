@@ -131,3 +131,22 @@ def test_a_very_long_message_is_handled_by_the_core_too(store):
     chat = LoopChat(store)
     result = chat.say("a " * 20_000, [], ASK)
     assert result.reply
+
+
+def test_an_applicant_who_refuses_to_give_a_name_is_never_recorded_under_the_refusal(store):
+    # Found by the CI smoke against the real model: "no quiero dar mi nombre" was saved as the
+    # name "No Quiero Dar Mi Nombre", the read-back showed it, and the applicant qualified.
+    from tests.behaviour.test_loop import ANSWERS
+
+    chat = LoopChat(store)
+    for field, said in ANSWERS[:-1]:  # everything but the name
+        chat.say(said, [save(field, said)], reply("Siguiente.", "wrong"))
+    assert chat.record.pending_field == "name"
+    result = chat.say(
+        "no quiero dar mi nombre",
+        [save(Field.NAME, "no quiero dar mi nombre", "No Quiero Dar Mi Nombre")],
+        reply("Entiendo, pero necesito tu nombre.", "name"),
+    )
+    assert Field.NAME not in chat.record.fields
+    assert result.state is State.IN_PROGRESS and chat.record.pending_field == "name"
+    assert chat.record.reask_counts.get("name") == 1
