@@ -14,8 +14,8 @@ ships. The choices below come from docs/tool-loop-evaluation.md:
 
 from dataclasses import dataclass
 
+from sazon_screening.adapters.anthropic_llm import AnthropicLLM
 from sazon_screening.adapters.clock import SystemClock
-from sazon_screening.adapters.llm import AnthropicLLM
 from sazon_screening.adapters.openai_llm import OpenAILoop, OpenAISmall
 from sazon_screening.core.ports import Clock, LoopOptions, Metered, Store
 from sazon_screening.core.turn import Deps

@@ -27,12 +27,12 @@ from typing import Any
 import openai
 from pydantic import BaseModel
 
-from sazon_screening.adapters.llm import (
-    _GUARD_SYSTEM,  # pyright: ignore[reportPrivateUsage]
-    _JUDGE_SYSTEM,  # pyright: ignore[reportPrivateUsage]
+from sazon_screening.adapters.llm_common import (
+    GUARD_SYSTEM,
+    JUDGE_SYSTEM,
     LLMError,
-    _Screen,  # pyright: ignore[reportPrivateUsage]
-    _Verdict,  # pyright: ignore[reportPrivateUsage]
+    Screen,
+    Verdict,
 )
 from sazon_screening.core.models import CandidateContext, HistoryItem, TurnUpdate
 from sazon_screening.core.ports import GuardLabel, LoopReply, LoopStats, ToolSpec, YesNo
@@ -256,8 +256,8 @@ class OpenAISmall:
         return self._parse(extraction_system_prompt(context), message, TurnUpdate)
 
     def judge_yes_no(self, text: str) -> YesNo:
-        return self._parse(_JUDGE_SYSTEM, text, _Verdict).answer
+        return self._parse(JUDGE_SYSTEM, text, Verdict).answer
 
     def screen(self, question: str, message: str) -> GuardLabel:
         user = f"Assistant's last question: {question}\n\nApplicant's message: {message}"
-        return self._parse(_GUARD_SYSTEM, user, _Screen).label
+        return self._parse(GUARD_SYSTEM, user, Screen).label

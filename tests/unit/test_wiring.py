@@ -2,7 +2,7 @@
 
 import pytest
 
-from sazon_screening.adapters.llm import AnthropicLLM
+from sazon_screening.adapters.anthropic_llm import AnthropicLLM
 from sazon_screening.adapters.openai_llm import OpenAILoop, OpenAISmall
 from sazon_screening.settings import Settings, missing_keys
 from sazon_screening.wiring import build_agent, build_small_model

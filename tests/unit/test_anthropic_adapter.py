@@ -4,7 +4,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from sazon_screening.adapters.llm import AnthropicLLM, LLMError
+from sazon_screening.adapters.anthropic_llm import AnthropicLLM
+from sazon_screening.adapters.llm_common import LLMError
 from sazon_screening.core.models import CandidateContext, Field, ProposedField, TurnUpdate
 
 _USAGE = SimpleNamespace(input_tokens=10, output_tokens=5)
@@ -63,7 +64,7 @@ def test_a_missing_parse_raises():
 
 
 def test_judge_returns_the_answer():
-    from sazon_screening.adapters.llm import _Verdict
+    from sazon_screening.adapters.llm_common import Verdict as _Verdict
 
     llm, client = _llm(
         SimpleNamespace(stop_reason="end_turn", parsed_output=_Verdict(answer="yes"), usage=_USAGE)
@@ -266,7 +267,7 @@ def test_an_unusable_final_reply_raises(response, message):
 
 
 def _screen_response(label: str):
-    from sazon_screening.adapters.llm import _Screen  # pyright: ignore[reportPrivateUsage]
+    from sazon_screening.adapters.llm_common import Screen as _Screen
 
     return SimpleNamespace(stop_reason="end_turn", parsed_output=_Screen(label=label), usage=_USAGE)  # type: ignore[arg-type]
 

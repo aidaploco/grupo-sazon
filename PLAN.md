@@ -103,7 +103,7 @@ grupo-sazon/
       ports.py              LLM, ToolLoop, Store, Clock, MessagingChannel protocols
       (planned) guardrails.py, prompts for resume and re-engagement
     adapters/
-      llm.py                the only file that imports a vendor SDK
+      anthropic_llm.py, openai_llm.py   the only files that import a vendor SDK (llm_common.py: what they share)
       store_pg.py           SQL, migrate(), migrations/ (001 init, 002 message turn index)
       clock.py, channels/console.py
     web/                    app.py (the JSON API: chat, recruiter list/detail, trace), __main__.py

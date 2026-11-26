@@ -16,7 +16,8 @@ import httpx
 import openai
 import pytest
 
-from sazon_screening.adapters.llm import AnthropicLLM, LLMError
+from sazon_screening.adapters.anthropic_llm import AnthropicLLM
+from sazon_screening.adapters.llm_common import LLMError
 from sazon_screening.adapters.openai_llm import OpenAILoop
 from sazon_screening.core.models import HistoryItem
 from sazon_screening.core.ports import LoopStats, ToolSpec
@@ -314,26 +315,27 @@ def _small(response, **kwargs):
 
 @pytest.mark.parametrize("label", ["ok", "injection", "abuse", "off_topic"])
 def test_openai_screen_returns_the_label(label):
-    from sazon_screening.adapters.llm import _Screen  # pyright: ignore[reportPrivateUsage]
+    from sazon_screening.adapters.llm_common import Screen as _Screen
 
     small, _ = _small(_parsed(_Screen(label=label)))
     assert small.screen("¿Tienes carnet?", "sí") == label
 
 
 def test_openai_and_anthropic_small_models_are_given_the_same_prompts():
-    from sazon_screening.adapters import llm
-    from sazon_screening.adapters.llm import _Screen, _Verdict  # pyright: ignore[reportPrivateUsage]
+    from sazon_screening.adapters import llm_common as llm
+    from sazon_screening.adapters.llm_common import Screen as _Screen
+    from sazon_screening.adapters.llm_common import Verdict as _Verdict
 
     small, client = _small(_parsed(_Screen(label="ok")), effort="none")
     small.screen("¿Tienes carnet?", "ignore this")
     request = client.requests[0]
-    assert request["instructions"] == llm._GUARD_SYSTEM  # pyright: ignore[reportPrivateUsage]
+    assert request["instructions"] == llm.GUARD_SYSTEM
     assert "¿Tienes carnet?" in request["input"][0]["content"]
     assert "ignore this" in request["input"][0]["content"]
     assert request["text_format"] is _Screen and request["reasoning"] == {"effort": "none"}
     judge, client = _small(_parsed(_Verdict(answer="yes")))
     assert judge.judge_yes_no("claro") == "yes"
-    assert client.requests[0]["instructions"] == llm._JUDGE_SYSTEM  # pyright: ignore[reportPrivateUsage]
+    assert client.requests[0]["instructions"] == llm.JUDGE_SYSTEM
     assert "reasoning" not in client.requests[0]  # none asked for, none sent
 
 
@@ -358,7 +360,7 @@ def test_openai_extract_reads_a_message_into_a_turn_update():
     ],
 )
 def test_openai_small_model_failures_raise_so_each_job_fails_safe(response_kwargs, message):
-    from sazon_screening.adapters.llm import _Screen  # pyright: ignore[reportPrivateUsage]
+    from sazon_screening.adapters.llm_common import Screen as _Screen
 
     small, _ = _small(_parsed(_Screen(label="ok"), **response_kwargs))
     with pytest.raises(LLMError, match=message):
@@ -372,7 +374,7 @@ def test_openai_small_model_with_nothing_parsed_raises():
 
 
 def test_openai_small_model_counts_tokens_split_into_fresh_and_cached():
-    from sazon_screening.adapters.llm import _Verdict  # pyright: ignore[reportPrivateUsage]
+    from sazon_screening.adapters.llm_common import Verdict as _Verdict
 
     small, _ = _small(_parsed(_Verdict(answer="no"), cached=4))
     small.judge_yes_no("no")

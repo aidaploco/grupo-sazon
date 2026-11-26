@@ -15,7 +15,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 
 from evals.common import SONNET, FixedClock, cost_of, refuse_prod_database
-from sazon_screening.adapters.llm import AnthropicLLM
+from sazon_screening.adapters.anthropic_llm import AnthropicLLM
 from sazon_screening.adapters.store_pg import PgStore, migrate
 from sazon_screening.core.models import Field
 from sazon_screening.core.ports import LoopOptions
