@@ -14,7 +14,8 @@ from dataclasses import dataclass
 
 from sazon_screening.adapters.clock import SystemClock
 from sazon_screening.adapters.llm import AnthropicLLM
-from sazon_screening.core.ports import Clock, LoopOptions, Store
+from sazon_screening.adapters.openai_llm import OpenAILoop
+from sazon_screening.core.ports import Clock, LoopOptions, Metered, Store
 from sazon_screening.core.turn import Deps
 from sazon_screening.settings import Settings
 
@@ -23,7 +24,27 @@ from sazon_screening.settings import Settings
 class Agent:
     deps: Deps
     # (model, adapter) pairs, so a caller can read what the conversation cost.
-    adapters: list[tuple[str, AnthropicLLM]]
+    adapters: list[tuple[str, Metered]]
+
+
+def _agent_loop(
+    settings: Settings, provider: str, model: str, effort: str | None
+) -> AnthropicLLM | OpenAILoop:
+    # No hidden retries: the deadline is the only clock, and a timeout is counted, not retried.
+    if provider == "openai":
+        if settings.openai_api_key is None:
+            raise RuntimeError("OPENAI_API_KEY is not set (see .env.example)")
+        return OpenAILoop(settings.openai_api_key.get_secret_value(), model, effort=effort)
+    if settings.anthropic_api_key is None:
+        raise RuntimeError("ANTHROPIC_API_KEY is not set (see .env.example)")
+    return AnthropicLLM(
+        settings.anthropic_api_key.get_secret_value(),
+        model,
+        timeout=10.0,
+        max_retries=0,
+        effort=effort,
+        cache=True,
+    )
 
 
 def build_agent(
@@ -32,21 +53,17 @@ def build_agent(
     clock: Clock | None = None,
     *,
     agent_model: str | None = None,
+    agent_provider: str | None = None,
+    agent_effort: str | None = None,
 ) -> Agent:
-    if settings.anthropic_api_key is None:
+    """The agent as it ships. The keyword arguments override the settings for one arm of a
+    comparison; everything else (the small model, the deadline, the guards) stays as configured."""
+    if settings.anthropic_api_key is None:  # the small model is Anthropic's in every arm
         raise RuntimeError("ANTHROPIC_API_KEY is not set (see .env.example)")
-    key = settings.anthropic_api_key.get_secret_value()
+    provider = agent_provider or settings.agent_provider
     model = agent_model or settings.agent_model
-    # No hidden retries: the deadline is the only clock, and a timeout is counted, not retried.
-    agent = AnthropicLLM(
-        key,
-        model,
-        timeout=10.0,
-        max_retries=0,
-        effort=settings.agent_effort,
-        cache=True,
-    )
-    small = AnthropicLLM(key, settings.small_model)
+    agent = _agent_loop(settings, provider, model, agent_effort or settings.agent_effort)
+    small = AnthropicLLM(settings.anthropic_api_key.get_secret_value(), settings.small_model)
     deps = Deps(
         store=store,
         llm=small,

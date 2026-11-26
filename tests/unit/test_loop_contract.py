@@ -1,0 +1,261 @@
+"""One contract, both vendors: the tool loop must behave the same whichever model is behind it.
+
+The code around the loop (the gates, the deadline, the early stop) does not know which vendor it is
+talking to, so an adapter that handled a deadline or a cut-off reply differently would break it
+silently. Each vendor gets a stub client that speaks its own wire format; the assertions are the
+same.
+"""
+
+import json
+from dataclasses import dataclass
+from types import SimpleNamespace
+from typing import Any
+
+import anthropic
+import httpx
+import openai
+import pytest
+
+from sazon_screening.adapters.llm import AnthropicLLM, LLMError
+from sazon_screening.adapters.openai_llm import OpenAILoop
+from sazon_screening.core.models import HistoryItem
+from sazon_screening.core.ports import LoopStats, ToolSpec
+
+CHAT = [HistoryItem(role="agent", text="Hola"), HistoryItem(role="candidate", text="sí")]
+TOOLS = [ToolSpec("save_answer", "Save.", {"type": "object", "properties": {}})]
+REPLY = json.dumps({"reply": "¿Dónde vives?", "asks_field": "city", "language": "es"})
+_REQUEST: Any = httpx.Request("POST", "http://stub")  # the openai SDK types its own httpx
+
+
+class Stub:
+    """Plays queued responses (or raises queued exceptions) and records every request."""
+
+    def __init__(self, method: str, rounds: list[Any]) -> None:
+        self.rounds, self.requests, self.options = list(rounds), [], []
+        group = SimpleNamespace(**{method: self._call})
+        self.messages = self.responses = group
+
+    def with_options(self, **options: Any) -> "Stub":
+        self.options.append(options)
+        return self
+
+    def _call(self, **request: Any) -> Any:
+        self.requests.append(request)
+        item = self.rounds.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+
+@dataclass
+class Vendor:
+    name: str
+    method: str
+    make: Any  # (client) -> adapter
+    tool_round: Any  # (calls: list[(name, args)]) -> response
+    final: Any  # (text) -> response
+    cut_off: Any  # () -> response
+    refusal: Any  # () -> response
+    timeout: Exception
+
+
+def _anthropic() -> Vendor:
+    usage = SimpleNamespace(input_tokens=10, output_tokens=5)
+
+    def tool_round(calls):
+        blocks = [
+            SimpleNamespace(type="tool_use", name=n, id=f"t{i}", input=a)
+            for i, (n, a) in enumerate(calls)
+        ]
+        return SimpleNamespace(stop_reason="tool_use", content=blocks, usage=usage)
+
+    def final(text):
+        block = SimpleNamespace(type="text", text=text)
+        return SimpleNamespace(stop_reason="end_turn", content=[block], usage=usage)
+
+    return Vendor(
+        "anthropic",
+        "create",
+        lambda client: AnthropicLLM("k", "m", client=client),
+        tool_round,
+        final,
+        lambda: SimpleNamespace(stop_reason="max_tokens", content=[], usage=usage),
+        lambda: SimpleNamespace(stop_reason="refusal", content=[], usage=usage),
+        anthropic.APITimeoutError(request=_REQUEST),
+    )
+
+
+def _openai() -> Vendor:
+    def usage(cached=4):
+        details = SimpleNamespace(cached_tokens=cached, cache_write_tokens=0)
+        return SimpleNamespace(input_tokens=10, output_tokens=5, input_tokens_details=details)
+
+    def tool_round(calls):
+        items = [
+            SimpleNamespace(type="function_call", name=n, call_id=f"c{i}", arguments=json.dumps(a))
+            for i, (n, a) in enumerate(calls)
+        ]
+        return SimpleNamespace(status="completed", output=items, output_text="", usage=usage())
+
+    def final(text):
+        part = SimpleNamespace(type="output_text", text=text)
+        item = SimpleNamespace(type="message", content=[part])
+        return SimpleNamespace(status="completed", output=[item], output_text=text, usage=usage())
+
+    def refusal():
+        part = SimpleNamespace(type="refusal", refusal="no")
+        item = SimpleNamespace(type="message", content=[part])
+        return SimpleNamespace(status="completed", output=[item], output_text="", usage=usage())
+
+    return Vendor(
+        "openai",
+        "create",
+        lambda client: OpenAILoop("k", "m", client=client),
+        tool_round,
+        final,
+        lambda: SimpleNamespace(status="incomplete", output=[], output_text="", usage=usage()),
+        refusal,
+        openai.APITimeoutError(request=_REQUEST),
+    )
+
+
+@pytest.fixture(params=["anthropic", "openai"])
+def vendor(request) -> Vendor:
+    return {"anthropic": _anthropic, "openai": _openai}[request.param]()
+
+
+def _loop(vendor: Vendor, rounds: list[Any]):
+    client = Stub(vendor.method, rounds)
+    return vendor.make(client), client
+
+
+def run(adapter, **overrides):
+    options: dict[str, Any] = {
+        "system": "S",
+        "messages": CHAT,
+        "tools": TOOLS,
+        "execute": lambda name, args: "accepted",
+        "max_rounds": 4,
+    }
+    return adapter.run_tools(**{**options, **overrides})
+
+
+def test_a_tool_round_runs_the_calls_and_records_them(vendor):
+    seen = []
+    adapter, client = _loop(
+        vendor,
+        [
+            vendor.tool_round(
+                [("save_answer", {"field": "licence"}), ("save_answer", {"field": "city"})]
+            ),
+            vendor.final(REPLY),
+        ],
+    )
+    reply, stats = run(adapter, execute=lambda n, a: seen.append((n, a)) or f"ok {a['field']}")
+    assert reply.reply == "¿Dónde vives?" and reply.asks_field == "city" and reply.language == "es"
+    assert seen == [("save_answer", {"field": "licence"}), ("save_answer", {"field": "city"})]
+    assert stats.tool_calls == [
+        ("save_answer", {"field": "licence"}, "ok licence"),
+        ("save_answer", {"field": "city"}, "ok city"),
+    ]
+    assert stats.model_calls == 2 and stats.input_tokens > 0 and stats.output_tokens > 0
+    assert len(client.requests) == 2  # every call of a round is answered before the next request
+
+
+def test_the_conversation_always_opens_with_the_applicant(vendor):
+    adapter, client = _loop(vendor, [vendor.final(REPLY)])
+    run(adapter, messages=[HistoryItem(role="agent", text="Hola")])
+    first = (client.requests[0].get("messages") or client.requests[0]["input"])[0]
+    assert first["role"] == "user"
+
+
+def test_the_loop_can_stop_as_soon_as_the_outcome_is_a_fixed_message(vendor):
+    adapter, client = _loop(vendor, [vendor.tool_round([("save_answer", {})]), vendor.final(REPLY)])
+    reply, stats = run(adapter, should_stop=lambda: True)
+    assert reply.reply == "" and len(client.requests) == 1  # no second request
+    assert stats.tool_calls and stats.model_calls == 1  # but what happened is kept
+
+
+def test_a_spent_deadline_raises_before_calling_the_model(vendor):
+    adapter, client = _loop(vendor, [vendor.final(REPLY)])
+    with pytest.raises(LLMError, match="deadline"):
+        run(adapter, deadline_s=0.1)
+    assert client.requests == [] and adapter.usage["timeouts"] == 1
+
+
+def test_each_request_gets_the_time_left_and_no_hidden_retries(vendor):
+    adapter, client = _loop(vendor, [vendor.final(REPLY)])
+    run(adapter, deadline_s=8.0)
+    assert 0 < client.options[0]["timeout"] <= 8.0 and client.options[0]["max_retries"] == 0
+
+
+def test_a_request_that_times_out_is_a_deadline_not_a_crash(vendor):
+    adapter, _ = _loop(vendor, [vendor.timeout])
+    with pytest.raises(LLMError, match="deadline"):
+        run(adapter)
+    assert adapter.usage["timeouts"] == 1
+
+
+def test_a_model_that_never_stops_calling_tools_is_cut_off_and_its_calls_are_kept(vendor):
+    adapter, _ = _loop(vendor, [vendor.tool_round([("save_answer", {})]) for _ in range(3)])
+    stats = LoopStats()  # owned by the caller, so it survives the exception
+    with pytest.raises(LLMError, match="allowed rounds"):
+        run(adapter, max_rounds=3, stats=stats)
+    assert len(stats.tool_calls) == 3 and stats.model_calls == 3
+
+
+@pytest.mark.parametrize("text", ["not json", json.dumps({"reply": "x"}), json.dumps([1])])
+def test_an_unusable_final_reply_raises(vendor, text):
+    adapter, _ = _loop(vendor, [vendor.final(text)])
+    with pytest.raises(LLMError, match="schema"):
+        run(adapter)
+
+
+def test_a_cut_off_reply_raises(vendor):
+    adapter, _ = _loop(vendor, [vendor.cut_off()])
+    with pytest.raises(LLMError, match="cut off"):
+        run(adapter)
+
+
+def test_a_refusal_raises(vendor):
+    adapter, _ = _loop(vendor, [vendor.refusal()])
+    with pytest.raises(LLMError, match="declined"):
+        run(adapter)
+
+
+def test_tokens_are_counted_so_a_conversation_can_be_priced(vendor):
+    adapter, _ = _loop(vendor, [vendor.tool_round([("save_answer", {})]), vendor.final(REPLY)])
+    run(adapter)
+    assert adapter.usage["calls"] == 2 and adapter.usage["output_tokens"] == 10
+    assert adapter.usage["input_tokens"] > 0
+
+
+def test_openai_input_is_split_into_fresh_and_cached_so_one_price_function_reads_both():
+    v = _openai()
+    adapter, _ = _loop(v, [v.final(REPLY)])
+    run(adapter)
+    # The stub reports 10 input tokens of which 4 were cached.
+    assert adapter.usage["input_tokens"] == 6 and adapter.usage["cache_read_tokens"] == 4
+
+
+def test_the_openai_request_asks_for_strict_tools_a_strict_answer_and_the_chosen_effort():
+    v = _openai()
+    client = Stub("create", [v.final(REPLY)])
+    adapter = OpenAILoop("k", "gpt-6.2-sol", client=client, effort="low")  # type: ignore[arg-type]
+    run(adapter, system="STABLE", volatile="VOLATILE")
+    request = client.requests[0]
+    assert request["model"] == "gpt-6.2-sol" and request["reasoning"] == {"effort": "low"}
+    assert request["instructions"].startswith("STABLE") and request["instructions"].endswith(
+        "VOLATILE"
+    )
+    assert request["tools"][0]["type"] == "function" and request["tools"][0]["strict"] is True
+    assert (
+        request["text"]["format"]["type"] == "json_schema" and request["text"]["format"]["strict"]
+    )
+
+
+def test_openai_with_no_effort_sends_none_so_the_model_default_applies():
+    v = _openai()
+    client = Stub("create", [v.final(REPLY)])
+    run(OpenAILoop("k", "m", client=client))  # type: ignore[arg-type]
+    assert "reasoning" not in client.requests[0]

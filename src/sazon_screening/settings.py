@@ -1,6 +1,7 @@
 """Configuration from the environment. Missing required values stop startup."""
 
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -13,6 +14,10 @@ class Settings(BaseSettings):
 
     database_url: str
     anthropic_api_key: SecretStr | None = None
+    openai_api_key: SecretStr | None = None  # only for AGENT_PROVIDER=openai (the model comparison)
+    # Which vendor runs the conversation. Anthropic is the default; OpenAI exists so the choice was
+    # measured, not assumed (docs/model-comparison.md). The small model is always Anthropic.
+    agent_provider: Literal["anthropic", "openai"] = "anthropic"
     # Pinned on purpose: a model id that moves under us changes behaviour silently. Both ids
     # were verified against the Claude API model list on 2026-11-24.
     agent_model: str = "claude-sonnet-5-5"  # runs the conversation (the tool loop)

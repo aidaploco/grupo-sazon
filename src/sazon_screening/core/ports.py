@@ -48,6 +48,12 @@ class LLM(Protocol):
         ...
 
 
+class Metered(Protocol):
+    """Anything that counts the tokens it used, so a caller can price a conversation."""
+
+    usage: dict[str, int]
+
+
 class InputGuard(Protocol):
     def screen(self, question: str, message: str) -> GuardLabel:
         """Classify a candidate's message, given the assistant's last question for context.
