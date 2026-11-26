@@ -40,6 +40,7 @@ class NewConversation(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     market: Literal["es", "mx"] = "es"
+    language: Literal["es", "en"] = "es"  # the opening's language, from the link
 
 
 def _message(m: MessageRecord) -> dict[str, Any]:
@@ -93,7 +94,9 @@ def create_app(deps: Deps, store: PgStore) -> FastAPI:
 
     @app.post("/api/conversations", status_code=201)
     def start(body: NewConversation) -> dict[str, Any]:
-        record = store.create_conversation(channel=CHANNEL, market=body.market)
+        record = store.create_conversation(
+            channel=CHANNEL, market=body.market, language=body.language
+        )
         begin(deps, record.id)
         return chat_state(record.id)
 
@@ -103,6 +106,7 @@ def create_app(deps: Deps, store: PgStore) -> FastAPI:
             "id": str(record.id),
             "state": record.state.value,
             "done": record.state in TERMINAL,
+            "language": record.language,
             "messages": [_message(m) for m in store.all_messages(conversation_id)],
         }
 

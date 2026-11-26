@@ -243,13 +243,18 @@ def _reset_reply(plan: _Plan) -> None:
     plan.reply_id, plan.reply_vars, plan.reply_text = None, {}, None
 
 
-def _staged_summary(run: _Run) -> str:
+def _staged_items(run: _Run) -> list[tuple[Field, FieldValue]]:
     items: list[tuple[Field, FieldValue]] = []
     for f, value, said in run.staged:
         result = typed(f, value, today=run.today)
         shown = result.value if result.value is not None else said
         items.append((f, FieldValue(value=shown, status=FieldStatus.VALID, raw=said)))
-    return confirm_summary(items)
+    return items
+
+
+def _staged_summary(run: _Run) -> str:
+    """For the model's instructions only; the line the candidate sees is worded at the end."""
+    return confirm_summary(_staged_items(run), run.record.language, run.record.market)
 
 
 def _finalize(run: _Run) -> None:
@@ -263,7 +268,7 @@ def _finalize(run: _Run) -> None:
         )
         plan.pending_field = PENDING_CONFIRM
         plan.reply_id, plan.reply_text = "confirm_values", None
-        plan.reply_vars = {"summary": _staged_summary(run)}
+        plan.confirm_items = _staged_items(run)
         return
     if plan.reply_id is None:
         _ask_next(plan, run.fields)
@@ -571,7 +576,7 @@ def run_loop_turn(
         # The system will send a fixed line whatever the model writes: do not wait for it.
         return (
             plan.new_state is not None
-            or plan.reply_text is not None
+            or plan.reply_id == "readback"
             or (plan.pending_outcome or "").startswith("out_of_area:")
         )
 
@@ -605,6 +610,8 @@ def run_loop_turn(
         except Exception:  # noqa: BLE001 - the net is best effort
             update = None
         pool.shutdown(wait=False)
+        if update is not None:
+            plan.net_language = update.language
         if update is not None and plan.new_state is None and not plan.pending_outcome:
             for proposal in update.proposed:
                 if proposal.field in fields or proposal.field in run.saved:
@@ -632,7 +639,6 @@ def run_loop_turn(
 
     canonical_only = (
         plan.new_state is not None
-        or plan.reply_text is not None  # the read-back
         or (plan.pending_outcome or "").startswith("out_of_area:")
         or plan.reply_id in ("already_closed", "readback")
     )
@@ -652,7 +658,8 @@ def run_loop_turn(
         plan.reply_text = reply.reply
         plan.reply_id = "model_reply"
     plan.stats["reply_source"] = source
-    if reply is not None:
+    if reply is not None and reply.reply:
+        # An empty reply is the early stop (the message is fixed text): its language is not a read.
         plan.language = reply.language
     if plan.new_state is None and record.state is State.IN_PROGRESS and plan.pending_field is None:
         plan.pending_field = record.pending_field

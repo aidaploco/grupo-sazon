@@ -47,8 +47,15 @@ class LLM(Protocol):
 
 class Store(Protocol):
     def create_conversation(
-        self, *, channel: str, market: Literal["es", "mx"], phone_e164: str | None = None
-    ) -> ConversationRecord: ...
+        self,
+        *,
+        channel: str,
+        market: Literal["es", "mx"],
+        phone_e164: str | None = None,
+        language: Lang = "es",
+    ) -> ConversationRecord:
+        """`language` is the opening's language, taken from the link; it follows the candidate."""
+        ...
 
     def get_conversation(self, conversation_id: UUID) -> ConversationRecord: ...
 

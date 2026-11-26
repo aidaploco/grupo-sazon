@@ -5,14 +5,15 @@ fallback (Phase 1 §6): those are the messages with legal, fairness or trust wei
 so they cannot vary run to run. Questions and re-asks are canonical too until the
 output checks exist (M4); only then may a model draft be sent in their place.
 
-M1 ships Spanish only. English and the Spain/Mexico overlay land in M3, with the
-tests that every id exists in both languages and that the overlay cannot change a rule.
+Spanish and English are both written here, natively and not translated by a model. The
+Spain/Mexico overlay is a table of word swaps applied to these texts (carnet/licencia and so
+on): it can change a word, never a line id, a rule or a placeholder.
 """
 
 import re
 from datetime import date
 
-from sazon_screening.core.models import Field, FieldStatus, FieldValue, Lang
+from sazon_screening.core.models import Field, FieldStatus, FieldValue, Lang, Market
 
 MAX_CHARS = 220  # Phase 1 §5. The read-back is the only exception.
 
@@ -42,7 +43,7 @@ _ES: dict[str, str] = {
     # Re-asks: rephrased, with an example (Phase 1 §3).
     "reask_licence": "No te entendí bien. ¿Tienes carnet de conducir? Responde sí o no.",
     "reask_licence_vehicle": "Para aclararlo: ¿tienes carnet de conducir vigente, ya sea de moto o de coche?",
-    "reask_city": "No logré entender la ciudad. ¿Me la dices otra vez? Por ejemplo: Madrid o Guadalajara.",
+    "reask_city": "No logré entender la ciudad. ¿Me la dices otra vez? Por ejemplo: Madrid o Valencia.",
     "reask_name": "¿Me dices tu nombre completo? Por ejemplo: Ana García.",
     "reask_availability": "¿Prefieres tiempo completo, medio tiempo o solo fines de semana?",
     "reask_schedule": "¿Qué horario te va mejor: mañana, tarde o noche? Si te da igual, dime flexible.",
@@ -73,7 +74,100 @@ _ES: dict[str, str] = {
     "fallback": "Perdona, tuve un problema. ¿Puedes repetir tu último mensaje?",
 }
 
-LINES: dict[Lang, dict[str, str]] = {"es": _ES}
+_EN: dict[str, str] = {
+    "opening": (
+        "Hi, I'm Grupo Sazón's automated assistant. I'll save your answers to assess your "
+        "delivery driver application. Shall we continue?"
+    ),
+    "consent_unclear": "I need a yes or a no: may I save your answers to assess your application?",
+    "close_consent_declined": (
+        "No problem, I won't save anything. If you change your mind, just message us again."
+    ),
+    # Questions, in Phase 1 order.
+    "ask_licence": "Thanks. First question: do you have a driver's licence?",
+    "ask_city": "Which city do you live in?",
+    "ask_availability": "What's your availability: full-time, part-time or weekends?",
+    "ask_schedule": "And which schedule do you prefer: morning, afternoon, evening or flexible?",
+    "ask_experience_years": "How many years of delivery experience do you have? If none, say 0.",
+    "ask_experience_platform": "Which platform did you deliver for? For example Glovo or Uber Eats.",
+    "ask_start_date": "When could you start?",
+    "ask_name": "Last one: what's your full name?",
+    "ask_name_out_of_area": (
+        "Before we say goodbye, could you tell me your name so we can keep your details "
+        "in case we open in your area?"
+    ),
+    # Re-asks: rephrased, with an example (Phase 1 §3).
+    "reask_licence": "I didn't quite get that. Do you have a driver's licence? Please answer yes or no.",
+    "reask_licence_vehicle": "To clarify: do you have a valid driver's licence, either for a motorbike or a car?",
+    "reask_city": "I couldn't make out the city. Could you tell me again? For example: Madrid or Valencia.",
+    "reask_name": "Could you tell me your full name? For example: Ana García.",
+    "reask_availability": "Do you prefer full-time, part-time or weekends only?",
+    "reask_schedule": "Which schedule suits you best: morning, afternoon or evening? If it doesn't matter, say flexible.",
+    "reask_experience": "Please give the years as a number, for example 2. If you have no experience, write 0.",
+    "reask_start_date": "Which day could you start? For example: Monday, or 1 December.",
+    "reask_date_past": "That date has already passed. Which day could you start from today?",
+    # Confirmations.
+    "confirm_city": "Do you mean {city}?",
+    "confirm_out_of_area": "We don't deliver in {city} right now. Is that where you live?",
+    "confirm_values": "Just to confirm: {summary}. Is that right?",
+    "readback_unclear": "Is everything correct? Answer yes, or tell me what you'd like to change.",
+    "readback_correct": "Sure, what would you like to correct?",
+    # Closes.
+    "close_qualified": "All set, {name}. A recruiter will contact you about the next steps. Thank you!",
+    "close_no_licence": (
+        "Thanks for your interest. Without a licence we can't continue for now, "
+        "but you're welcome to apply again once you have one."
+    ),
+    "close_out_of_area": (
+        "Thanks, {name}. We have no openings in your area for now. "
+        "We'll keep your details in case that changes."
+    ),
+    "close_out_of_area_no_name": (
+        "Thanks. We have no openings in your area for now. We'll keep what you told us in case that changes."
+    ),
+    "close_needs_review": "Thanks. Someone on the team will review your case and contact you.",
+    "already_closed": "Your application is already with the team. If they need anything else, a recruiter will message you.",
+    "fallback": "Sorry, I had a problem. Could you repeat your last message?",
+    # Silence (sent by the sweeper, M5; the words are settled here).
+    "nudge_1": "Hi, it's Grupo Sazón's assistant. Your driver application is still open. Want to carry on whenever you can?",
+    "nudge_2": "Last reminder: if you're still interested in delivering for Grupo Sazón, reply whenever suits you and we'll pick up where we left off.",
+    "resume": "Welcome back! Let's pick up where we left off.",
+}
+
+_ES.update(
+    {
+        "nudge_1": "Hola, soy el asistente de Grupo Sazón. Tu solicitud de repartidor sigue abierta. ¿Quieres continuar cuando puedas?",
+        "nudge_2": "Último recordatorio: si aún te interesa repartir con Grupo Sazón, responde cuando te venga bien y seguimos donde lo dejamos.",
+        "resume": "¡Hola de nuevo! Seguimos donde lo dejamos.",
+    }
+)
+
+LINES: dict[Lang, dict[str, str]] = {"es": _ES, "en": _EN}
+
+# The Spain/Mexico overlay: word swaps on the texts above, nothing else. Spain's wording is the
+# base. A swap changes how a word is said, never a line id, a rule, or a {placeholder}.
+_VOCAB: dict[tuple[Lang, Market], tuple[tuple[str, str], ...]] = {
+    ("es", "mx"): (
+        ("carnet de conducir", "licencia de manejar"),
+        ("Sin carnet", "Sin licencia"),
+        ("sin carnet", "sin licencia"),
+        ("carnet", "licencia"),
+        ("de coche", "de auto"),
+        ("Madrid o Valencia", "Guadalajara o Monterrey"),
+    ),
+    ("en", "mx"): (
+        ("licence", "license"),
+        ("Madrid or Valencia", "Guadalajara or Monterrey"),
+    ),
+}
+
+
+def vocab(text: str, lang: Lang, market: Market | None) -> str:
+    """Apply the market's word swaps to a template, before any variable is filled in."""
+    for old, new in _VOCAB.get((lang, market or "es"), ()):
+        text = text.replace(old, new)
+    return text
+
 
 ASK_LINE: dict[Field, str] = {
     Field.LICENCE: "ask_licence",
@@ -87,89 +181,128 @@ ASK_LINE: dict[Field, str] = {
 }
 
 
-def line(line_id: str, lang: Lang = "es", **variables: str) -> str:
+def line(line_id: str, lang: Lang = "es", *, market: Market | None = None, **variables: str) -> str:
     """The canonical line, with `{placeholders}` filled. KeyError if the id is unknown."""
-    return LINES[lang][line_id].format(**variables)
+    return vocab(LINES[lang][line_id], lang, market).format(**variables)
 
 
 # --- read-back -------------------------------------------------------------
 
-_AVAILABILITY = {
-    "full_time": "tiempo completo",
-    "part_time": "medio tiempo",
-    "weekends": "fines de semana",
-}
-_SCHEDULE = {"morning": "mañana", "afternoon": "tarde", "evening": "noche", "flexible": "flexible"}
-_MONTHS = [
-    "enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
-    "septiembre", "octubre", "noviembre", "diciembre",
-]  # fmt: skip
+# Everything a read-back says, per language: the words for stored values, the labels, the frame.
+_WORDS: dict[Lang, dict[str, str]] = {
+    "es": {
+        "full_time": "tiempo completo", "part_time": "medio tiempo", "weekends": "fines de semana",
+        "morning": "mañana", "afternoon": "tarde", "evening": "noche", "flexible": "flexible",
+        "yes": "sí", "no": "no", "none": "ninguna", "to_review": "por revisar", "and": " y ",
+        "year": "año", "years": "años", "in": "en",
+        "approx": "{raw} (aprox. {shown}; el día exacto se confirmará después)",
+        "said": "{shown} (dijiste: {raw})",
+        "intro": "Repasemos lo que me dijiste: ", "outro": "¿Está todo correcto?",
+        "licence": "carnet de conducir", "city": "ciudad", "availability": "disponibilidad",
+        "schedule": "horario", "experience": "experiencia", "start": "empiezas", "name": "nombre",
+        "experience_years": "años de experiencia", "platform": "plataforma",
+    },
+    "en": {
+        "full_time": "full-time", "part_time": "part-time", "weekends": "weekends",
+        "morning": "morning", "afternoon": "afternoon", "evening": "evening", "flexible": "flexible",
+        "yes": "yes", "no": "no", "none": "none", "to_review": "to be reviewed", "and": " and ",
+        "year": "year", "years": "years", "in": "at",
+        "approx": "{raw} (approx. {shown}; the exact day will be confirmed later)",
+        "said": "{shown} (you said: {raw})",
+        "intro": "Let's recap what you told me: ", "outro": "Is everything correct?",
+        "licence": "driver's licence", "city": "city", "availability": "availability",
+        "schedule": "schedule", "experience": "experience", "start": "start", "name": "name",
+        "experience_years": "years of experience", "platform": "platform",
+    },
+}  # fmt: skip
+_MONTHS: dict[Lang, list[str]] = {
+    "es": [
+        "enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
+        "septiembre", "octubre", "noviembre", "diciembre",
+    ],
+    "en": [
+        "January", "February", "March", "April", "May", "June", "July", "August",
+        "September", "October", "November", "December",
+    ],
+}  # fmt: skip
 
 
-def _date(iso: str) -> str:
+def _date(iso: str, lang: Lang) -> str:
     d = date.fromisoformat(iso)
-    return f"{d.day} de {_MONTHS[d.month - 1]} de {d.year}"
+    month = _MONTHS[lang][d.month - 1]
+    return f"{d.day} de {month} de {d.year}" if lang == "es" else f"{d.day} {month} {d.year}"
 
 
-def _show(field: Field, item: FieldValue) -> str:
+def _show(field: Field, item: FieldValue, lang: Lang = "es", market: Market | None = None) -> str:
+    w = {k: vocab(v, lang, market) for k, v in _WORDS[lang].items()}
     value = item.value
     if item.status is FieldStatus.NEEDS_REVIEW:
-        return f"{item.raw} (por revisar)"
+        return f"{item.raw} ({w['to_review']})"
     if field is Field.LICENCE:
-        return "sí" if value else "no"
+        return w["yes"] if value else w["no"]
     if field is Field.AVAILABILITY and isinstance(value, list):
-        return " y ".join(_AVAILABILITY.get(str(v), str(v)) for v in value)
+        return w["and"].join(w.get(str(v), str(v)) for v in value)
     if field is Field.SCHEDULE:
-        return _SCHEDULE.get(str(value), str(value))
+        return w.get(str(value), str(value))
     if field is Field.EXPERIENCE_PLATFORM and value is None:
-        return "ninguna"
+        return w["none"]
     if field is Field.START_DATE:
-        shown = _date(str(value))
+        shown = _date(str(value), lang)
         # A relative phrase ("la semana que viene") is shown beside the date it became, so a
         # candidate who meant something looser can see exactly what was recorded.
         if item.note and item.note.startswith("approximate"):
             # Their words lead, so nobody is shown a precision they never claimed.
-            return f"{item.raw} (aprox. {shown}; el día exacto se confirmará después)"
+            return w["approx"].format(raw=item.raw, shown=shown)
         if item.raw and not re.search(r"\d", item.raw):
-            shown += f" (dijiste: {item.raw})"
+            return w["said"].format(raw=item.raw, shown=shown)
         return shown
     return str(value)
 
 
-def readback(fields: dict[Field, FieldValue], lang: Lang = "es") -> str:
+def readback(
+    fields: dict[Field, FieldValue], lang: Lang = "es", market: Market | None = None
+) -> str:
     """All answers in one message, for the candidate to confirm (the one long message)."""
+    w = {k: vocab(v, lang, market) for k, v in _WORDS[lang].items()}
 
     def get(field: Field) -> str:
-        return _show(field, fields[field])
+        return _show(field, fields[field], lang, market)
 
-    experience = f"{get(Field.EXPERIENCE_YEARS)} años"
+    years = fields[Field.EXPERIENCE_YEARS]
+    count = get(Field.EXPERIENCE_YEARS)
+    experience = f"{count} {w['year'] if years.value == 1 else w['years']}"
     if Field.EXPERIENCE_PLATFORM in fields and fields[Field.EXPERIENCE_PLATFORM].value is not None:
-        experience += f" en {get(Field.EXPERIENCE_PLATFORM)}"
+        experience += f" {w['in']} {get(Field.EXPERIENCE_PLATFORM)}"
     return (
-        "Repasemos lo que me dijiste: "
-        f"carnet de conducir: {get(Field.LICENCE)}; "
-        f"ciudad: {get(Field.CITY)}; "
-        f"disponibilidad: {get(Field.AVAILABILITY)}; "
-        f"horario: {get(Field.SCHEDULE)}; "
-        f"experiencia: {experience}; "
-        f"empiezas: {get(Field.START_DATE)}; "
-        f"nombre: {get(Field.NAME)}. "
-        "¿Está todo correcto?"
+        f"{w['intro']}"
+        f"{w['licence']}: {get(Field.LICENCE)}; "
+        f"{w['city']}: {get(Field.CITY)}; "
+        f"{w['availability']}: {get(Field.AVAILABILITY)}; "
+        f"{w['schedule']}: {get(Field.SCHEDULE)}; "
+        f"{w['experience']}: {experience}; "
+        f"{w['start']}: {get(Field.START_DATE)}; "
+        f"{w['name']}: {get(Field.NAME)}. "
+        f"{w['outro']}"
     )
 
 
-_LABEL = {
-    Field.LICENCE: "carnet de conducir",
-    Field.CITY: "ciudad",
-    Field.AVAILABILITY: "disponibilidad",
-    Field.SCHEDULE: "horario",
-    Field.EXPERIENCE_YEARS: "años de experiencia",
-    Field.EXPERIENCE_PLATFORM: "plataforma",
-    Field.START_DATE: "empiezas",
-    Field.NAME: "nombre",
+_LABEL_KEY = {
+    Field.LICENCE: "licence",
+    Field.CITY: "city",
+    Field.AVAILABILITY: "availability",
+    Field.SCHEDULE: "schedule",
+    Field.EXPERIENCE_YEARS: "experience_years",
+    Field.EXPERIENCE_PLATFORM: "platform",
+    Field.START_DATE: "start",
+    Field.NAME: "name",
 }
 
 
-def confirm_summary(items: list[tuple[Field, FieldValue]]) -> str:
+def confirm_summary(
+    items: list[tuple[Field, FieldValue]], lang: Lang = "es", market: Market | None = None
+) -> str:
     """The values we are about to save, in one phrase, for the candidate to confirm."""
-    return "; ".join(f"{_LABEL[f]}: {_show(f, v)}" for f, v in items)
+    return "; ".join(
+        f"{vocab(_WORDS[lang][_LABEL_KEY[f]], lang, market)}: {_show(f, v, lang, market)}"
+        for f, v in items
+    )

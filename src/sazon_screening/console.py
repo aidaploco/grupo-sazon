@@ -20,6 +20,9 @@ from sazon_screening.wiring import build_agent
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Chat with the screening agent.")
     parser.add_argument("--market", choices=["es", "mx"], default="es")
+    parser.add_argument(
+        "--lang", choices=["es", "en"], default="es", help="language of the opening"
+    )
     args = parser.parse_args(argv)
 
     settings = get_settings()
@@ -32,7 +35,9 @@ def main(argv: list[str] | None = None) -> int:
     deps = build_agent(settings, store).deps
     channel = ConsoleChannel()
     try:
-        conversation_id = store.create_conversation(channel="console", market=args.market).id
+        conversation_id = store.create_conversation(
+            channel="console", market=args.market, language=args.lang
+        ).id
         opening = begin(deps, conversation_id)
         if opening.reply:
             channel.send(conversation_id, opening.reply)
@@ -40,7 +45,7 @@ def main(argv: list[str] | None = None) -> int:
         turn = 0
         while store.get_conversation(conversation_id).state not in TERMINAL:
             try:
-                text = input("Tú: ")
+                text = input("Tú: " if args.lang == "es" else "You: ")
             except (EOFError, KeyboardInterrupt):
                 print("\n(conversación sin terminar)")
                 return 0

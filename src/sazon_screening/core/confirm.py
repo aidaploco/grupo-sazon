@@ -14,8 +14,14 @@ _YES = {
     "adelante", "sip", "yep", "yeah", "seguimos", "continuar", "continua", "de acuerdo",
     "por supuesto", "si claro", "si por favor", "todo correcto", "esta bien", "all good",
     "sounds good", "that is right", "thats right", "si todo bien", "si todo correcto",
+    "yes please", "yes sure", "yeah sure", "sure", "of course", "yes of course", "sure thing",
+    "go ahead", "yes go ahead", "yes that is right", "yes thats right", "yes correct",
+    "yes all good", "yes everything is correct", "correct", "right", "thats correct",
 }  # fmt: skip
-_NO = {"no", "n", "nope", "nop", "negativo", "no gracias", "no quiero", "no thanks", "no thank you"}
+_NO = {
+    "no", "n", "nope", "nop", "negativo", "no gracias", "no quiero", "no thanks", "no thank you",
+    "no i do not", "i do not agree", "i dont agree", "not now", "no no", "no way",
+}  # fmt: skip
 
 
 def quick(text: str) -> YesNo | None:
