@@ -8,12 +8,51 @@ from sazon_screening.core.models import Field
 
 def test_profiles_are_deterministic_and_cover_the_three_kinds():
     assert make_profile(0, 3) == make_profile(0, 3)
-    kinds = [make_profile(0, i).kind for i in range(12)]
-    assert kinds.count("no_licence") == 1 and kinds.count("out_of_area") == 1
-    assert kinds.count("normal") == 10
-    assert make_profile(2, 10).expected_state == "disqualified"
-    assert make_profile(2, 10).expected_reason == "out_of_area"
+    # Four conversations per persona: three qualify, the fourth ends in a disqualification.
+    kinds = [make_profile(0, i).kind for i in range(4)]
+    assert kinds == ["normal", "normal", "normal", "no_licence"]
+    assert make_profile(1, 3).kind == "out_of_area"  # odd personas get the other kind
+    assert make_profile(3, 3).expected_state == "disqualified"
+    assert make_profile(3, 3).expected_reason == "out_of_area"
     assert make_profile(2, 0).expected_reason is None
+
+
+def test_every_run_of_four_per_persona_covers_all_three_outcomes():
+    from collections import Counter
+
+    kinds = Counter(make_profile(idx, i).kind for idx in range(len(PERSONAS)) for i in range(4))
+    assert kinds["no_licence"] == kinds["out_of_area"] == len(PERSONAS) // 2
+    assert kinds["normal"] == 3 * len(PERSONAS)
+
+
+def test_english_personas_get_english_profiles_and_start_dates():
+    idx = next(i for i, p in enumerate(PERSONAS) if p.name == "en_rambler")
+    profile = make_profile(idx, 0)
+    assert profile.lang == "en" and "Driver's licence" in profile.describe()
+    assert profile.start_phrase in {
+        "next Monday",
+        "tomorrow",
+        "in 3 days",
+        "next week",
+        "this Friday",
+    }
+
+
+def test_the_market_follows_the_city():
+    profile = make_profile(0, 0)
+    assert profile.market == (
+        "mx" if profile.city in {"Guadalajara", "Monterrey", "Puebla"} else "es"
+    )
+
+
+def test_the_arms_name_a_vendor_a_model_and_an_effort_and_the_cost_table_knows_each_model():
+    from evals.common import PRICE
+    from evals.simulate import ARM_SPECS
+
+    for arm, (provider, model, effort) in ARM_SPECS.items():
+        assert provider in ("anthropic", "openai") and model in PRICE, arm
+        # gpt-6.2-sol rejects reasoning effort "none" (docs, 2026-11-25).
+        assert not (model == "gpt-6.2-sol" and effort == "none")
 
 
 def test_every_profile_has_a_truth_for_every_field_and_a_consistent_platform():

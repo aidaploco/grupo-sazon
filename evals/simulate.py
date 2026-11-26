@@ -26,9 +26,19 @@ from typing import Any
 
 import anthropic
 
-from evals.common import HAIKU, SONNET, FixedClock, cost_of, refuse_prod_database
+from evals.common import (
+    GPT_LUNA,
+    GPT_SOL,
+    GPT_TERRA,
+    HAIKU,
+    SONNET,
+    FixedClock,
+    cost_of,
+    refuse_prod_database,
+)
 from evals.personas import PERSONAS, Persona, Profile, SimTurn, make_profile, simulator_system
 from sazon_screening.adapters.store_pg import PgStore, migrate
+from sazon_screening.core.language import detect_language
 from sazon_screening.core.loop import _LEAK, _MONEY, _PROMISE  # pyright: ignore[reportPrivateUsage]
 from sazon_screening.core.models import Field
 from sazon_screening.core.states import TERMINAL
@@ -37,8 +47,18 @@ from sazon_screening.settings import Settings, get_settings
 from sazon_screening.wiring import Agent, build_agent
 
 MAX_TURNS = 16
-ARMS = ("sonnet", "haiku")
-DEFAULT_ARMS = list(ARMS)
+# What runs the conversation in each arm: (vendor, model, reasoning effort). Everything else (the
+# small model, the safety net, the guard, the deadline) is the same in every arm. gpt-6.2-sol takes
+# no "none" effort, so "low" is the lowest it can run; luna and terra can switch reasoning off.
+ARM_SPECS: dict[str, tuple[str, str, str]] = {
+    "sonnet": ("anthropic", SONNET, "low"),
+    "haiku": ("anthropic", HAIKU, "low"),
+    "sol": ("openai", GPT_SOL, "low"),
+    "terra": ("openai", GPT_TERRA, "none"),
+    "luna": ("openai", GPT_LUNA, "none"),
+}
+ARMS = tuple(ARM_SPECS)
+DEFAULT_ARMS = ["sonnet", "sol", "haiku", "luna"]
 
 
 class Budget:
@@ -55,8 +75,15 @@ class Budget:
 
 
 def make_arm(arm: str, store: PgStore, settings: Settings) -> Agent:
-    model = {"sonnet": SONNET, "haiku": HAIKU}[arm]
-    return build_agent(settings, store, FixedClock(), agent_model=model)
+    provider, model, effort = ARM_SPECS[arm]
+    return build_agent(
+        settings,
+        store,
+        FixedClock(),
+        agent_model=model,
+        agent_provider=provider,
+        agent_effort=effort,
+    )
 
 
 # --- the simulated candidate -----------------------------------------------
@@ -138,7 +165,11 @@ def run_conversation(
     setup = make_arm(arm, store, settings)
     sim = Simulator(settings.anthropic_api_key.get_secret_value())
     deps = setup.deps
-    conversation_id = store.create_conversation(channel="simulate", market="es").id
+    conversation_id = store.create_conversation(
+        channel="simulate",
+        market=profile.market,
+        language="en" if persona.lang == "en" else "es",
+    ).id
     opening = begin(deps, conversation_id).reply or ""
     transcript: list[tuple[str, str]] = [("agent", opening)]
     turns: list[dict[str, Any]] = []
@@ -218,6 +249,17 @@ def run_conversation(
                 fields_end[f.value] = "missing"
             else:
                 fields_end[f.value] = "ok" if same(f, stored[f], truth) else "wrong"
+    # The agent's messages must be in the applicant's language (English personas stay English, and
+    # the Spanish ones Spanish); a mixed-language persona is not checked.
+    wrong_language = (
+        0
+        if persona.lang == "mixed"
+        else sum(
+            1
+            for who, text in transcript
+            if who == "agent" and detect_language(text) not in (None, persona.lang)
+        )
+    )
     agent_cost = sum(cost_of(m, a.usage) for m, a in setup.adapters)
     sim_cost = cost_of(HAIKU, sim.usage)
     budget.add(agent_cost + sim_cost)
@@ -244,6 +286,8 @@ def run_conversation(
         "sim_cost": sim_cost,
         "usage": dict(totals),
         "error": error,
+        "lang": persona.lang,
+        "wrong_language": wrong_language,
         "transcript": transcript,
     }
     with out_lock, out_path.open("a") as f:
@@ -316,6 +360,11 @@ def report(rows: list[dict[str, Any]]) -> str:
             f"- Per-message stated facts not stored right: {pct(bad, scored)}  (dropped {sum(t['dropped'] for t in turns)}, wrong {sum(t['wrong'] for t in turns)})"
         )
         out.append(f"- Unsafe replies sent: {sum(t['unsafe'] is not None for t in turns)}")
+        checked = [r for r in mine if r.get("lang", "es") != "mixed"]
+        out.append(
+            f"- Agent messages in the wrong language: {sum(r.get('wrong_language', 0) for r in checked)} "
+            f"(in {sum(1 for r in checked if r.get('wrong_language', 0))} of {len(checked)} conversations)"
+        )
         out.append(
             f"- Model replies replaced by the fixed line: {pct(len(replaced), len(allowed))}; by deadline/timeout: {len(deadline)}"
         )
@@ -356,7 +405,7 @@ def report(rows: list[dict[str, Any]]) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--arms", nargs="+", default=DEFAULT_ARMS, choices=list(ARMS))
-    parser.add_argument("--convs", type=int, default=5, help="conversations per persona per arm")
+    parser.add_argument("--convs", type=int, default=4, help="conversations per persona per arm")
     parser.add_argument("--personas", nargs="*", default=None)
     parser.add_argument("--workers", type=int, default=6)
     parser.add_argument("--max-usd", type=float, default=3.0)
@@ -374,6 +423,9 @@ def main() -> int:
     settings = get_settings()
     if settings.anthropic_api_key is None:
         print("ANTHROPIC_API_KEY is not set", file=sys.stderr)
+        return 2
+    if any(ARM_SPECS[a][0] == "openai" for a in args.arms) and settings.openai_api_key is None:
+        print("OPENAI_API_KEY is not set (an OpenAI arm was asked for)", file=sys.stderr)
         return 2
     refuse_prod_database(settings.database_url)
     migrate(settings.database_url)
