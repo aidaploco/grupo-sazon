@@ -81,12 +81,42 @@ jobs:
       - name: Build the web image
         run: docker build -t sazon-web:ci ./frontend
 
+  eval-smoke:
+    # Scripted applicants against the real agent, checked against invariants (evals/smoke.py):
+    # the input guard, grounding, the licence rules, the reply gate, English. It spends real API
+    # money (about $0.35 a run) and needs the ANTHROPIC_API_KEY repository secret; with none it
+    # fails on purpose, because a gate that passes without running is worse than no gate.
+    # Its own database, named so the evals' guard against the production database is satisfied.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: sazon
+          POSTGRES_PASSWORD: sazon
+          POSTGRES_DB: sazon_ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U sazon -d sazon_ci" --health-interval 5s
+          --health-timeout 3s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://sazon:sazon@localhost:5432/sazon_ci
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - name: Install dependencies
+        run: uv sync --frozen
+      - name: Run the smoke
+        run: uv run --frozen python -m evals.smoke
+
   # The single check to require in branch protection. `if: always()` is
   # load-bearing: without it a failed dependency skips this job, and GitHub
   # treats a skipped required check as passing. Fail closed: only `success`
   # counts, so a skipped fork PR shows red instead of a false green.
   ci-success:
-    needs: [lint, test, secrets, docker, web]
+    needs: [lint, test, secrets, docker, web, eval-smoke]
     if: always()
     runs-on: ubuntu-24.04
     steps:
