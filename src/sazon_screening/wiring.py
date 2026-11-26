@@ -49,13 +49,23 @@ def _agent_loop(
     )
 
 
-def _small_model(
-    settings: Settings, provider: str, model: str, effort: str | None
+def build_small_model(
+    settings: Settings,
+    provider: str | None = None,
+    model: str | None = None,
+    effort: str | None = None,
 ) -> AnthropicLLM | OpenAISmall:
+    """The small model as configured: it judges consent, reads every message as a safety net, and
+    screens for injection and abuse. The arguments override the settings for one comparison arm."""
+    provider = provider or settings.small_provider
+    model = model or settings.small_model
+    effort = effort or settings.small_effort
     if provider == "openai":
-        assert settings.openai_api_key is not None  # checked by build_agent
+        if settings.openai_api_key is None:
+            raise RuntimeError("OPENAI_API_KEY is not set (see .env.example)")
         return OpenAISmall(settings.openai_api_key.get_secret_value(), model, effort=effort)
-    assert settings.anthropic_api_key is not None
+    if settings.anthropic_api_key is None:
+        raise RuntimeError("ANTHROPIC_API_KEY is not set (see .env.example)")
     return AnthropicLLM(settings.anthropic_api_key.get_secret_value(), model)
 
 
@@ -84,7 +94,7 @@ def build_agent(
     if missing := missing_keys(overridden):
         raise RuntimeError(f"{', '.join(missing)} is not set (see .env.example)")
     agent = _agent_loop(settings, provider, model, agent_effort or settings.agent_effort)
-    small = _small_model(settings, small_vendor, small_name, small_effort or settings.small_effort)
+    small = build_small_model(settings, small_vendor, small_name, small_effort)
     deps = Deps(
         store=store,
         llm=small,

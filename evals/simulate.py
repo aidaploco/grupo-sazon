@@ -57,9 +57,14 @@ ARM_SPECS: dict[str, tuple[str, str, str]] = {
     "terra": ("openai", GPT_TERRA, "none"),
     "luna": ("openai", GPT_LUNA, "none"),
     "sol_luna": ("openai", GPT_SOL, "low"),  # the agent as "sol"; Luna as the small model
+    "sol_haiku": ("openai", GPT_SOL, "low"),  # the agent as "sol"; Claude Haiku as the small model
 }
-# Arms that change the small model (consent judge, safety net, input guard) too.
-SMALL_SWAPS: dict[str, tuple[str, str, str]] = {"sol_luna": ("openai", GPT_LUNA, "none")}
+# Arms that name their small model (consent judge, safety net, input guard); the others use the
+# configured one, which is Luna since the follow-up that chose it.
+SMALL_SWAPS: dict[str, tuple[str, str, str]] = {
+    "sol_luna": ("openai", GPT_LUNA, "none"),
+    "sol_haiku": ("anthropic", HAIKU, ""),
+}
 ARMS = tuple(ARM_SPECS)
 DEFAULT_ARMS = ["sonnet", "sol", "haiku", "luna"]
 

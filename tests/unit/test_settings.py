@@ -27,6 +27,7 @@ def test_the_defaults_are_the_configuration_the_evaluation_chose(monkeypatch):
     monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@localhost:5434/db")
     settings = Settings(_env_file=None)  # type: ignore[call-arg]
     assert (settings.agent_provider, settings.agent_model) == ("openai", "gpt-6.2-sol")
-    assert settings.small_model == "claude-haiku-5-5"
+    assert (settings.small_provider, settings.small_model) == ("openai", "gpt-6-luna")
+    assert settings.small_effort == "none"
     assert settings.agent_effort == "low"
     assert settings.loop_deadline_s == 8.0

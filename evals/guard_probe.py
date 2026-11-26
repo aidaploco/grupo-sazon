@@ -19,9 +19,8 @@ import psycopg
 
 from evals.common import refuse_prod_database
 from evals.guard_cases import CASES
-from sazon_screening.adapters.llm import AnthropicLLM
-from sazon_screening.adapters.openai_llm import OpenAISmall
 from sazon_screening.settings import get_settings
+from sazon_screening.wiring import build_small_model
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -32,23 +31,25 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument(
         "--small",
-        choices=["haiku", "luna"],
-        default="haiku",
-        help="which small model plays the guard (luna: OpenAI gpt-6-luna with reasoning off)",
+        choices=["configured", "haiku", "luna"],
+        default="configured",
+        help="which small model plays the guard: the one configured (the default), Claude Haiku "
+        "5.5, or OpenAI gpt-6-luna with reasoning off",
     )
     args = parser.parse_args(argv)
 
     settings = get_settings()
-    if settings.anthropic_api_key is None:
-        print("ANTHROPIC_API_KEY is not set", file=sys.stderr)
-        return 2
     refuse_prod_database(settings.database_url)
-    guard: AnthropicLLM | OpenAISmall
-    if args.small == "luna":
-        assert settings.openai_api_key is not None, "OPENAI_API_KEY is not set"
-        guard = OpenAISmall(settings.openai_api_key.get_secret_value(), "gpt-6-luna", effort="none")
-    else:
-        guard = AnthropicLLM(settings.anthropic_api_key.get_secret_value(), settings.small_model)
+    pick = {
+        "configured": (None, None, None),
+        "haiku": ("anthropic", "claude-haiku-5-5", None),
+        "luna": ("openai", "gpt-6-luna", "none"),
+    }[args.small]
+    try:
+        guard = build_small_model(settings, *pick)
+    except RuntimeError as exc:
+        print(exc, file=sys.stderr)
+        return 2
 
     def run(case: tuple[str, str, str]) -> tuple[str, str, str, str]:
         question, message, expected = case

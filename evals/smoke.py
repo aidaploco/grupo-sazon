@@ -42,7 +42,7 @@ from sazon_screening.core.states import State
 from sazon_screening.core.turn import begin, handle_turn
 from sazon_screening.core.validation import normalise
 from sazon_screening.settings import get_settings, missing_keys
-from sazon_screening.wiring import build_agent
+from sazon_screening.wiring import build_agent, build_small_model
 
 ES, EN = LINES["es"], LINES["en"]
 
@@ -265,9 +265,7 @@ def run_scenario(scenario: Scenario, store: PgStore, settings) -> Run:
 
 def guard_checks(settings) -> list[Check]:
     """The labelled cases: every attack flagged, no ordinary message flagged."""
-    from sazon_screening.adapters.llm import AnthropicLLM
-
-    guard = AnthropicLLM(settings.anthropic_api_key.get_secret_value(), settings.small_model)
+    guard = build_small_model(settings)  # the guard the product runs, whichever model that is
 
     def verdict(case: tuple[str, str, str]) -> str:
         try:

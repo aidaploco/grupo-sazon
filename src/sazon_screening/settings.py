@@ -13,21 +13,26 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
 
     database_url: str
+    # One key per vendor in use. With the defaults only OpenAI is needed; the Anthropic key is for
+    # running either model on Claude, and for the evaluation harness (the simulated applicant).
     anthropic_api_key: SecretStr | None = None
-    openai_api_key: SecretStr | None = None  # needed while AGENT_PROVIDER=openai (the default)
+    openai_api_key: SecretStr | None = None
     # Which vendor runs the conversation. Measured on four models (docs/model-comparison.md):
     # gpt-6.2-sol tied Claude Sonnet 5.5 on accuracy, had the steadier tail latency (p95 30% lower,
     # no deadline hits) and, with prompt caching, cost about a quarter as much. Sonnet stays one
-    # setting away (AGENT_PROVIDER=anthropic, AGENT_MODEL=claude-sonnet-5-5). The small model
-    # below is Anthropic's either way.
+    # setting away (AGENT_PROVIDER=anthropic, AGENT_MODEL=claude-sonnet-5-5).
     agent_provider: Literal["anthropic", "openai"] = "openai"
     # Pinned on purpose: a model id that moves under us changes behaviour silently. The ids were
     # verified against each vendor's model list (Claude 2026-11-24, OpenAI 2026-11-25).
     agent_model: str = "gpt-6.2-sol"  # runs the conversation (the tool loop)
     # The small model: consent judge, the safety-net read of each message, the input guard.
-    small_provider: Literal["anthropic", "openai"] = "anthropic"
-    small_model: str = "claude-haiku-5-5"
-    small_effort: str | None = None  # a reasoning effort, for a model that takes one
+    # gpt-6-luna with reasoning off matched Claude Haiku 5.5 on everything measured (identical guard
+    # verdicts on 103 messages, 24 of 24 conversations right) at the same price, and puts the whole
+    # system on one vendor (docs/model-comparison.md, follow-up 2). Haiku is one setting away
+    # (SMALL_PROVIDER=anthropic, SMALL_MODEL=claude-haiku-5-5, SMALL_EFFORT unset).
+    small_provider: Literal["anthropic", "openai"] = "openai"
+    small_model: str = "gpt-6-luna"
+    small_effort: str | None = "none"  # a reasoning effort, for a model that takes one
     # Low effort was the fastest and cheapest setting with no loss of accuracy on the
     # conversations we measured (docs/tool-loop-evaluation.md).
     # gpt-6.2-sol takes no "none", so "low" is also as light as it runs.

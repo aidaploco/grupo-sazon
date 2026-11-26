@@ -17,7 +17,7 @@ candidate ─> turn.py ─> agent model (gpt-6.2-sol, tool loop) ─┐
                 │                                         ▼
                 │           typed values ─> validation ─> outcome rules ─> state machine
                 │                                         │
-                └─ small model (Haiku): consent judge, and a parallel read of every message
+                └─ small model (gpt-6-luna): consent judge, input guard, and a parallel read of every message
                                                           ▼
                                                       Postgres
 ```
@@ -34,12 +34,12 @@ Why it is built this way, with the numbers: [`docs/tool-loop-evaluation.md`](doc
 
 ## Quickstart
 
-Requires [uv](https://docs.astral.sh/uv/), Docker, an OpenAI API key (runs the conversation) and an Anthropic API key (the small model).
+Requires [uv](https://docs.astral.sh/uv/), Docker and an OpenAI API key. (An Anthropic key is only needed to run either model on Claude, or for the evaluation harness.)
 
 ```bash
 uv sync                                  # Python version is pinned in .python-version
 docker compose up -d db                  # Postgres on localhost:5434
-cp .env.example .env                     # then set OPENAI_API_KEY and ANTHROPIC_API_KEY
+cp .env.example .env                     # then set OPENAI_API_KEY
 uv run python -m sazon_screening.console # chat with the agent (use made-up details)
 # add --lang en for an English opening, --market mx for Mexico's wording
 ```
@@ -83,10 +83,10 @@ Set in `.env` (see `.env.example`). The defaults are what the evaluation chose.
 |---|---|---|
 | `DATABASE_URL` | none (required) | Postgres. `.env.example` uses `sazon_dev` (console, API run natively, evals). `docker compose up` sets its own `sazon_prod`, the only database the Docker web UI shows. The evals refuse `sazon_prod` |
 | `OPENAI_API_KEY` | none | Required while `AGENT_PROVIDER=openai` (the default) |
-| `ANTHROPIC_API_KEY` | none | Required: the small model is Anthropic's |
+| `ANTHROPIC_API_KEY` | none | Only to run a model on Claude (either seat), and for the evaluation harness |
 | `AGENT_PROVIDER` | `openai` | Which vendor runs the conversation: `openai` or `anthropic` |
 | `AGENT_MODEL` | `gpt-6.2-sol` | Runs the conversation. `claude-sonnet-5-5` (with `AGENT_PROVIDER=anthropic`) was the first choice and ties it on accuracy; see `docs/model-comparison.md` |
-| `SMALL_MODEL` | `claude-haiku-5-5` | Consent judge, the safety-net read and the input guard |
+| `SMALL_PROVIDER` / `SMALL_MODEL` / `SMALL_EFFORT` | `openai` / `gpt-6-luna` / `none` | The small model: consent judge, the safety-net read and the input guard. `anthropic` / `claude-haiku-5-5` (effort unset) matched it and is one setting away |
 | `AGENT_EFFORT` | `low` | Fastest and cheapest setting with no loss of accuracy in the measured runs |
 | `LOOP_DEADLINE_S` | `8` | Longest a candidate waits before a fixed line goes out |
 | `API_BASE_URL` | `http://127.0.0.1:8000` | Read by the web app (`frontend/`) at request time: where its `/api/*` calls go. Compose sets it to `http://api:8000` |

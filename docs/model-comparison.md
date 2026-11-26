@@ -243,3 +243,9 @@ The pre-registered figure is kept above because the rule was written against it;
 when the agent is Sol (the net rescued 1 answer in this run), so Luna's quality in those two jobs is
 barely tested; the guard is the job that was tested properly.
 
+**Decision (2026-11-26).** By the rule as written Luna did not replace Haiku, because of the one
+threshold above. The default was switched to Luna anyway, as a decision that departs from the rule,
+for these reasons: the failed figure is explained by a scoring artifact that was verified in the
+transcripts, everything else measured was equal or identical, and one vendor is simpler to run. The
+risk taken on: 24 conversations, and the consent judge and the safety net barely exercised. Haiku is
+one setting away (`SMALL_PROVIDER=anthropic`, `SMALL_MODEL=claude-haiku-5-5`, `SMALL_EFFORT` unset).
