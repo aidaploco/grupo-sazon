@@ -143,11 +143,37 @@ FAQ:
 {FAQ}"""
 
 
+def _pending_note(outcome: str | None) -> str:
+    """When a yes or no is waiting on the candidate, say so plainly.
+
+    Found by the model comparison: told only "pending question = city", every model read the
+    candidate's "yes, that's where I live" as the city question and saved the city again, instead
+    of settling the confirmation. Out-of-area candidates then repeated themselves until the
+    no-progress valve ended the conversation, in all four arms.
+    """
+    kind, _, value = (outcome or "").partition(":")
+    asked = {
+        "confirm_city": f"We asked the candidate whether they mean {value}.",
+        "out_of_area": (
+            f"We told the candidate we do not deliver in {value} and asked whether that is "
+            "where they live."
+        ),
+        "confirm_values": "We asked the candidate to confirm the readings we just repeated back.",
+    }.get(kind)
+    if asked is None:
+        return ""
+    return (
+        f"\nA confirmation is waiting on their yes or no. {asked} If their message answers it, "
+        "even with extra words or a remark, call resolve_confirmation with their answer. Do NOT "
+        "call save_answer again for that field."
+    )
+
+
 def volatile_prompt(plan: _Plan, fields: dict[Field, FieldValue], today: date) -> str:
     """What changes every turn: the date, where we are, and what is saved."""
     held = "\n".join(f"- {f.value}: {v.raw}" for f, v in fields.items()) or "(nothing yet)"
     return f"""Today is {today:%A %Y-%m-%d}.
-Where we are: pending question = {plan.pending_field or "(none)"}.
+Where we are: pending question = {plan.pending_field or "(none)"}.{_pending_note(plan.pending_outcome)}
 Answers saved so far:
 {held}"""
 
@@ -287,7 +313,32 @@ def _finalize(run: _Run) -> None:
         plan.confirm_items = _staged_items(run)
         return
     if plan.reply_id is None:
+        if _repeat_pending_confirmation(run):
+            return
         _ask_next(plan, run.fields)
+
+
+def _repeat_pending_confirmation(run: _Run) -> bool:
+    """A confirmation is still waiting and nothing settled it this turn: ask it again.
+
+    Asking the next missing field instead (the old behaviour) put the city question back in front
+    of a candidate who had just answered the confirmation, and they repeated themselves.
+    """
+    plan = run.plan
+    kind, _, value = (plan.pending_outcome or "").partition(":")
+    if kind == "confirm_city":
+        plan.reply_id, plan.reply_vars = "confirm_city", {"city": value}
+    elif kind == "out_of_area":
+        plan.reply_id, plan.reply_vars = "confirm_out_of_area", {"city": value}
+    elif kind == "confirm_values":
+        items = [(Field(f), v, said) for f, v, said in json.loads(value)]
+        run.staged = items
+        plan.confirm_items = _staged_items(run)
+        run.staged = []
+        plan.reply_id = "confirm_values"
+    else:
+        return False
+    return True
 
 
 def _describe(run: _Run, outcome: Outcome | None = None) -> str:
