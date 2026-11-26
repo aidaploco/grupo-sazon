@@ -7,6 +7,12 @@ it does not know which vendor it is talking to: one shared deadline with no hidd
 calls answered through the same `execute`, an early stop when the message is fixed text, and
 anything unusable raised as `LLMError` so the turn falls back to a fixed line.
 
+Caching: on GPT-6.2 models the top-level `instructions` are appended after `input`, beyond every
+cache breakpoint, and are billed at the full input rate on every request. So the stable prompt
+goes in a developer message at the start of `input` (part of the cached prefix) and only what
+changes each turn goes in `instructions`. The first model comparison ran with everything in
+`instructions` and saw no cache reads at all on gpt-6.2-sol.
+
 Checked against the docs and a live probe on 2026-11-25: the Responses API takes function tools and
 a strict JSON-schema final answer in the same request; `gpt-6.2-sol` rejects reasoning effort
 `none`, while `gpt-6-luna` and `gpt-6.1-terra` accept it.
@@ -92,12 +98,17 @@ class OpenAILoop:
         stats: LoopStats | None = None,
         should_stop: Callable[[], bool] | None = None,
     ) -> tuple[LoopReply, LoopStats]:
-        wire: list[Any] = [
+        chat: list[Any] = [
             {"role": "user" if m.role == "candidate" else "assistant", "content": m.text}
             for m in messages
         ]
-        if not wire or wire[0]["role"] != "user":
-            wire.insert(0, {"role": "user", "content": "(el candidato abre el chat)"})
+        if not chat or chat[0]["role"] != "user":
+            chat.insert(0, {"role": "user", "content": "(el candidato abre el chat)"})
+        # The stable prompt leads the input, so it is part of the cached prefix.
+        wire: list[Any] = [
+            {"role": "developer", "content": [{"type": "input_text", "text": system}]},
+            *chat,
+        ]
         tool_defs: list[Any] = [
             {
                 "type": "function",
@@ -108,9 +119,9 @@ class OpenAILoop:
             }
             for t in tools
         ]
-        # The stable part first, so OpenAI's automatic prefix caching can reuse it.
-        instructions = f"{system}\n\n{volatile}" if volatile else system
         options: dict[str, Any] = {"text": _REPLY_FORMAT, "max_output_tokens": _MAX_OUTPUT_TOKENS}
+        if volatile:  # what changes every turn: after the cache, so it never breaks it
+            options["instructions"] = volatile
         if self._effort:
             options["reasoning"] = {"effort": self._effort}
         stats = stats if stats is not None else LoopStats()
@@ -127,7 +138,6 @@ class OpenAILoop:
             try:
                 response = client.responses.create(
                     model=self._model,
-                    instructions=instructions,
                     tools=tool_defs,
                     input=wire,
                     **options,

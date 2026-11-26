@@ -165,7 +165,8 @@ def test_a_tool_round_runs_the_calls_and_records_them(vendor):
 def test_the_conversation_always_opens_with_the_applicant(vendor):
     adapter, client = _loop(vendor, [vendor.final(REPLY)])
     run(adapter, messages=[HistoryItem(role="agent", text="Hola")])
-    first = (client.requests[0].get("messages") or client.requests[0]["input"])[0]
+    sent = client.requests[0].get("messages") or client.requests[0]["input"]
+    first = next(m for m in sent if m["role"] != "developer")  # a developer prompt may lead
     assert first["role"] == "user"
 
 
@@ -245,9 +246,14 @@ def test_the_openai_request_asks_for_strict_tools_a_strict_answer_and_the_chosen
     run(adapter, system="STABLE", volatile="VOLATILE")
     request = client.requests[0]
     assert request["model"] == "gpt-6.2-sol" and request["reasoning"] == {"effort": "low"}
-    assert request["instructions"].startswith("STABLE") and request["instructions"].endswith(
-        "VOLATILE"
-    )
+    # Caching: the stable prompt leads `input` (cacheable); `instructions` holds only the part that
+    # changes each turn, because on GPT-6.2 models `instructions` sit after the cache and are always
+    # billed in full.
+    assert request["input"][0] == {
+        "role": "developer",
+        "content": [{"type": "input_text", "text": "STABLE"}],
+    }
+    assert request["instructions"] == "VOLATILE"
     assert request["tools"][0]["type"] == "function" and request["tools"][0]["strict"] is True
     assert (
         request["text"]["format"]["type"] == "json_schema" and request["text"]["format"]["strict"]
@@ -259,3 +265,18 @@ def test_openai_with_no_effort_sends_none_so_the_model_default_applies():
     client = Stub("create", [v.final(REPLY)])
     run(OpenAILoop("k", "m", client=client))  # type: ignore[arg-type]
     assert "reasoning" not in client.requests[0]
+
+
+def test_openai_sends_no_instructions_at_all_when_nothing_changes_between_turns():
+    v = _openai()
+    client = Stub("create", [v.final(REPLY)])
+    run(OpenAILoop("k", "m", client=client))  # type: ignore[arg-type]
+    assert "instructions" not in client.requests[0]
+
+
+def test_the_stable_prompt_is_the_same_first_message_on_every_round_so_it_can_be_cached():
+    v = _openai()
+    client = Stub("create", [v.tool_round([("save_answer", {})]), v.final(REPLY)])
+    run(OpenAILoop("k", "m", client=client), system="STABLE", volatile="V")  # type: ignore[arg-type]
+    first = [r["input"][0] for r in client.requests]
+    assert first[0] == first[1] and first[0]["role"] == "developer"
