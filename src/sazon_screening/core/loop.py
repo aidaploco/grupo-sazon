@@ -31,7 +31,7 @@ from sazon_screening.core.models import (
 )
 from sazon_screening.core.outcomes import Outcome
 from sazon_screening.core.persona import FAQ, VOICE
-from sazon_screening.core.ports import LoopReply, LoopStats, ToolSpec
+from sazon_screening.core.ports import GuardLabel, InputGuard, LoopReply, LoopStats, ToolSpec
 from sazon_screening.core.prompts import FIELD_HELP
 from sazon_screening.core.states import Reason, State
 from sazon_screening.core.turn import (
@@ -543,7 +543,20 @@ def _flag(run: _Run, args: dict[str, Any]) -> str:
 # --- the turn --------------------------------------------------------------
 
 
-def _track_progress(run: _Run, record: ConversationRecord, rescued: list[str]) -> None:
+def _count_stalled(plan: _Plan, record: ConversationRecord) -> None:
+    """One more message that moved nothing; after NO_PROGRESS_MAX in a row, hand over."""
+    count = record.reask_counts.get("no_progress", 0) + 1
+    plan.reasks["no_progress"] = count
+    if count >= NO_PROGRESS_MAX:
+        plan.new_state, plan.reason = State.NEEDS_REVIEW, Reason.NO_PROGRESS
+        plan.reply_id, plan.reply_text, plan.reply_vars = "close_needs_review", None, {}
+        plan.pending_field = plan.pending_outcome = None
+        plan.notes.append(f"No usable answer in {count} messages in a row")
+
+
+def _track_progress(
+    run: _Run, record: ConversationRecord, rescued: list[str], *, failed: bool
+) -> None:
     """Count messages that moved nothing, and hand over after NO_PROGRESS_MAX in a row."""
     plan = run.plan
 
@@ -563,13 +576,48 @@ def _track_progress(run: _Run, record: ConversationRecord, rescued: list[str]) -
     if plan.new_state is not None or moved:
         plan.reasks.pop("no_progress", None)
         return
-    count = record.reask_counts.get("no_progress", 0) + 1
-    plan.reasks["no_progress"] = count
-    if count >= NO_PROGRESS_MAX:
-        plan.new_state, plan.reason = State.NEEDS_REVIEW, Reason.NO_PROGRESS
-        plan.reply_id, plan.reply_text, plan.reply_vars = "close_needs_review", None, {}
-        plan.pending_field = plan.pending_outcome = None
-        plan.notes.append(f"No usable answer in {count} messages in a row")
+    if failed:
+        # The model call failed (a timeout, an outage): that is not the candidate's doing, and a
+        # terminal state must never follow from our own failures. Neither counted nor reset.
+        return
+    _count_stalled(plan, record)
+
+
+@dataclass
+class _Guarded:
+    label: GuardLabel | None  # None: no verdict (no guard, an error, or too slow)
+    error: str | None
+    seconds: float
+
+
+def _screen(guard: InputGuard, question: str, message: str) -> _Guarded:
+    started = time.monotonic()
+    try:
+        label = guard.screen(question, message)
+    except Exception as exc:  # noqa: BLE001 - the guard is a second line of defence, never a blocker
+        return _Guarded(None, f"{type(exc).__name__}", time.monotonic() - started)
+    return _Guarded(label, None, time.monotonic() - started)
+
+
+def _drop_turn(run: _Run, record: ConversationRecord, label: GuardLabel) -> None:
+    """The input guard flagged this message: nothing in it is kept.
+
+    Whatever the model did with it (saves, a confirmation, a reply) is discarded, the question
+    stays where it was, the conversation is flagged for a person, and a fixed redirect goes out.
+    Dropping the whole turn is the simple rule to explain: a message that tried to steer the
+    assistant is not a source of answers, and the candidate can simply send them again.
+    """
+    plan = run.plan
+    plan.writes.clear()
+    plan.new_state = plan.reason = None
+    plan.pending_field, plan.pending_outcome = record.pending_field, record.pending_outcome
+    plan.reasks, plan.notes = dict(record.reask_counts), list(record.notes)
+    plan.reply_text, plan.reply_vars = None, {}
+    plan.readback_fields = plan.confirm_items = None
+    plan.reply_id = f"redirect_{label}"
+    plan.flagged = True
+    run.resolved, run.staged, run.readback_counted = False, [], False
+    run.saved.clear()
 
 
 def run_loop_turn(
@@ -609,9 +657,14 @@ def run_loop_turn(
     started = time.monotonic()
     pool: ThreadPoolExecutor | None = None
     reading = None
-    if options.rescue:
-        pool = ThreadPoolExecutor(max_workers=1)
+    guarded = None
+    if options.rescue or deps.guard is not None:
+        pool = ThreadPoolExecutor(max_workers=2)
+    if pool is not None and options.rescue:
         reading = pool.submit(_Reader(deps, record, inbound, text).get)
+    if pool is not None and deps.guard is not None:
+        question = next((m.text for m in reversed(history) if m.role == "agent"), "")
+        guarded = pool.submit(_screen, deps.guard, question, text)
 
     stats = LoopStats()
     reply: LoopReply | None = None
@@ -654,7 +707,6 @@ def run_loop_turn(
             update = reading.result(timeout=max(left, 0.2))
         except Exception:  # noqa: BLE001 - the net is best effort
             update = None
-        pool.shutdown(wait=False)
         if update is not None:
             plan.net_language = update.language
         if update is not None and plan.new_state is None and not plan.pending_outcome:
@@ -668,7 +720,32 @@ def run_loop_turn(
             if rescued:  # the next question has moved on: recompute it
                 _reset_reply(plan)
                 _finalize(run)
-    _track_progress(run, record, rescued)
+    dropped = False
+    if guarded is not None:
+        left = (
+            10.0
+            if options.deadline_s is None
+            else options.deadline_s - (time.monotonic() - started)
+        )
+        try:
+            verdict = guarded.result(timeout=max(left, 0.2))
+        except Exception:  # noqa: BLE001 - too slow: carry on without a verdict
+            verdict = _Guarded(None, "timeout", options.deadline_s or 10.0)
+        dropped = verdict.label in ("injection", "abuse")
+        plan.stats["guard"] = {
+            "label": verdict.label,
+            "error": verdict.error,
+            "seconds": round(verdict.seconds, 2),
+            "action": "dropped" if dropped else "none",
+        }
+        if dropped and verdict.label is not None:
+            rescued = []
+            _drop_turn(run, record, verdict.label)
+    if pool is not None:
+        pool.shutdown(wait=False)
+    _track_progress(
+        run, record, rescued, failed=(failure is not None or reply is None) and not dropped
+    )
     plan.stats["rescued"] = rescued
     plan.stats.update(
         mode="loop",
@@ -687,8 +764,11 @@ def run_loop_turn(
         plan.new_state is not None
         or (plan.pending_outcome or "").startswith("out_of_area:")
         or plan.reply_id in ("already_closed", "readback")
+        or (plan.reply_id or "").startswith("redirect_")
     )
-    if failure:
+    if dropped:
+        source = f"canonical:guard:{plan.stats['guard']['label']}"
+    elif failure:
         source = f"canonical:error:{failure}"
     elif reply is None:
         source = "canonical:no_reply"

@@ -52,6 +52,7 @@ def build_agent(
         llm=small,
         clock=clock or SystemClock(),
         tool_llm=agent,
+        guard=small,  # the same small model: one cheap verdict per message, beside the loop
         loop_options=LoopOptions(
             cache_friendly=True,
             deadline_s=settings.loop_deadline_s,

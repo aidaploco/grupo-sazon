@@ -47,6 +47,7 @@ select = ["E", "F", "I", "B", "UP", "SIM"]
 "src/sazon_screening/core/loop.py" = ["E501"]
 "src/sazon_screening/core/compose.py" = ["E501"]
 "src/sazon_screening/core/persona.py" = ["E501"]
+"src/sazon_screening/adapters/llm.py" = ["E501"]
 "tests/**" = ["E501"]
 "evals/**" = ["E501"]
 

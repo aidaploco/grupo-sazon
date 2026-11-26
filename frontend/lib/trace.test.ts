@@ -146,3 +146,45 @@ describe('describeTurn', () => {
     expect(view.steps[0]?.id).toBe('plain')
   })
 })
+
+describe('the input guard in the trace', () => {
+  const guarded = (guard: Record<string, unknown> | undefined, source = 'model', extra: Record<string, unknown> = {}) =>
+    turn({}, { guard, reply_source: source, ...extra })
+
+  it('says a dropped turn was dropped, and shows no saved answers', () => {
+    const view = describeTurn(guarded({ label: 'injection', error: null, action: 'dropped' }, 'canonical:guard:injection'))
+    expect(view.dropped).toBe(true)
+    expect(view.saved).toEqual([])
+    expect(view.steps.find((s) => s.id === 'guard')).toMatchObject({ tone: 'blocked' })
+    expect(view.steps.find((s) => s.id === 'guard')?.detail).toContain('Nothing from this message was saved')
+    expect(view.reply.blocked).toBe(true)
+    expect(view.reply.why).toContain('steer the assistant')
+  })
+
+  it('says abuse in words of its own', () => {
+    expect(describeSource('canonical:guard:abuse', null).why).toContain('abusive')
+  })
+
+  it.each([
+    [{ label: 'ok', error: null, action: 'none' }, 'ok', 'Nothing unusual.'],
+    [{ label: 'off_topic', error: null, action: 'none' }, 'info', 'Off-topic'],
+    [{ label: null, error: 'timeout', action: 'none' }, 'muted', 'too slow'],
+    [{ label: null, error: 'RuntimeError', action: 'none' }, 'muted', 'it failed'],
+  ])('shows a guard that did not act: %j', (guard, tone, words) => {
+    const step = describeTurn(guarded(guard)).steps.find((s) => s.id === 'guard')
+    expect(step?.tone).toBe(tone)
+    expect(step?.detail).toContain(words)
+  })
+
+  it('shows no guard step when there was no guard', () => {
+    const view = describeTurn(guarded(undefined))
+    expect(view.steps.some((s) => s.id === 'guard')).toBe(false)
+    expect(view.dropped).toBe(false)
+  })
+
+  it('explains the length cap', () => {
+    const view = describeTurn(turn({ reply_id: 'message_too_long', writes: [] }, { mode: 'too_long', reply_source: undefined, tool_calls: [] }))
+    expect(view.steps[0]).toMatchObject({ id: 'cap', tone: 'blocked' })
+    expect(view.reply.why).toContain('2000 characters')
+  })
+})

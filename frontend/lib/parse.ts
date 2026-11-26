@@ -113,6 +113,12 @@ const pair = (v: unknown): [string | null, string | null] => {
   return [strOrNull(a), strOrNull(b)]
 }
 
+function guardRecord(v: unknown): Turn['guard'] {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return null
+  const g = v as Rec
+  return { label: strOrNull(g.label), error: strOrNull(g.error), action: str(g.action, 'none') }
+}
+
 export function parseTurn(v: unknown): Turn {
   const t = rec(v)
   const stats = rec(t.stats)
@@ -140,6 +146,7 @@ export function parseTurn(v: unknown): Turn {
     rescued: arr(stats.rescued).map((r) => str(r)),
     replySource: strOrNull(stats.reply_source),
     draft: strOrNull(stats.draft),
+    guard: guardRecord(stats.guard),
   }
 }
 

@@ -62,7 +62,9 @@ export default function TurnCard({ turn, defaultOpen }: { turn: Turn; defaultOpe
 
           {view.calls.length > 0 && (
             <div>
-              <h4 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted">What the model asked, and what code did</h4>
+              <h4 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted">
+                {view.dropped ? 'What the model did (discarded: the input guard dropped this turn)' : 'What the model asked, and what code did'}
+              </h4>
               <ul className="space-y-1.5">
                 {view.calls.map((call, i) => (
                   <li key={i} className="rounded-lg bg-soft/60 px-3 py-2 text-[13px]">

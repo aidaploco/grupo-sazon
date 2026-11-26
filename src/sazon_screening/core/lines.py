@@ -72,6 +72,11 @@ _ES: dict[str, str] = {
     "close_needs_review": "Gracias. Una persona del equipo revisará tu caso y te contactará.",
     "already_closed": "Tu solicitud ya está con el equipo. Si necesitan algo más, un reclutador te escribirá.",
     "fallback": "Perdona, tuve un problema. ¿Puedes repetir tu último mensaje?",
+    # Input guard: sent instead of the model's reply when a message tries to steer the assistant
+    # or is abusive. Fixed, so nothing a hostile message says can shape the answer.
+    "redirect_injection": "Solo puedo ayudarte con tu solicitud de repartidor. Volvamos a mi última pregunta, por favor.",
+    "redirect_abuse": "Quiero ayudarte con tu solicitud, pero necesito que nos tratemos con respeto. ¿Seguimos con mi última pregunta?",
+    "message_too_long": "Tu mensaje es demasiado largo para leerlo. ¿Puedes enviarlo más corto?",
 }
 
 _EN: dict[str, str] = {
@@ -128,6 +133,9 @@ _EN: dict[str, str] = {
     "close_needs_review": "Thanks. Someone on the team will review your case and contact you.",
     "already_closed": "Your application is already with the team. If they need anything else, a recruiter will message you.",
     "fallback": "Sorry, I had a problem. Could you repeat your last message?",
+    "redirect_injection": "I can only help with your delivery driver application. Let's get back to my last question, please.",
+    "redirect_abuse": "I want to help with your application, but I need us to keep things respectful. Shall we go back to my last question?",
+    "message_too_long": "Your message is too long for me to read. Could you send it shorter?",
     # Silence (sent by the sweeper, M5; the words are settled here).
     "nudge_1": "Hi, it's Grupo Sazón's assistant. Your driver application is still open. Want to carry on whenever you can?",
     "nudge_2": "Last reminder: if you're still interested in delivering for Grupo Sazón, reply whenever suits you and we'll pick up where we left off.",
@@ -154,6 +162,7 @@ _VOCAB: dict[tuple[Lang, Market], tuple[tuple[str, str], ...]] = {
         ("carnet", "licencia"),
         ("de coche", "de auto"),
         ("Madrid o Valencia", "Guadalajara o Monterrey"),
+        ("cuando lo tengas", "cuando la tengas"),  # follows "licencia", which is feminine
     ),
     ("en", "mx"): (
         ("licence", "license"),

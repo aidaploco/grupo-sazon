@@ -26,13 +26,20 @@ class LoopChat:
         market="es",
         consent="sí",
         judge: list | None = None,
+        guard=None,
     ) -> None:
         self.store = store
         self.llm = ScriptedLLM()
         self.loop = ScriptedToolLoop()
         self.llm.yes_no.extend(judge or [])  # verdicts for replies code cannot read itself
+        self.guard = guard
         self.deps = Deps(
-            store, self.llm, FakeClock(), tool_llm=self.loop, loop_options=options or LoopOptions()
+            store,
+            self.llm,
+            FakeClock(),
+            tool_llm=self.loop,
+            guard=guard,
+            loop_options=options or LoopOptions(),
         )
         self.id = store.create_conversation(channel="console", market=market, language=language).id
         self.opening = begin(self.deps, self.id).reply

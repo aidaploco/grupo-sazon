@@ -21,10 +21,10 @@ from sazon_screening.adapters.store_pg import PgStore
 from sazon_screening.core.models import ConversationRecord, MessageRecord
 from sazon_screening.core.states import TERMINAL, State
 from sazon_screening.core.summary import build_summary
-from sazon_screening.core.turn import Deps, begin, handle_turn
+from sazon_screening.core.turn import MAX_INPUT_CHARS, Deps, begin, handle_turn
 
 CHANNEL = "web"
-MAX_MESSAGE_CHARS = 2000  # a length cap in code; the model-based guardrail is M4
+MAX_MESSAGE_CHARS = MAX_INPUT_CHARS  # refused here first; the core caps it too
 _CLIENT_ID = re.compile(r"^[A-Za-z0-9-]{8,64}$")
 _STATES = [s.value for s in State]
 
