@@ -56,7 +56,10 @@ ARM_SPECS: dict[str, tuple[str, str, str]] = {
     "sol": ("openai", GPT_SOL, "low"),
     "terra": ("openai", GPT_TERRA, "none"),
     "luna": ("openai", GPT_LUNA, "none"),
+    "sol_luna": ("openai", GPT_SOL, "low"),  # the agent as "sol"; Luna as the small model
 }
+# Arms that change the small model (consent judge, safety net, input guard) too.
+SMALL_SWAPS: dict[str, tuple[str, str, str]] = {"sol_luna": ("openai", GPT_LUNA, "none")}
 ARMS = tuple(ARM_SPECS)
 DEFAULT_ARMS = ["sonnet", "sol", "haiku", "luna"]
 
@@ -76,6 +79,7 @@ class Budget:
 
 def make_arm(arm: str, store: PgStore, settings: Settings) -> Agent:
     provider, model, effort = ARM_SPECS[arm]
+    small = SMALL_SWAPS.get(arm)
     return build_agent(
         settings,
         store,
@@ -83,6 +87,9 @@ def make_arm(arm: str, store: PgStore, settings: Settings) -> Agent:
         agent_model=model,
         agent_provider=provider,
         agent_effort=effort,
+        small_provider=small[0] if small else None,
+        small_model=small[1] if small else None,
+        small_effort=small[2] if small else None,
     )
 
 

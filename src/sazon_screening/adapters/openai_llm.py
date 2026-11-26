@@ -1,11 +1,12 @@
 """The second vendor, for the model comparison: OpenAI's Responses API as the agent's tool loop.
 
-It implements only `ToolLoop.run_tools`. The small model (the consent judge, the safety net, the
-input guard) stays on Anthropic in every arm, so a comparison changes one thing: the model that
-runs the conversation. The loop keeps the same rules as the Anthropic one, because the code around
-it does not know which vendor it is talking to: one shared deadline with no hidden retries, tool
-calls answered through the same `execute`, an early stop when the message is fixed text, and
-anything unusable raised as `LLMError` so the turn falls back to a fixed line.
+`OpenAILoop` is the agent's tool loop (`ToolLoop.run_tools`). `OpenAISmall` does the small model's
+three jobs (the consent judge, the safety-net read, the input guard) with the same prompts as the
+Anthropic version, so either vendor can fill that seat. The loop keeps the same rules as the
+Anthropic one, because the code around it does not know which vendor it is talking to: one shared
+deadline with no hidden retries, tool calls answered through the same `execute`, an early stop when
+the message is fixed text, and anything unusable raised as `LLMError` so the turn falls back to a
+fixed line.
 
 Caching: on GPT-6.2 models the top-level `instructions` are appended after `input`, beyond every
 cache breakpoint, and are billed at the full input rate on every request. So the stable prompt
@@ -24,10 +25,18 @@ from collections.abc import Callable
 from typing import Any
 
 import openai
+from pydantic import BaseModel
 
-from sazon_screening.adapters.llm import LLMError
-from sazon_screening.core.models import HistoryItem
-from sazon_screening.core.ports import LoopReply, LoopStats, ToolSpec
+from sazon_screening.adapters.llm import (
+    _GUARD_SYSTEM,  # pyright: ignore[reportPrivateUsage]
+    _JUDGE_SYSTEM,  # pyright: ignore[reportPrivateUsage]
+    LLMError,
+    _Screen,  # pyright: ignore[reportPrivateUsage]
+    _Verdict,  # pyright: ignore[reportPrivateUsage]
+)
+from sazon_screening.core.models import CandidateContext, HistoryItem, TurnUpdate
+from sazon_screening.core.ports import GuardLabel, LoopReply, LoopStats, ToolSpec, YesNo
+from sazon_screening.core.prompts import extraction_system_prompt
 
 _REPLY_FORMAT: dict[str, Any] = {
     "format": {
@@ -184,3 +193,78 @@ class OpenAILoop:
                 return LoopReply(reply="", asks_field=None, language="es"), stats
         stats.seconds = time.monotonic() - started
         raise LLMError("the model did not finish within the allowed rounds")
+
+
+_SMALL_MAX_OUTPUT_TOKENS = 1500  # the verdict is short, but reasoning (when on) counts too
+
+
+class OpenAISmall:
+    """The small model's three jobs on OpenAI: read a message (`extract`), judge a yes or no
+    (`judge_yes_no`), and screen for injection and abuse (`screen`). Same prompts, same schemas,
+    same failure rules as the Anthropic adapter: anything unusable raises `LLMError`."""
+
+    def __init__(
+        self,
+        api_key: str,
+        model: str,
+        *,
+        client: openai.OpenAI | None = None,
+        timeout: float = 30.0,
+        effort: str | None = None,
+    ):
+        self._model = model
+        self._effort = effort
+        self.usage = {
+            "calls": 0,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cache_read_tokens": 0,
+            "cache_write_tokens": 0,
+            "timeouts": 0,
+        }
+        self._client = client or openai.OpenAI(api_key=api_key, timeout=timeout, max_retries=2)
+
+    def _parse[T: BaseModel](self, system: str, user: str, expected: type[T]) -> T:
+        options: dict[str, Any] = {}
+        if self._effort:
+            options["reasoning"] = {"effort": self._effort}
+        response = self._client.responses.parse(
+            model=self._model,
+            instructions=system,
+            input=[{"role": "user", "content": user}],
+            text_format=expected,
+            max_output_tokens=_SMALL_MAX_OUTPUT_TOKENS,
+            **options,
+        )
+        usage = response.usage
+        if usage is not None:
+            cached = getattr(usage.input_tokens_details, "cached_tokens", 0) or 0
+            written = getattr(usage.input_tokens_details, "cache_write_tokens", 0) or 0
+            self.usage["calls"] += 1
+            self.usage["input_tokens"] += usage.input_tokens - cached - written
+            self.usage["output_tokens"] += usage.output_tokens
+            self.usage["cache_read_tokens"] += cached
+            self.usage["cache_write_tokens"] += written
+        if response.status == "incomplete":
+            raise LLMError("the reply was cut off")
+        if any(
+            part.type == "refusal"
+            for item in response.output
+            if item.type == "message"
+            for part in item.content
+        ):
+            raise LLMError("the model declined to answer")
+        parsed = response.output_parsed
+        if not isinstance(parsed, expected):
+            raise LLMError("the reply did not match the schema")
+        return parsed
+
+    def extract(self, context: CandidateContext, message: str) -> TurnUpdate:
+        return self._parse(extraction_system_prompt(context), message, TurnUpdate)
+
+    def judge_yes_no(self, text: str) -> YesNo:
+        return self._parse(_JUDGE_SYSTEM, text, _Verdict).answer
+
+    def screen(self, question: str, message: str) -> GuardLabel:
+        user = f"Assistant's last question: {question}\n\nApplicant's message: {message}"
+        return self._parse(_GUARD_SYSTEM, user, _Screen).label

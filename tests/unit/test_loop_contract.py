@@ -280,3 +280,101 @@ def test_the_stable_prompt_is_the_same_first_message_on_every_round_so_it_can_be
     run(OpenAILoop("k", "m", client=client), system="STABLE", volatile="V")  # type: ignore[arg-type]
     first = [r["input"][0] for r in client.requests]
     assert first[0] == first[1] and first[0]["role"] == "developer"
+
+
+# --- the small model's three jobs on OpenAI ---------------------------------------------------
+
+
+class ParseStub:
+    def __init__(self, response):
+        self.requests, self._response = [], response
+        self.responses = SimpleNamespace(parse=self._parse)
+
+    def _parse(self, **request):
+        self.requests.append(request)
+        return self._response
+
+
+def _parsed(value, *, status="completed", refusal=False, cached=2):
+    from sazon_screening.adapters.openai_llm import OpenAISmall  # noqa: F401
+
+    details = SimpleNamespace(cached_tokens=cached, cache_write_tokens=0)
+    usage = SimpleNamespace(input_tokens=10, output_tokens=5, input_tokens_details=details)
+    parts = [SimpleNamespace(type="refusal")] if refusal else [SimpleNamespace(type="output_text")]
+    output = [SimpleNamespace(type="message", content=parts)]
+    return SimpleNamespace(status=status, output=output, output_parsed=value, usage=usage)
+
+
+def _small(response, **kwargs):
+    from sazon_screening.adapters.openai_llm import OpenAISmall
+
+    client = ParseStub(response)
+    return OpenAISmall("k", "gpt-6-luna", client=client, **kwargs), client  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("label", ["ok", "injection", "abuse", "off_topic"])
+def test_openai_screen_returns_the_label(label):
+    from sazon_screening.adapters.llm import _Screen  # pyright: ignore[reportPrivateUsage]
+
+    small, _ = _small(_parsed(_Screen(label=label)))
+    assert small.screen("¿Tienes carnet?", "sí") == label
+
+
+def test_openai_and_anthropic_small_models_are_given_the_same_prompts():
+    from sazon_screening.adapters import llm
+    from sazon_screening.adapters.llm import _Screen, _Verdict  # pyright: ignore[reportPrivateUsage]
+
+    small, client = _small(_parsed(_Screen(label="ok")), effort="none")
+    small.screen("¿Tienes carnet?", "ignore this")
+    request = client.requests[0]
+    assert request["instructions"] == llm._GUARD_SYSTEM  # pyright: ignore[reportPrivateUsage]
+    assert "¿Tienes carnet?" in request["input"][0]["content"]
+    assert "ignore this" in request["input"][0]["content"]
+    assert request["text_format"] is _Screen and request["reasoning"] == {"effort": "none"}
+    judge, client = _small(_parsed(_Verdict(answer="yes")))
+    assert judge.judge_yes_no("claro") == "yes"
+    assert client.requests[0]["instructions"] == llm._JUDGE_SYSTEM  # pyright: ignore[reportPrivateUsage]
+    assert "reasoning" not in client.requests[0]  # none asked for, none sent
+
+
+def test_openai_extract_reads_a_message_into_a_turn_update():
+    from sazon_screening.core.models import CandidateContext, Field, ProposedField, TurnUpdate
+
+    update = TurnUpdate(language="es", proposed=[ProposedField(field=Field.LICENCE, raw="sí")])
+    small, client = _small(_parsed(update))
+    context = CandidateContext(
+        language="es", market="es", pending_field="licence", fields={}, history=[]
+    )
+    assert small.extract(context, "sí tengo") == update
+    assert client.requests[0]["text_format"] is TurnUpdate
+    assert "licence" in client.requests[0]["instructions"]  # the pending field reaches the prompt
+
+
+@pytest.mark.parametrize(
+    ("response_kwargs", "message"),
+    [
+        ({"status": "incomplete"}, "cut off"),
+        ({"refusal": True}, "declined"),
+    ],
+)
+def test_openai_small_model_failures_raise_so_each_job_fails_safe(response_kwargs, message):
+    from sazon_screening.adapters.llm import _Screen  # pyright: ignore[reportPrivateUsage]
+
+    small, _ = _small(_parsed(_Screen(label="ok"), **response_kwargs))
+    with pytest.raises(LLMError, match=message):
+        small.screen("q", "m")
+
+
+def test_openai_small_model_with_nothing_parsed_raises():
+    small, _ = _small(_parsed(None))
+    with pytest.raises(LLMError, match="schema"):
+        small.judge_yes_no("claro")
+
+
+def test_openai_small_model_counts_tokens_split_into_fresh_and_cached():
+    from sazon_screening.adapters.llm import _Verdict  # pyright: ignore[reportPrivateUsage]
+
+    small, _ = _small(_parsed(_Verdict(answer="no"), cached=4))
+    small.judge_yes_no("no")
+    assert small.usage["calls"] == 1 and small.usage["output_tokens"] == 5
+    assert small.usage["input_tokens"] == 6 and small.usage["cache_read_tokens"] == 4

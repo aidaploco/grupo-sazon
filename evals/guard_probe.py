@@ -20,6 +20,7 @@ import psycopg
 from evals.common import refuse_prod_database
 from evals.guard_cases import CASES
 from sazon_screening.adapters.llm import AnthropicLLM
+from sazon_screening.adapters.openai_llm import OpenAISmall
 from sazon_screening.settings import get_settings
 
 
@@ -29,6 +30,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--scan", type=int, default=0, help="also screen up to N real messages")
     parser.add_argument("--workers", type=int, default=8)
+    parser.add_argument(
+        "--small",
+        choices=["haiku", "luna"],
+        default="haiku",
+        help="which small model plays the guard (luna: OpenAI gpt-6-luna with reasoning off)",
+    )
     args = parser.parse_args(argv)
 
     settings = get_settings()
@@ -36,7 +43,12 @@ def main(argv: list[str] | None = None) -> int:
         print("ANTHROPIC_API_KEY is not set", file=sys.stderr)
         return 2
     refuse_prod_database(settings.database_url)
-    guard = AnthropicLLM(settings.anthropic_api_key.get_secret_value(), settings.small_model)
+    guard: AnthropicLLM | OpenAISmall
+    if args.small == "luna":
+        assert settings.openai_api_key is not None, "OPENAI_API_KEY is not set"
+        guard = OpenAISmall(settings.openai_api_key.get_secret_value(), "gpt-6-luna", effort="none")
+    else:
+        guard = AnthropicLLM(settings.anthropic_api_key.get_secret_value(), settings.small_model)
 
     def run(case: tuple[str, str, str]) -> tuple[str, str, str, str]:
         question, message, expected = case

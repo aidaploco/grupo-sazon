@@ -3,7 +3,7 @@
 import pytest
 
 from sazon_screening.adapters.llm import AnthropicLLM
-from sazon_screening.adapters.openai_llm import OpenAILoop
+from sazon_screening.adapters.openai_llm import OpenAILoop, OpenAISmall
 from sazon_screening.settings import Settings, missing_keys
 from sazon_screening.wiring import build_agent
 
@@ -93,3 +93,37 @@ def test_missing_keys_names_exactly_what_this_configuration_needs():
     assert missing_keys(_settings(anthropic_api_key=None, agent_provider="anthropic")) == [
         "ANTHROPIC_API_KEY"
     ]
+
+
+def test_the_small_model_can_be_openais_and_then_does_all_three_jobs():
+    settings = _settings(
+        anthropic_api_key=None,
+        small_provider="openai",
+        small_model="gpt-6-luna",
+        small_effort="none",
+    )
+    agent = build_agent(settings, store=object())  # type: ignore[arg-type]
+    small = agent.adapters[1][1]
+    assert isinstance(small, OpenAISmall) and agent.adapters[1][0] == "gpt-6-luna"
+    assert agent.deps.llm is small and agent.deps.guard is small
+    assert small._effort == "none"  # pyright: ignore[reportPrivateUsage]
+
+
+def test_one_openai_key_is_enough_when_openai_fills_both_seats():
+    both = _settings(anthropic_api_key=None, small_provider="openai", small_model="gpt-6-luna")
+    assert missing_keys(both) == []
+    assert missing_keys(_settings(anthropic_api_key=None)) == [
+        "ANTHROPIC_API_KEY"
+    ]  # Haiku needs it
+
+
+def test_a_comparison_run_can_swap_only_the_small_model():
+    agent = build_agent(
+        _settings(),
+        store=object(),  # type: ignore[arg-type]
+        small_provider="openai",
+        small_model="gpt-6-luna",
+        small_effort="none",
+    )
+    assert [m for m, _ in agent.adapters] == ["gpt-6.2-sol", "gpt-6-luna"]
+    assert isinstance(agent.adapters[0][1], OpenAILoop)  # the agent is untouched

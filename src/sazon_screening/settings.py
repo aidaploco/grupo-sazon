@@ -24,7 +24,10 @@ class Settings(BaseSettings):
     # Pinned on purpose: a model id that moves under us changes behaviour silently. The ids were
     # verified against each vendor's model list (Claude 2026-11-24, OpenAI 2026-11-25).
     agent_model: str = "gpt-6.2-sol"  # runs the conversation (the tool loop)
-    small_model: str = "claude-haiku-5-5"  # consent judge and the safety-net read of each message
+    # The small model: consent judge, the safety-net read of each message, the input guard.
+    small_provider: Literal["anthropic", "openai"] = "anthropic"
+    small_model: str = "claude-haiku-5-5"
+    small_effort: str | None = None  # a reasoning effort, for a model that takes one
     # Low effort was the fastest and cheapest setting with no loss of accuracy on the
     # conversations we measured (docs/tool-loop-evaluation.md).
     # gpt-6.2-sol takes no "none", so "low" is also as light as it runs.
@@ -34,10 +37,11 @@ class Settings(BaseSettings):
 
 
 def missing_keys(settings: Settings) -> list[str]:
-    """The API keys this configuration needs and does not have. The small model is Anthropic's
-    whichever vendor runs the conversation."""
-    needed = {"ANTHROPIC_API_KEY": settings.anthropic_api_key}
-    if settings.agent_provider == "openai":
+    """The API keys this configuration needs and does not have: one for each vendor in use."""
+    needed: dict[str, SecretStr | None] = {}
+    if "anthropic" in (settings.agent_provider, settings.small_provider):
+        needed["ANTHROPIC_API_KEY"] = settings.anthropic_api_key
+    if "openai" in (settings.agent_provider, settings.small_provider):
         needed["OPENAI_API_KEY"] = settings.openai_api_key
     return [
         name for name, key in needed.items() if key is None or not key.get_secret_value().strip()

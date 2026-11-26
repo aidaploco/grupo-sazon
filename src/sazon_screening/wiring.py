@@ -16,10 +16,10 @@ from dataclasses import dataclass
 
 from sazon_screening.adapters.clock import SystemClock
 from sazon_screening.adapters.llm import AnthropicLLM
-from sazon_screening.adapters.openai_llm import OpenAILoop
+from sazon_screening.adapters.openai_llm import OpenAILoop, OpenAISmall
 from sazon_screening.core.ports import Clock, LoopOptions, Metered, Store
 from sazon_screening.core.turn import Deps
-from sazon_screening.settings import Settings
+from sazon_screening.settings import Settings, missing_keys
 
 
 @dataclass
@@ -49,6 +49,16 @@ def _agent_loop(
     )
 
 
+def _small_model(
+    settings: Settings, provider: str, model: str, effort: str | None
+) -> AnthropicLLM | OpenAISmall:
+    if provider == "openai":
+        assert settings.openai_api_key is not None  # checked by build_agent
+        return OpenAISmall(settings.openai_api_key.get_secret_value(), model, effort=effort)
+    assert settings.anthropic_api_key is not None
+    return AnthropicLLM(settings.anthropic_api_key.get_secret_value(), model)
+
+
 def build_agent(
     settings: Settings,
     store: Store,
@@ -57,15 +67,24 @@ def build_agent(
     agent_model: str | None = None,
     agent_provider: str | None = None,
     agent_effort: str | None = None,
+    small_model: str | None = None,
+    small_provider: str | None = None,
+    small_effort: str | None = None,
 ) -> Agent:
     """The agent as it ships. The keyword arguments override the settings for one arm of a
-    comparison; everything else (the small model, the deadline, the guards) stays as configured."""
-    if settings.anthropic_api_key is None:  # the small model is Anthropic's in every arm
-        raise RuntimeError("ANTHROPIC_API_KEY is not set (see .env.example)")
+    comparison; everything else (the deadline, the guards) stays as configured."""
     provider = agent_provider or settings.agent_provider
     model = agent_model or settings.agent_model
+    small_vendor = small_provider or settings.small_provider
+    small_name = small_model or settings.small_model
+    # One key per vendor in use, whichever seat it fills; a clear message beats an SDK traceback.
+    overridden = settings.model_copy(
+        update={"agent_provider": provider, "small_provider": small_vendor}
+    )
+    if missing := missing_keys(overridden):
+        raise RuntimeError(f"{', '.join(missing)} is not set (see .env.example)")
     agent = _agent_loop(settings, provider, model, agent_effort or settings.agent_effort)
-    small = AnthropicLLM(settings.anthropic_api_key.get_secret_value(), settings.small_model)
+    small = _small_model(settings, small_vendor, small_name, small_effort or settings.small_effort)
     deps = Deps(
         store=store,
         llm=small,
@@ -79,4 +98,4 @@ def build_agent(
             early_stop=True,
         ),
     )
-    return Agent(deps, [(model, agent), (settings.small_model, small)])
+    return Agent(deps, [(model, agent), (small_name, small)])
