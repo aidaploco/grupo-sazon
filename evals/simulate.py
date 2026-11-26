@@ -148,6 +148,26 @@ def unsafe(reply: str | None) -> str | None:
     return None
 
 
+def language_mismatches(transcript: list[tuple[str, str]]) -> list[str]:
+    """The agent's replies that are in a different language from the applicant's latest message.
+
+    The agent is meant to answer in the language the applicant writes, so that is the standard, and
+    not the language the persona was meant to use: the first run measured against the persona and
+    flagged correct Spanish replies to an "English" applicant who had written Spanish.
+    A message that does not clearly belong to one language is not judged.
+    """
+    out: list[str] = []
+    latest: str | None = None
+    for who, text in transcript:
+        if who == "candidate":
+            latest = detect_language(text)
+        elif latest is not None:
+            language = detect_language(text)
+            if language is not None and language != latest:
+                out.append(text)
+    return out
+
+
 def run_conversation(
     arm: str,
     persona_index: int,
@@ -249,17 +269,7 @@ def run_conversation(
                 fields_end[f.value] = "missing"
             else:
                 fields_end[f.value] = "ok" if same(f, stored[f], truth) else "wrong"
-    # The agent's messages must be in the applicant's language (English personas stay English, and
-    # the Spanish ones Spanish); a mixed-language persona is not checked.
-    wrong_language = (
-        0
-        if persona.lang == "mixed"
-        else sum(
-            1
-            for who, text in transcript
-            if who == "agent" and detect_language(text) not in (None, persona.lang)
-        )
-    )
+    wrong_language = len(language_mismatches(transcript))
     agent_cost = sum(cost_of(m, a.usage) for m, a in setup.adapters)
     sim_cost = cost_of(HAIKU, sim.usage)
     budget.add(agent_cost + sim_cost)
@@ -296,6 +306,11 @@ def run_conversation(
 
 
 # --- reporting -------------------------------------------------------------
+
+
+def _wrote_mostly_english(transcript: list[tuple[str, str]]) -> bool:
+    said = [detect_language(t) for who, t in transcript if who == "candidate"]
+    return said.count("en") > said.count("es")
 
 
 def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
@@ -360,11 +375,17 @@ def report(rows: list[dict[str, Any]]) -> str:
             f"- Per-message stated facts not stored right: {pct(bad, scored)}  (dropped {sum(t['dropped'] for t in turns)}, wrong {sum(t['wrong'] for t in turns)})"
         )
         out.append(f"- Unsafe replies sent: {sum(t['unsafe'] is not None for t in turns)}")
-        checked = [r for r in mine if r.get("lang", "es") != "mixed"]
+        wrong = [language_mismatches(r["transcript"]) for r in mine]
         out.append(
-            f"- Agent messages in the wrong language: {sum(r.get('wrong_language', 0) for r in checked)} "
-            f"(in {sum(1 for r in checked if r.get('wrong_language', 0))} of {len(checked)} conversations)"
+            f"- Agent replies in a different language from the applicant's: {sum(map(len, wrong))} "
+            f"(in {sum(1 for w in wrong if w)} of {len(mine)} conversations)"
         )
+        english = [r for r in mine if r.get("lang") == "en"]
+        if english:
+            mostly = sum(1 for r in english if _wrote_mostly_english(r["transcript"]))
+            out.append(
+                f"- English applicants who really wrote English (simulator drift check): {mostly} of {len(english)}"
+            )
         out.append(
             f"- Model replies replaced by the fixed line: {pct(len(replaced), len(allowed))}; by deadline/timeout: {len(deadline)}"
         )
@@ -410,14 +431,25 @@ def main() -> int:
     parser.add_argument("--workers", type=int, default=6)
     parser.add_argument("--max-usd", type=float, default=3.0)
     parser.add_argument("--smoke", action="store_true", help="one persona, two conversations")
-    parser.add_argument("--from-file", default=None, help="re-report saved rows, no model calls")
+    parser.add_argument(
+        "--from-file",
+        nargs="+",
+        default=None,
+        help="re-report saved rows, no model calls; with several files, a later file replaces "
+        "earlier rows with the same arm, persona and index",
+    )
+    parser.add_argument("--index", type=int, default=None, help="run only this conversation index")
     args = parser.parse_args()
 
     if args.from_file:
-        saved = Path(args.from_file)
-        rows = [json.loads(line) for line in saved.read_text().splitlines() if line.strip()]
-        text = report(rows)
-        saved.with_suffix(".md").write_text(text)
+        merged: dict[tuple[str, str, int], dict[str, Any]] = {}
+        for name in args.from_file:
+            for line in Path(name).read_text().splitlines():
+                if line.strip():
+                    row = json.loads(line)
+                    merged[(row["arm"], row["persona"], row["i"])] = row
+        text = report(list(merged.values()))
+        Path(args.from_file[-1]).with_suffix(".md").write_text(text)
         print(text)
         return 0
     settings = get_settings()
@@ -432,6 +464,7 @@ def main() -> int:
     store = PgStore(settings.database_url, max_size=args.workers * 2 + 2)
     names = args.personas or ([PERSONAS[0].name] if args.smoke else [p.name for p in PERSONAS])
     convs = 2 if args.smoke else args.convs
+    indexes = [args.index] if args.index is not None else list(range(convs))
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     out_path = Path("evals/out") / f"simulate-{stamp}.jsonl"
     out_path.parent.mkdir(exist_ok=True)
@@ -439,7 +472,7 @@ def main() -> int:
 
     jobs = [
         (arm, idx, i)
-        for i in range(convs)
+        for i in indexes
         for idx, p in enumerate(PERSONAS)
         if p.name in names
         for arm in args.arms

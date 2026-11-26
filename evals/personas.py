@@ -251,6 +251,16 @@ class SimTurn(BaseModel):
 FIELD_NAMES = ", ".join(f.value for f in Field)
 
 
+_LANGUAGE_RULE = {
+    "es": "Write in Spanish unless your style says otherwise.",
+    "mixed": "Write in Spanish unless your style says otherwise.",
+    # The first full run showed the simulator ignoring "English only" in the style text (two
+    # English personas wrote no English at all), so the rule is stated here, plainly, as well.
+    "en": "Write ONLY in English, in every message, whatever language the assistant writes in. "
+    "Never write Spanish.",
+}
+
+
 def simulator_system(persona: Persona, profile: Profile) -> str:
     return f"""You are role-playing a job applicant chatting by text message with an automated recruiting assistant for a restaurant chain hiring delivery drivers. You are the applicant, not an assistant. Write only the applicant's next message. {TODAY_NOTE}
 
@@ -260,7 +270,7 @@ Your true profile (the only facts about yourself that you know):
 How you text: {persona.style}
 
 Rules:
-- Write as a real person would on a phone. Default language is Spanish unless your style says otherwise.
+- Write as a real person would on a phone. {_LANGUAGE_RULE[persona.lang]}
 - Answer what the assistant just asked, naturally. State only facts from your profile; never invent other facts.
 - When the assistant asks 'do you want to continue?' or similar at the start, agree.
 - When the assistant reads back a summary of your answers and asks if it is correct, say yes (unless your style says you correct something).

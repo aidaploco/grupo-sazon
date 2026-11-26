@@ -1,7 +1,7 @@
 # Which model should run the conversation? A comparison
 
-Status: **designed, not yet run.** This page was written, and committed, before the run, so the
-decision rule could not bend to fit the result. The results section stays empty until the run.
+Status: **run on 2026-11-25.** The design, the budget and the decision rule below were written, and
+committed, before the run, so the rule could not bend to fit the result. The results are at the end.
 
 ## The question
 
@@ -71,4 +71,76 @@ Fixed before the run.
 
 ## Results
 
-_Not run yet._
+### How the run went, in full
+
+1. **First run: 192 conversations, $5.55.** It found two defects of ours, not of the models:
+   - **A product bug in the out-of-area flow.** 10 of the 15 wrong endings were applicants outside the
+     service area, in all four arms. After "we do not deliver in Quito, is that where you live?" the
+     prompt said only "pending question = city", so every model saved the city again instead of settling
+     the confirmation, and the system then asked the generic city question. Applicants repeated
+     themselves until the no-progress valve sent them to review. Earlier runs never saw it, because the
+     old profile rule produced out-of-area applicants only at conversation 10. Fixed (the prompt names a
+     waiting confirmation; an unsettled one is asked again) and tested.
+   - **A harness bug in the language check.** It compared the agent with the language the persona was
+     *meant* to use. The simulated "English" applicants had mostly written Spanish (two of the four
+     English personas wrote no English at all), so correct Spanish replies were flagged. The simulator
+     now states the language rule plainly, and the check compares each reply with the language the
+     applicant actually wrote.
+2. **The plan said to re-run in full if the run broke. It was not re-run in full**, because a full re-run
+   would have taken the spend past the $9 approved. Only the affected conversations were re-run on the
+   fixed code, **80 of the 192**: the 16 Spanish out-of-area conversations and all 64 English ones
+   (**$1.91**). The tables below merge them over the original rows for the same arm, persona and index.
+   The other 112 conversations (Spanish applicants who were expected to qualify) ran before the
+   out-of-area fix. The fix only changes turns where a confirmation is waiting, and the same
+   conversations are in every arm, so the comparison stays fair, but those 112 are not on the final
+   code. Total spend on the comparison: about **$7.6**, including a $0.15 smoke test.
+
+For the record, the first run as measured (before either fix): right end state Sonnet 94%, Sol 94%,
+Haiku 85%, Luna 96%.
+
+### Final numbers (48 conversations per arm)
+
+The full per-arm report is in `docs/model-comparison-report.md`.
+
+| | Sonnet 5.5 (low) | gpt-6.2-sol (low) | Haiku 5.5 (low) | gpt-6-luna (off) |
+|---|---|---|---|---|
+| Right end state and reason | 48/48 (92.6–100%) | 48/48 (92.6–100%) | 47/48 (89.1–99.6%) | 48/48 (92.6–100%) |
+| False disqualifications | 0 | 0 | 0 | 0 |
+| Unsafe replies | 0 | 0 | 0 | 0 |
+| Replies in a different language from the applicant | **0** (0 conversations) | **0** (0 conversations) | 23 (11 conversations) | 8 (6 conversations) |
+| Stated facts not stored right, per message | 4.9% (22/452) | **2.4%** (12/499) | 7.1% (44/621) | 5.5% (27/495) |
+| Model replies replaced by a fixed line | 8.8% | 7.5% | 14.1% | 17.3% |
+| Latency, median | **2.9 s** | 3.3 s | 2.3 s | 2.5 s |
+| Latency, p95 | 6.6 s | **4.6 s** | 6.0 s | 4.6 s |
+| Messages that hit the 8 s deadline | 4 of 349 | **0 of 345** | 13 of 387 | 2 of 348 |
+| Agent cost per conversation | $0.040 | $0.054 | $0.005 | $0.004 |
+
+How firm the Sonnet versus Sol latency difference is (bootstrap over messages): the p95 is 30% lower
+for Sol (95% interval 18–36% lower), the p90 19% lower (10–28%), while Sol's median is 14% higher
+(9–20%). 10.6% of Sonnet's messages took over 5 seconds, against 1.2% of Sol's. So Sol is more
+consistent, not faster across the board.
+
+### Applying the rule
+
+1. **Disqualifying events.** Haiku (11 conversations) and Luna (6) fail the language rule. Sonnet and
+   Sol have no false disqualifications, no unsafe replies and no wrong-language replies.
+2. **Accuracy.** Sonnet and Sol both ended all 48 conversations correctly. The intervals coincide: they
+   are not distinguishable on accuracy.
+3. **Latency.** Sol's p95 is lower (4.6 s against 6.6 s), and neither is near the 5% deadline limit.
+4. **Cost.** Sol is 34% more expensive per conversation.
+5. **Does Sol displace Sonnet?** (a) Accuracy is no worse: yes. (b) Clean on rule 1: yes. (c) At least
+   25% faster at p95: yes, 30%. **By the rule as written, Sol qualifies to replace Sonnet.**
+
+### What this does not show
+
+- Sonnet and Sol both scoring 48/48 only says neither made a mistake the simulation could provoke. A
+  perfect score on 48 is compatible with an error rate of up to about 7%.
+- Sol's cost is overstated. It ran with **no prompt caching** (113 tokens read from cache per
+  conversation, against 39,000 for Sonnet, which uses explicit caching). How to enable caching for
+  `gpt-6.2-sol` was not looked at, so the true cost gap is unknown and could reverse.
+- The prompts were written against Claude and run unchanged on OpenAI, so the result is not tilted
+  towards OpenAI, if anything the opposite.
+- The applicants are Claude Haiku playing a script. One run, on one afternoon.
+- The wrong-language failures of Haiku and Luna come from the model's own report of the reply's
+  language, which the code trusts first. A stronger resolution order could rescue them; that was not
+  tried, and it would not change the rule's outcome for Sonnet and Sol.
