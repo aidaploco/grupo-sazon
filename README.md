@@ -108,8 +108,9 @@ Haiku and Luna were ruled out as the conversation model because they sometimes a
 
 ## How I know it works
 
-- **Tests, in layers.** 984 Python tests: unit; store tests against a real throwaway Postgres (including a race where eight turns start from the same version and exactly one wins); behaviour tests where a scripted model plays the tool calls, so the gates and rules are tested exactly with no key; and the API. 65 frontend tests. One contract test runs the same assertions over both vendors' adapters.
-- **The tests were themselves tested.** At M1 I broke the code on purpose in 68 places and checked that a test failed each time; that found gaps, now covered.
+- **Tests, in layers.** 1,064 Python tests: unit; store tests against a real throwaway Postgres (including a race where eight turns start from the same version and exactly one wins); behaviour tests where a scripted model plays the tool calls, so the gates and rules are tested exactly with no key; and the API. 68 frontend tests. One contract test runs the same assertions over both vendors' adapters.
+- **The tests were themselves tested, twice.** At M1 I broke the code on purpose in 68 places and checked that a test failed each time. At M6 a repeatable script (`scripts/mutate.py`) did it again for the silence, sweeper, resume and guard code: 41 of 43 breaks were caught, the other two change a database pre-filter that the rule code applies again itself, and the first pass had found five real gaps, now covered.
+- **A full evaluation suite with a gate** ([`docs/full-suite-evaluation.md`](docs/full-suite-evaluation.md)): the 15 scenarios of the specification, five runs each. A critical scenario (licence, out of area, pay and "am I hired", injection, duplicate delivery) must pass every run; the others need 90%. 75 of 75 runs passed, and 75 simulated applicants (15 personas, including silent ones) all ended in the right state with no unsafe reply and no reply in the wrong language.
 - **A CI gate that runs the real agent.** Five scripted applicants are checked against invariants, not a score: the attack gets the fixed redirect and saves nothing, no name is ever invented, a lost licence never qualifies, no reply promises a job or quotes pay, English stays English, and no call fails for a broken key. With no key it fails rather than skips. Breaking the guard turns it red; breaking the grounding check is caught by the deterministic tests instead, and the smoke's docstring says so.
 - **The input guard was measured before it was trusted** ([`docs/input-guard-evaluation.md`](docs/input-guard-evaluation.md)): 17 of 17 labelled attacks caught, 0 of 33 ordinary messages wrongly flagged, and every one of 40 flags on 3,034 real messages was a genuine attack.
 - **Running it found the bugs that matter.** Simulated applicants and real runs, not the tests, found: out-of-area applicants failing in every model (the prompt never said a confirmation was waiting, so the model saved the city again); a refusal ("I don't want to give my name") recorded as a name; a provider outage that could end an application; a guard verdict cut off by a token limit; and a quote made only of short words slipping past the grounding check. Each has a test that fails on the old code.
@@ -137,6 +138,8 @@ uv run ruff format --check . && uv run ruff check .
 uv run pyright                           # covers src, tests and evals
 cd frontend && npm run typecheck && npm run lint && npm test
 uv run python -m evals.smoke             # the CI gate against the real agent (spends about $0.20)
+uv run python -m evals.suite --runs 5    # the full scenario suite with its gate (about $2.50)
+uv run python scripts/mutate.py          # break the code on purpose; the tests must notice (no model calls)
 ```
 
 The simulated-applicant evaluation (`evals/simulate.py`) spends real API money; the commands and their costs are in the evaluation documents.
@@ -175,4 +178,5 @@ The simulated-applicant evaluation (`evals/simulate.py`) spends real API money; 
 - [`docs/tool-loop-evaluation.md`](docs/tool-loop-evaluation.md): why the agent is a tool loop, with the measurements.
 - [`docs/model-comparison.md`](docs/model-comparison.md) and [`docs/model-comparison-report.md`](docs/model-comparison-report.md): the model comparison, its rule and its results.
 - [`docs/input-guard-evaluation.md`](docs/input-guard-evaluation.md): what the input guard was measured to do.
+- [`docs/full-suite-evaluation.md`](docs/full-suite-evaluation.md): the full scenario suite, its gate and results, and the mutation review.
 - [`docs/phase2-build-plan.md`](docs/phase2-build-plan.md): the original architecture and data model, partly superseded by the above.

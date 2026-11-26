@@ -7,7 +7,7 @@ from uuid import UUID
 
 import psycopg
 
-from sazon_screening.core.silence import SilencePolicy, Stall, decide
+from sazon_screening.core.silence import Nudge, SilencePolicy, Stall, decide
 from sazon_screening.core.states import State
 from tests.store.test_store import _commit, _out
 
@@ -153,3 +153,40 @@ def test_the_policy_comes_from_settings_and_a_demo_can_use_seconds():
     assert demo.stall_after == timedelta(seconds=6) and demo.nudge_after[0] == timedelta(
         seconds=3.6
     )
+
+
+def test_a_nudge_that_skipped_an_earlier_one_counts_both_as_sent(store, postgres_url):
+    (conversation_id,) = _silent_conversations(store, postgres_url, 1, timedelta(hours=30))
+    nudge = Nudge(index=2, skipped=1, line_id="nudge_2", body="hola", language="es")
+    store.sweep(
+        lambda record: nudge,
+        due_before=NOW - POLICY.stall_after,
+        in_flight_after=NOW - timedelta(seconds=60),
+    )
+    assert (
+        store.get_conversation(conversation_id).nudges_sent == 2
+    )  # the first was skipped, not lost
+
+
+def test_a_commit_that_sends_nothing_does_not_restart_the_silence_clock(store, postgres_url):
+    (conversation_id,) = _silent_conversations(store, postgres_url, 1, timedelta(minutes=20))
+    before = store.get_conversation(conversation_id)
+    store.commit_turn(_commit(before))  # nothing goes out: the applicant is still being waited on
+    assert store.get_conversation(conversation_id).pending_since == before.pending_since
+    again = store.get_conversation(conversation_id)
+    store.commit_turn(_commit(again, outbound=_out(again, "question")))  # a question restarts it
+    assert store.get_conversation(conversation_id).pending_since > before.pending_since  # type: ignore[operator]
+
+
+def test_a_sweep_skips_a_conversation_another_worker_holds_instead_of_waiting(store, postgres_url):
+    held, free = _silent_conversations(store, postgres_url, 2, timedelta(minutes=20))
+    done: list[list] = []
+    with psycopg.connect(postgres_url) as other, other.transaction():
+        other.execute("SELECT 1 FROM conversations WHERE id = %s FOR UPDATE", (held,))
+        sweeper = threading.Thread(target=lambda: done.append(_sweep(store)))
+        sweeper.start()
+        sweeper.join(timeout=5)  # a sweep that waits for the lock would still be here
+        finished = not sweeper.is_alive()
+    sweeper.join()
+    assert finished, "the sweep waited for a lock held by another worker"
+    assert [conversation_id for conversation_id, _ in done[0]] == [free]

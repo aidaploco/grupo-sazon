@@ -5,7 +5,7 @@ Working plan for the project. It condenses two earlier documents, kept in `docs/
 - **Phase 1 design** (`docs/phase1-design.md`): how the conversation works. Cited as **P1 §n**.
 - **Phase 2 build plan** (`docs/phase2-build-plan.md`): architecture, data model, scope. Cited as **P2 §n**. Parts of it are superseded (the turn lifecycle, the LLM choice); see §2 and `docs/tool-loop-evaluation.md`.
 
-Status: **M1 to M4 are done and merged; M5 is built on its branch** (see §7). Values marked ASSUMED are ours, not the client's.
+Status: **M1 to M5 are done and merged; M6 is built on its branch** (see §7). Values marked ASSUMED are ours, not the client's.
 
 ---
 
@@ -259,11 +259,11 @@ Built on branch `m5-sweeper-and-nudges` (2026-11-26).
 
 ### M6 — Full eval suite
 
-- [ ] All scenarios from P2 §7 plus the personas, with checks scored against the hidden truth.
-- [ ] Larger runs for tighter error bars; gate: any failing run of a critical scenario blocks, the rest need 90%.
-- [ ] Re-run mutation testing (break the code on purpose, see whether a test notices) as a periodic review of the test suite.
+- [x] All scenarios from P2 §7 (`evals/suite.py`, 15 scenarios) plus the 15 personas (`evals/simulate.py`), with checks scored against the stored conversation and the hidden truth.
+- [x] Gate: any failing run of a critical scenario blocks, the rest need 90%. Five runs each: 75 of 75 scripted runs passed; 75 of 75 simulated conversations ended right. Ten runs per scenario was priced (about $7.50 with the personas) and not needed. Results in `docs/full-suite-evaluation.md`.
+- [x] Mutation testing re-run as a repeatable script (`scripts/mutate.py`, 43 breaks aimed at the M4 and M5 code): 41 caught, 2 equivalent. The first pass caught 36 and found five real gaps, now covered.
 
-**Exit check:** the full suite passes the gate.
+**Exit check:** the full suite passes the gate. Met (2026-11-26).
 
 ### M7 — Erase and retention
 
