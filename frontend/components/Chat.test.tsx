@@ -13,7 +13,7 @@ function mockFetch(handler: Handler) {
   return fn
 }
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
-const chatState = (messages = [opening], done = false) => json({ id: ID, state: 'in_progress', done, messages })
+const chatState = (messages = [opening], done = false, language = 'es') => json({ id: ID, state: 'in_progress', done, language, messages })
 
 beforeEach(() => vi.unstubAllGlobals())
 afterEach(() => vi.unstubAllGlobals())
@@ -61,7 +61,7 @@ describe('Chat', () => {
     render(<Chat conversationId={ID} />)
     await screen.findByText(opening.text)
     await userEvent.type(screen.getByLabelText('Tu mensaje'), 'sí{Enter}')
-    expect(await screen.findByRole('alert')).toHaveTextContent('Could not send')
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo enviar')
     await userEvent.click(screen.getByRole('button', { name: 'Enviar' }))
     expect(await screen.findByText('ok, gracias')).toBeInTheDocument()
     expect(ids).toHaveLength(2)
@@ -74,7 +74,7 @@ describe('Chat', () => {
     render(<Chat conversationId={ID} />)
     await screen.findByText(opening.text)
     await userEvent.type(screen.getByLabelText('Tu mensaje'), 'demasiado{Enter}')
-    expect(await screen.findByRole('alert')).toHaveTextContent('could not be sent')
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo enviar ese mensaje')
     expect(screen.getByLabelText('Tu mensaje')).toHaveValue('demasiado')
     expect(screen.queryByText('demasiado', { selector: 'li' })).toBeNull()
   })
@@ -94,9 +94,33 @@ describe('Chat', () => {
     expect(await screen.findByText(/ha terminado/)).toBeInTheDocument()
   })
 
+  it('shows an erased candidate message (consent declined) as a note, not a blank bubble', async () => {
+    mockFetch(() => chatState([opening, { id: 'm1', role: 'candidate', text: '', at: '' }, { ...opening, id: 'm2', text: 'Sin problema.' }], true))
+    render(<Chat conversationId={ID} />)
+    expect(await screen.findByText('(message deleted: consent declined)')).toBeInTheDocument()
+    expect(screen.getByText('Sin problema.')).toBeInTheDocument()
+  })
+
+  it('uses English for its own text in an English conversation, and follows a switch to Spanish', async () => {
+    mockFetch((_, init) => (init?.method === 'POST' ? json({ reply: 'Vale, seguimos.', done: false, state: 'in_progress', language: 'es' }) : chatState([{ ...opening, text: 'Hi, I am the assistant.' }], false, 'en')))
+    render(<Chat conversationId={ID} />)
+    const box = await screen.findByLabelText('Your message')
+    expect(box).toHaveAttribute('placeholder', 'Type your answer…')
+    await userEvent.type(box, 'hola, seguimos{Enter}')
+    expect(await screen.findByText('Vale, seguimos.')).toBeInTheDocument()
+    expect(await screen.findByLabelText('Tu mensaje')).toHaveAttribute('placeholder', 'Escribe tu respuesta…')
+  })
+
+  it('says the conversation ended in the conversation language', async () => {
+    mockFetch(() => chatState([opening], true, 'en'))
+    render(<Chat conversationId={ID} />)
+    expect(await screen.findByText('The conversation has ended. Thank you!')).toBeInTheDocument()
+    expect(screen.getByText('Start another')).toBeInTheDocument()
+  })
+
   it('says so when the conversation cannot be loaded', async () => {
     mockFetch(() => json({}, 404))
     render(<Chat conversationId={ID} />)
-    expect(await screen.findByRole('alert')).toHaveTextContent('could not be loaded')
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo cargar')
   })
 })

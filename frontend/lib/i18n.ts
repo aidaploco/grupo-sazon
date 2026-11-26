@@ -1,0 +1,70 @@
+// The words the chat page itself uses (not the agent's lines, which come from the API). They follow
+// the conversation's language, so a candidate who switches language mid-chat sees the page follow.
+export type Lang = 'es' | 'en'
+
+export interface Copy {
+  placeholder: string
+  yourMessage: string
+  send: string
+  loading: string
+  typing: string
+  ended: string
+  another: string
+  loadFailed: string
+  sendFailed: string
+  refused: string
+  start: { badge: string; title: string; lead: string; spain: string; mexico: string; cities: { es: string; mx: string }; demo: string; recruiter: string; failed: string; loading: string }
+}
+
+export const COPY: Record<Lang, Copy> = {
+  es: {
+    placeholder: 'Escribe tu respuesta…',
+    yourMessage: 'Tu mensaje',
+    send: 'Enviar',
+    loading: 'Cargando…',
+    typing: 'Escribiendo',
+    ended: 'La conversación ha terminado. ¡Gracias!',
+    another: 'Empezar otra',
+    loadFailed: 'No se pudo cargar esta conversación.',
+    sendFailed: 'No se pudo enviar. Pulsa Enviar para reintentar.',
+    refused: 'No se pudo enviar ese mensaje. Prueba con uno más corto.',
+    start: {
+      badge: '45 locales · España y México',
+      title: 'Reparte con Grupo Sazón.',
+      lead: 'Cuéntanos de ti en un chat de unos minutos. Sin formularios: te hacemos unas preguntas y un reclutador te contacta.',
+      spain: 'Empezar en España',
+      mexico: 'Empezar en México',
+      cities: { es: 'Madrid, Barcelona, Valencia…', mx: 'CDMX, Guadalajara, Monterrey…' },
+      demo: 'Es una demostración: usa datos inventados. ¿Eres reclutador?',
+      recruiter: 'Ver candidatos',
+      failed: 'No se pudo empezar. Inténtalo de nuevo.',
+      loading: 'Cargando',
+    },
+  },
+  en: {
+    placeholder: 'Type your answer…',
+    yourMessage: 'Your message',
+    send: 'Send',
+    loading: 'Loading…',
+    typing: 'Typing',
+    ended: 'The conversation has ended. Thank you!',
+    another: 'Start another',
+    loadFailed: 'This conversation could not be loaded.',
+    sendFailed: 'Could not send. Press Send to try again.',
+    refused: 'That message could not be sent. Try a shorter one.',
+    start: {
+      badge: '45 locations · Spain and Mexico',
+      title: 'Deliver with Grupo Sazón.',
+      lead: 'Tell us about yourself in a chat of a few minutes. No forms: we ask a few questions and a recruiter gets in touch.',
+      spain: 'Start in Spain',
+      mexico: 'Start in Mexico',
+      cities: { es: 'Madrid, Barcelona, Valencia…', mx: 'CDMX, Guadalajara, Monterrey…' },
+      demo: 'This is a demo: use made-up details. Are you a recruiter?',
+      recruiter: 'See candidates',
+      failed: 'Could not start. Please try again.',
+      loading: 'Loading',
+    },
+  },
+}
+
+export const asLang = (value: unknown): Lang => (value === 'en' ? 'en' : 'es')

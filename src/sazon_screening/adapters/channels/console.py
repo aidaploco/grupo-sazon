@@ -7,4 +7,4 @@ class ConsoleChannel:
     name = "console"
 
     def send(self, conversation_id: UUID, text: str) -> None:
-        print(f"\nAgente: {text}\n")
+        print(f"\nSazón: {text}\n")

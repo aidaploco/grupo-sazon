@@ -2,6 +2,7 @@
 
 from typing import Any
 
+import psycopg
 import pytest
 
 from sazon_screening.core.lines import LINES
@@ -16,17 +17,27 @@ ES = LINES["es"]
 
 
 class LoopChat:
-    def __init__(self, store, options: LoopOptions | None = None) -> None:
+    def __init__(
+        self,
+        store,
+        options: LoopOptions | None = None,
+        *,
+        language="es",
+        market="es",
+        consent="sí",
+        judge: list | None = None,
+    ) -> None:
         self.store = store
         self.llm = ScriptedLLM()
         self.loop = ScriptedToolLoop()
+        self.llm.yes_no.extend(judge or [])  # verdicts for replies code cannot read itself
         self.deps = Deps(
             store, self.llm, FakeClock(), tool_llm=self.loop, loop_options=options or LoopOptions()
         )
-        self.id = store.create_conversation(channel="console", market="es").id
-        begin(self.deps, self.id)
+        self.id = store.create_conversation(channel="console", market=market, language=language).id
+        self.opening = begin(self.deps, self.id).reply
         self._n = 0
-        self.say("sí")  # consent: judged in code, no loop
+        self.consent_result = self.say(consent)  # consent: judged in code, no loop
 
     def say(self, text, calls=None, final=None):
         if final is not None:
@@ -39,6 +50,11 @@ class LoopChat:
     @property
     def record(self):
         return self.store.get_conversation(self.id)
+
+    def rows(self, sql):
+        conninfo = self.store._pool.conninfo  # pyright: ignore[reportPrivateUsage]
+        with psycopg.connect(conninfo) as conn:
+            return conn.execute(sql, (self.id,)).fetchall()
 
     def values(self):
         return {f: v.value for f, v in self.record.fields.items()}

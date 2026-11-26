@@ -5,8 +5,7 @@ compose, persist (one transaction), return the reply. The model's only job is st
 "extract". Which field comes next, every disqualification, and every word the
 candidate reads are decided here and in `lines.py`.
 
-M1 scope: Spanish, the happy path and the core branches. Input guardrails, output
-checks on model drafts, the sweeper and English arrive in later milestones.
+Input guardrails (M4) and the sweeper (M5) are not here yet; Spanish and English are.
 """
 
 import time
@@ -19,7 +18,8 @@ from zoneinfo import ZoneInfo
 from pydantic import JsonValue
 
 from sazon_screening.core.confirm import judge, quick
-from sazon_screening.core.lines import ASK_LINE, LINES, line, readback
+from sazon_screening.core.language import resolve_language
+from sazon_screening.core.lines import ASK_LINE, confirm_summary, line, readback
 from sazon_screening.core.models import (
     FIELD_ORDER,
     READBACK,
@@ -32,6 +32,7 @@ from sazon_screening.core.models import (
     HistoryItem,
     InboundResult,
     Lang,
+    Market,
     OutboundMessage,
     ProposedField,
     TurnCommit,
@@ -93,14 +94,16 @@ class _Plan:
     consented: bool = False
     reply_id: str | None = None
     reply_vars: dict[str, str] = field(default_factory=dict)
-    reply_text: str | None = None  # a composed line (the read-back) rather than a lookup
+    reply_text: str | None = None  # the model's own words, when its reply is allowed out
+    # What the read-back and the confirmation line are made from. They are worded last, once the
+    # turn's language is settled, so they cannot come out in the wrong one.
+    readback_fields: dict[Field, FieldValue] | None = None
+    confirm_items: list[tuple[Field, FieldValue]] | None = None
+    net_language: Lang | None = None  # the safety-net read's language, a fallback
+    erase_candidate_text: bool = False  # consent declined: blank what they wrote
     flagged: bool = False
     language: Lang | None = None  # set by the loop, from the model's read of the message
     stats: dict[str, Any] = field(default_factory=dict)
-
-
-def _lang(code: Lang) -> Lang:
-    return code if code in LINES else "es"  # only Spanish exists until M3
 
 
 def _today(record: ConversationRecord, clock: Clock) -> date:
@@ -115,7 +118,7 @@ def begin(deps: Deps, conversation_id: UUID) -> TurnResult:
     record = deps.store.get_conversation(conversation_id)
     if record.state is not State.NEW:
         return TurnResult(None, record.state)
-    text = line("opening", record.language)
+    text = line("opening", record.language, market=record.market)
     result = deps.store.commit_turn(
         TurnCommit(
             conversation_id=record.id,
@@ -145,6 +148,9 @@ def handle_turn(
     external_message_id: str,
     channel: str = "console",
 ) -> TurnResult:
+    # Postgres text cannot hold a NUL byte, and nothing a person types needs one. Without this a
+    # single stray character would raise inside the store and the candidate would get no reply.
+    text = text.replace("\x00", "")
     # 1. Dedupe: the inbound row is committed first, so a redelivery never runs twice.
     inbound = deps.store.record_inbound(conversation_id, channel, external_message_id, text)
     if inbound.duplicate:
@@ -166,7 +172,7 @@ def handle_turn(
         if deps.store.commit_turn(commit).ok:
             return TurnResult(reply, commit.new_state or record.state, stats=stats)
     record = deps.store.get_conversation(conversation_id)
-    return TurnResult(line("fallback", _lang(record.language)), record.state)
+    return TurnResult(line("fallback", record.language, market=record.market), record.state)
 
 
 # --- the turn --------------------------------------------------------------
@@ -175,9 +181,7 @@ def handle_turn(
 def _run_turn(
     deps: Deps, record: ConversationRecord, inbound: InboundResult, text: str
 ) -> tuple[TurnCommit, str, dict[str, Any]] | None:
-    lang = _lang(record.language)
     plan = _Plan(reasks=dict(record.reask_counts), notes=list(record.notes))
-    language = record.language
     started = time.monotonic()
 
     if record.state is State.NEW:
@@ -194,18 +198,17 @@ def _run_turn(
         )
 
         run_loop_turn(deps, record, inbound, text, plan)
-        if plan.language is not None:
-            language = plan.language
-            lang = _lang(language)
     else:
         plan.stats["mode"] = "plain"
         reader = _Reader(deps, record, inbound, text)
         _decide(deps, record, reader, text, plan)
         if reader.update is not None:
-            language = reader.update.language
-            lang = _lang(language)
+            plan.language = reader.update.language
 
-    reply = plan.reply_text or line(plan.reply_id or "fallback", lang, **plan.reply_vars)
+    # One language for every fixed line this turn: the model's own report if it wrote a reply,
+    # else the safety net's read, else a code guess from the words, else what we had.
+    language = resolve_language(plan.language, plan.net_language, text, record.language)
+    reply = _compose(plan, language, record.market)
     commit = TurnCommit(
         conversation_id=record.id,
         expected_state=record.state,
@@ -228,9 +231,23 @@ def _run_turn(
             language=language,
             delivery_key=f"{record.id}:turn:{inbound.turn}",
         ),
+        erase_candidate_text=plan.erase_candidate_text,
         trace=_trace(record, plan, reply, time.monotonic() - started),
     )
     return commit, reply, plan.stats
+
+
+def _compose(plan: _Plan, lang: Lang, market: Market) -> str:
+    """The words that go out: the model's own, or the canonical line in the turn's language."""
+    if plan.reply_text:
+        return plan.reply_text
+    reply_id = plan.reply_id or "fallback"
+    if reply_id == "readback" and plan.readback_fields is not None:
+        return readback(plan.readback_fields, lang, market)
+    variables = dict(plan.reply_vars)
+    if reply_id == "confirm_values" and plan.confirm_items is not None:
+        variables["summary"] = confirm_summary(plan.confirm_items, lang, market)
+    return line(reply_id, lang, market=market, **variables)
 
 
 def _trace(record: ConversationRecord, plan: _Plan, reply: str, seconds: float) -> dict[str, Any]:
@@ -319,6 +336,7 @@ def _consent(deps: Deps, record: ConversationRecord, text: str, plan: _Plan) -> 
         plan.new_state = State.ABANDONED
         plan.reason = Reason.CONSENT_DECLINED
         plan.reply_id = "close_consent_declined"
+        plan.erase_candidate_text = True
     else:
         plan.reasks["consent"] = asked_before + 1
         plan.reply_id = "consent_unclear"
@@ -604,7 +622,7 @@ def _ask_next(plan: _Plan, fields: dict[Field, FieldValue]) -> None:
             return
     plan.pending_field = READBACK
     plan.reply_id = "readback"
-    plan.reply_text = readback(fields, plan.language or "es")
+    plan.readback_fields = dict(fields)
 
 
 def _finish(record: ConversationRecord, plan: _Plan, fields: dict[Field, FieldValue]) -> None:

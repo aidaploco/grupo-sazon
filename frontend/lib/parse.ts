@@ -31,12 +31,18 @@ function message(v: unknown): ChatMessage {
 
 export function parseChat(v: unknown): ChatState {
   const d = rec(v)
-  return { id: str(d.id), state: str(d.state), done: bool(d.done), messages: arr(d.messages).map(message) }
+  return {
+    id: str(d.id),
+    state: str(d.state),
+    done: bool(d.done),
+    language: d.language === 'en' ? 'en' : 'es',
+    messages: arr(d.messages).map(message),
+  }
 }
 
 export function parseReply(v: unknown): ReplyResult {
   const d = rec(v)
-  return { reply: strOrNull(d.reply), done: bool(d.done), state: str(d.state) }
+  return { reply: strOrNull(d.reply), done: bool(d.done), state: str(d.state), language: d.language === 'en' ? 'en' : 'es' }
 }
 
 function headline(v: unknown): Headline {

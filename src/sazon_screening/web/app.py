@@ -40,6 +40,7 @@ class NewConversation(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     market: Literal["es", "mx"] = "es"
+    language: Literal["es", "en"] = "es"  # the opening's language, from the link
 
 
 def _message(m: MessageRecord) -> dict[str, Any]:
@@ -93,7 +94,9 @@ def create_app(deps: Deps, store: PgStore) -> FastAPI:
 
     @app.post("/api/conversations", status_code=201)
     def start(body: NewConversation) -> dict[str, Any]:
-        record = store.create_conversation(channel=CHANNEL, market=body.market)
+        record = store.create_conversation(
+            channel=CHANNEL, market=body.market, language=body.language
+        )
         begin(deps, record.id)
         return chat_state(record.id)
 
@@ -103,6 +106,7 @@ def create_app(deps: Deps, store: PgStore) -> FastAPI:
             "id": str(record.id),
             "state": record.state.value,
             "done": record.state in TERMINAL,
+            "language": record.language,
             "messages": [_message(m) for m in store.all_messages(conversation_id)],
         }
 
@@ -123,9 +127,15 @@ def create_app(deps: Deps, store: PgStore) -> FastAPI:
         # The dedupe index spans all conversations, so the id carries the conversation.
         external_id = f"{conversation_id}:{body.client_id}"
         result = handle_turn(deps, record.id, text, external_id, channel=CHANNEL)
-        # Only the reply and whether the chat is over go to the browser: never the trace.
+        # Only the reply, whether the chat is over and its language go to the browser (the page's
+        # own text follows the language): never the trace.
         return JSONResponse(
-            {"reply": result.reply, "done": result.state in TERMINAL, "state": result.state.value}
+            {
+                "reply": result.reply,
+                "done": result.state in TERMINAL,
+                "state": result.state.value,
+                "language": store.get_conversation(record.id).language,
+            }
         )
 
     # --- recruiter endpoints --------------------------------------------------

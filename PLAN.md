@@ -5,7 +5,7 @@ Working plan for the project. It condenses two earlier documents, kept in `docs/
 - **Phase 1 design** (`docs/phase1-design.md`): how the conversation works. Cited as **P1 §n**.
 - **Phase 2 build plan** (`docs/phase2-build-plan.md`): architecture, data model, scope. Cited as **P2 §n**. Parts of it are superseded (the turn lifecycle, the LLM choice); see §2 and `docs/tool-loop-evaluation.md`.
 
-Status: **M1 is done; M2 is built on its branch** (see §7). Values marked ASSUMED are ours, not the client's.
+Status: **M1 and M2 are done and merged; M3 is built on its branch** (see §7). Values marked ASSUMED are ours, not the client's.
 
 ---
 
@@ -209,12 +209,21 @@ Built on branch `m2-web-surfaces` (2026-11-25).
 
 ### M3 — Conversation breadth
 
-P2 §4 maps every Phase 1 edge case to where it lives; use it as the checklist.
+Built on branch `m3-conversation-breadth` (2026-11-25 to 26).
 
-- [ ] English, plus the Spain/Mexico overlay. Tests: every line id exists in both languages, and the overlay cannot change a rule.
-- [ ] Every disqualification and review path in English and Spanish, code-switching, consent declined (delete message bodies, §6 fix 3).
-- [ ] The roughly ten ASSUMED FAQ entries; `resume` and `re-engagement` wording.
-- [ ] Unexpected-input tests (spec: "no crashes on unexpected input"): empty message, emoji only, very long text, non-text payloads, markup and SQL-looking text, model timeout, malformed model output. Each gets a reply and no crash.
+P2 §4 maps every Phase 1 edge case to where it lives; it was the checklist.
+
+- [x] **English and the Spain/Mexico overlay.** Every canonical line, the read-back and the confirmation summary exist natively in both languages. The overlay is a table of word swaps (carnet/licencia, licence/license, example cities); it cannot change a line id, a rule or a placeholder. Tests: every id exists in both languages with the same placeholders, every line fits the messaging rules in every language and market, the overlay is word swaps only.
+- [x] **One place decides a turn's language** (`core/language.py`): the model's own reply, else the safety-net read, else a small code detector that answers "cannot tell" for neutral messages ("ok", "Madrid", "2"), else the stored language. This closed a real gap: when the loop stops early (the read-back and every close) the adapter's empty reply says "es", which would have sent an English candidate those messages in Spanish. The opening's language comes from the link (`?lang=`, the API's `language`, the console's `--lang`). Tests fail on the old behaviour.
+- [x] **English through the code-side readers and the gate.** A table of English answers found real misreadings (a licence "being processed" or "lost" read as a yes, "six months" saved as 6 years, "I'm Ana Garcia" kept the "I'm") and gaps in the reply gate ("the job is yours", "we guarantee", "12 dollars per hour", "congratulations, you've been selected"). Fixed and pinned.
+- [x] **Consent declined erases what the candidate wrote** (every message, in the same transaction), keeping the row, the transition and our own lines (§6 fix 3). The API and the pages show "message deleted".
+- [x] **The FAQ entries** (about fourteen, ASSUMED): they say only what the process guarantees and defer every client fact to a recruiter. The service areas are generated from `areas.py`. `nudge_1`, `nudge_2` and `resume` wording exists in both languages for M5.
+- [x] **Unexpected input**: empty and whitespace messages, emoji only, very long text, markup, SQL-looking text, injection phrasing, a model timeout, malformed model output. This found two real bugs: a NUL byte crashed the turn inside the store, and a candidate who only sends emoji (or only asks questions) was answered forever. After 6 messages in a row that move nothing the conversation now goes to `needs_review` (reason `no_progress`); any saved answer, settled confirmation or counted re-ask resets the count. A late safety valve, in keeping with decision 3.
+- [x] **Bilingual web app**: the start page takes the language from the link or the browser, with a toggle; the chat's own text follows the conversation's language, including a switch in mid-chat.
+- [x] **Real-model check (Sonnet, about $0.45, run against `sazon_dev`)**, eight conversations: English and Spanish through the console and through the web API, ending `qualified` (Spain, Mexico), `disqualified` for no licence (both languages), `disqualified` for out of area (English), and one that starts in English and switches to Spanish mid-chat (the fixed lines switched with it). Every fixed line came out in the conversation's language and market wording ("license" for Mexico, "carnet" for Spain, "1 año"). Replies to multi-fact messages took 5 to 8 seconds, as in M1.
+- [ ] Still to do before merging: Aida's own look.
+
+**Not done, on purpose:** the 10-persona English simulation (it costs real money; proposed for M4's model comparison, where English personas join the eval set).
 
 **Exit check:** the behaviour suite is green, and one ES and one EN conversation each reach the right terminal state against the real model, in both console and web.
 

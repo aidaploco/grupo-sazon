@@ -73,9 +73,10 @@ def test_a_chat_turn_returns_only_the_reply_state_and_done(site):
         "reply": "¡Genial! ¿En qué ciudad vives?",
         "done": False,
         "state": "in_progress",
+        "language": "es",
     }  # no stats, no trace, nothing about the model
     chat = site.client.get(f"/api/conversations/{cid}").json()
-    assert set(chat) == {"id", "state", "done", "messages"}
+    assert set(chat) == {"id", "state", "done", "language", "messages"}
     assert all(set(m) == {"id", "role", "text", "at"} for m in chat["messages"])
 
 
@@ -230,3 +231,36 @@ def test_candidate_words_come_back_as_data_not_markup(site):
     chat = site.client.get(f"/api/conversations/{cid}").json()
     assert chat["messages"][-2]["text"] == attack
     assert _trace(site, cid)["turns"][-1]["candidate"] == attack
+
+
+def test_a_declined_conversation_still_loads_with_the_candidates_text_blank(site):
+    cid = site.start()
+    res = site.say(cid, "no, gracias")
+    assert res.json()["done"] is True and res.json()["state"] == "abandoned"
+    chat = site.client.get(f"/api/conversations/{cid}").json()
+    assert [(m["role"], m["text"]) for m in chat["messages"] if m["role"] == "candidate"] == [
+        ("candidate", "")
+    ]
+    assert (
+        chat["messages"][-1]["role"] == "agent" and chat["messages"][-1]["text"]
+    )  # our line stays
+    detail = site.client.get(f"/api/recruiter/conversations/{cid}").json()
+    assert detail["conversation"]["state"] == "abandoned"
+    assert _trace(site, cid)["turns"][0]["candidate"] == ""  # the trace copes with a blank body
+
+
+def test_a_nul_character_through_the_api_does_not_crash_the_turn(site):
+    cid = site.start()
+    site.say(cid, "sí")
+    site.loop.script.append(([], reply("¿Tienes carnet?", "licence")))
+    res = site.say(cid, "hola\u0000mundo")
+    assert res.status_code == 200 and res.json()["reply"]
+
+
+def test_an_english_chat_opens_in_english_and_reports_its_language(site):
+    res = site.client.post("/api/conversations", json={"market": "mx", "language": "en"})
+    data = res.json()
+    assert data["language"] == "en" and "automated assistant" in data["messages"][0]["text"]
+    reply_ = site.say(data["id"], "yes please")
+    assert reply_.json()["language"] == "en" and "driver's license" in reply_.json()["reply"]
+    assert site.client.post("/api/conversations", json={"language": "fr"}).status_code == 422

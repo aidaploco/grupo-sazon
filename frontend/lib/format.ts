@@ -21,3 +21,7 @@ export function dateTime(iso: string): string {
   const d = new Date(iso)
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
 }
+
+/** A candidate message whose text was erased (they declined consent) shows as a note, not blank. */
+export const ERASED = '(message deleted: consent declined)'
+export const messageText = (text: string): string => (text === '' ? ERASED : text)

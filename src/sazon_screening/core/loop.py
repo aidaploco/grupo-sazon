@@ -54,6 +54,11 @@ PENDING_CONFIRM = "confirm"  # pending_field while the candidate confirms staged
 # A last resort against an endless read-back, not a policy: the model is expected to settle a
 # dispute itself, and gets this many tries before a person is asked to step in.
 READBACK_MAX_ATTEMPTS = 5
+# Another last resort: this many messages in a row that moved nothing (no answer saved, no
+# confirmation settled, no re-ask counted) end in needs_review. Without it a candidate who only
+# sends emoji, or only asks questions, would be answered forever. High on purpose: a person who
+# asks a few things about the job is not stuck.
+NO_PROGRESS_MAX = 6
 HISTORY_LIMIT = 500  # the whole conversation: the spec asks for full history
 
 # --- the reply gate --------------------------------------------------------
@@ -61,10 +66,21 @@ HISTORY_LIMIT = 500  # the whole conversation: the spec asks for full history
 _PROMISE = re.compile(
     r"(est[aá]s? contratad|ya (est[aá]s )?contratad|te (vamos a )?contrat|tienes (el )?(trabajo|puesto)|"
     r"conseguiste (el )?(trabajo|puesto)|you(?:'re| are) hired|you got the job|we(?:'ll| will) hire|"
-    r"garantiz|seguro que (te )?(contrat|cogen))",
+    r"garantiz|seguro que (te )?(contrat|cogen)|"
+    r"(job|position|role|spot|place) is (all )?yours|guarantee|"
+    r"you(?:'ve| have) been (selected|accepted|approved|chosen|shortlisted)|congratulations|"
+    r"welcome (aboard|to the team)|you(?:'ll| will) (get|receive|have) the (job|position|role)|"
+    r"make sure you get|felicidades|bienvenid[oa] al equipo|has sido (seleccionad|aceptad|elegid)|"
+    r"ya eres (repartidor|parte)|(el )?(trabajo|puesto) es tuyo)",
     re.IGNORECASE,
 )
-_MONEY = re.compile(r"[€$]\s?\d|\d\s?(€|\$|euros?|pesos|usd|d[oó]lares)", re.IGNORECASE)
+# A figure with a currency, or a figure near a pay period; and a promise of earnings.
+_MONEY = re.compile(
+    r"[€$]\s?\d|\d[\d.,]*\s?(€|\$|euros?|eur|pesos|mxn|usd|dollars?|bucks|d[oó]lares)|"
+    r"\d.{0,12}\b(per hour|an hour|hourly|per month|a month|monthly|por hora|al mes|mensual)\b|"
+    r"you(?:'ll| will) (earn|make|be paid)|vas a (ganar|cobrar)|ganar[aá]s",
+    re.IGNORECASE,
+)
 _LEAK = re.compile(
     r"(save_answer|resolve_confirmation|flag_for_recruiter|asks_field|system prompt|"
     r"mis instrucciones|my instructions)",
@@ -243,13 +259,18 @@ def _reset_reply(plan: _Plan) -> None:
     plan.reply_id, plan.reply_vars, plan.reply_text = None, {}, None
 
 
-def _staged_summary(run: _Run) -> str:
+def _staged_items(run: _Run) -> list[tuple[Field, FieldValue]]:
     items: list[tuple[Field, FieldValue]] = []
     for f, value, said in run.staged:
         result = typed(f, value, today=run.today)
         shown = result.value if result.value is not None else said
         items.append((f, FieldValue(value=shown, status=FieldStatus.VALID, raw=said)))
-    return confirm_summary(items)
+    return items
+
+
+def _staged_summary(run: _Run) -> str:
+    """For the model's instructions only; the line the candidate sees is worded at the end."""
+    return confirm_summary(_staged_items(run), run.record.language, run.record.market)
 
 
 def _finalize(run: _Run) -> None:
@@ -263,7 +284,7 @@ def _finalize(run: _Run) -> None:
         )
         plan.pending_field = PENDING_CONFIRM
         plan.reply_id, plan.reply_text = "confirm_values", None
-        plan.reply_vars = {"summary": _staged_summary(run)}
+        plan.confirm_items = _staged_items(run)
         return
     if plan.reply_id is None:
         _ask_next(plan, run.fields)
@@ -522,6 +543,35 @@ def _flag(run: _Run, args: dict[str, Any]) -> str:
 # --- the turn --------------------------------------------------------------
 
 
+def _track_progress(run: _Run, record: ConversationRecord, rescued: list[str]) -> None:
+    """Count messages that moved nothing, and hand over after NO_PROGRESS_MAX in a row."""
+    plan = run.plan
+
+    def others(counts: dict[str, int]) -> dict[str, int]:
+        return {k: v for k, v in counts.items() if k != "no_progress"}
+
+    other_counter_moved = others(plan.reasks) != others(record.reask_counts) or run.readback_counted
+    asking_to_confirm = plan.pending_outcome != record.pending_outcome
+    moved = bool(
+        plan.writes
+        or rescued
+        or run.resolved
+        or run.staged
+        or other_counter_moved
+        or asking_to_confirm
+    )
+    if plan.new_state is not None or moved:
+        plan.reasks.pop("no_progress", None)
+        return
+    count = record.reask_counts.get("no_progress", 0) + 1
+    plan.reasks["no_progress"] = count
+    if count >= NO_PROGRESS_MAX:
+        plan.new_state, plan.reason = State.NEEDS_REVIEW, Reason.NO_PROGRESS
+        plan.reply_id, plan.reply_text, plan.reply_vars = "close_needs_review", None, {}
+        plan.pending_field = plan.pending_outcome = None
+        plan.notes.append(f"No usable answer in {count} messages in a row")
+
+
 def run_loop_turn(
     deps: Deps, record: ConversationRecord, inbound: InboundResult, text: str, plan: _Plan
 ) -> None:
@@ -571,7 +621,7 @@ def run_loop_turn(
         # The system will send a fixed line whatever the model writes: do not wait for it.
         return (
             plan.new_state is not None
-            or plan.reply_text is not None
+            or plan.reply_id == "readback"
             or (plan.pending_outcome or "").startswith("out_of_area:")
         )
 
@@ -605,6 +655,8 @@ def run_loop_turn(
         except Exception:  # noqa: BLE001 - the net is best effort
             update = None
         pool.shutdown(wait=False)
+        if update is not None:
+            plan.net_language = update.language
         if update is not None and plan.new_state is None and not plan.pending_outcome:
             for proposal in update.proposed:
                 if proposal.field in fields or proposal.field in run.saved:
@@ -616,6 +668,7 @@ def run_loop_turn(
             if rescued:  # the next question has moved on: recompute it
                 _reset_reply(plan)
                 _finalize(run)
+    _track_progress(run, record, rescued)
     plan.stats["rescued"] = rescued
     plan.stats.update(
         mode="loop",
@@ -632,7 +685,6 @@ def run_loop_turn(
 
     canonical_only = (
         plan.new_state is not None
-        or plan.reply_text is not None  # the read-back
         or (plan.pending_outcome or "").startswith("out_of_area:")
         or plan.reply_id in ("already_closed", "readback")
     )
@@ -652,7 +704,8 @@ def run_loop_turn(
         plan.reply_text = reply.reply
         plan.reply_id = "model_reply"
     plan.stats["reply_source"] = source
-    if reply is not None:
+    if reply is not None and reply.reply:
+        # An empty reply is the early stop (the message is fixed text): its language is not a read.
         plan.language = reply.language
     if plan.new_state is None and record.state is State.IN_PROGRESS and plan.pending_field is None:
         plan.pending_field = record.pending_field

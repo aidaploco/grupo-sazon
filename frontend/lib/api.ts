@@ -19,8 +19,8 @@ const post = (body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 })
 
-export async function startConversation(market: 'es' | 'mx'): Promise<ChatState> {
-  return parseChat(await request('/conversations', post({ market })))
+export async function startConversation(market: 'es' | 'mx', language: 'es' | 'en'): Promise<ChatState> {
+  return parseChat(await request('/conversations', post({ market, language })))
 }
 
 export async function getChat(id: string): Promise<ChatState> {

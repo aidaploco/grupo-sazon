@@ -11,6 +11,7 @@ export interface ChatState {
   id: string
   state: string
   done: boolean
+  language: 'es' | 'en'
   messages: ChatMessage[]
 }
 
@@ -18,6 +19,7 @@ export interface ReplyResult {
   reply: string | null
   done: boolean
   state: string
+  language: 'es' | 'en'
 }
 
 export interface Headline {

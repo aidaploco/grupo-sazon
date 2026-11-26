@@ -4,6 +4,8 @@ import { ArrowUp } from 'lucide-react'
 import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
 import { ApiError, getChat, sendMessage } from '@/lib/api'
+import { messageText } from '@/lib/format'
+import { COPY, type Lang } from '@/lib/i18n'
 import { newId } from '@/lib/id'
 import type { ChatMessage } from '@/lib/types'
 
@@ -21,6 +23,8 @@ interface Pending {
 export default function Chat({ conversationId, onTurn }: Props) {
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [loaded, setLoaded] = useState(false)
+  const [lang, setLang] = useState<Lang>('es') // the page's own words follow the conversation
+  const t = COPY[lang]
   const [done, setDone] = useState(false)
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
@@ -36,10 +40,11 @@ export default function Chat({ conversationId, onTurn }: Props) {
       .then((chat) => {
         if (!alive) return
         setMessages(chat.messages)
+        setLang(chat.language)
         setDone(chat.done)
         setLoaded(true)
       })
-      .catch(() => alive && setError('This conversation could not be loaded.'))
+      .catch(() => alive && setError('load'))
     return () => {
       alive = false
     }
@@ -71,6 +76,7 @@ export default function Chat({ conversationId, onTurn }: Props) {
       pending.current = null
       setCanRetry(false)
       if (result.reply) setMessages((m) => [...m, { id: `agent-${current.clientId}`, role: 'agent', text: result.reply ?? '', at: '' }])
+      setLang(result.language)
       if (result.done) setDone(true)
       onTurn?.()
     } catch (err) {
@@ -80,11 +86,11 @@ export default function Chat({ conversationId, onTurn }: Props) {
         setCanRetry(false)
         setMessages((m) => m.filter((x) => x.id !== `local-${current.clientId}`))
         setDraft(current.text)
-        setError('That message could not be sent. Try a shorter one.')
+        setError('refused')
       } else {
         // Network or server trouble: the same text and id can be sent again safely.
         setCanRetry(true)
-        setError('Could not send. Press send to try again.')
+        setError('send')
       }
     } finally {
       setSending(false)
@@ -94,7 +100,7 @@ export default function Chat({ conversationId, onTurn }: Props) {
   return (
     <section className="flex h-full min-h-0 flex-col" aria-label="Chat">
       <ol className="flex-1 space-y-2.5 overflow-y-auto py-4 pl-1 pr-3" aria-live="polite">
-        {!loaded && !error && <li className="text-sm text-muted">Loading…</li>}
+        {!loaded && !error && <li className="text-sm text-muted">{t.loading}</li>}
         {messages.map((m) => (
           <li
             key={m.id}
@@ -104,11 +110,11 @@ export default function Chat({ conversationId, onTurn }: Props) {
                 : 'mr-auto rounded-bl-md border border-line bg-card'
             }`}
           >
-            {m.text}
+            {m.role === 'candidate' ? messageText(m.text) : m.text}
           </li>
         ))}
         {sending && (
-          <li className="mr-auto flex w-fit items-center gap-1 rounded-2xl rounded-bl-md border border-line bg-card px-3.5 py-3" aria-label="Typing">
+          <li className="mr-auto flex w-fit items-center gap-1 rounded-2xl rounded-bl-md border border-line bg-card px-3.5 py-3" aria-label={t.typing}>
             <span className="dot size-1.5 rounded-full bg-muted" />
             <span className="dot size-1.5 rounded-full bg-muted" />
             <span className="dot size-1.5 rounded-full bg-muted" />
@@ -119,14 +125,14 @@ export default function Chat({ conversationId, onTurn }: Props) {
 
       {error && (
         <p role="alert" className="pb-2 text-sm text-bad">
-          {error}
+          {error === 'load' ? t.loadFailed : error === 'refused' ? t.refused : t.sendFailed}
         </p>
       )}
       {done ? (
         <div className="rounded-xl border border-line bg-card p-4 text-center text-sm">
-          <p className="font-medium">La conversación ha terminado. ¡Gracias!</p>
+          <p className="font-medium">{t.ended}</p>
           <Link href="/" className="mt-1 inline-block text-accent hover:underline">
-            Empezar otra
+            {t.another}
           </Link>
         </div>
       ) : (
@@ -136,15 +142,15 @@ export default function Chat({ conversationId, onTurn }: Props) {
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             maxLength={2000}
-            placeholder="Escribe tu respuesta…"
-            aria-label="Tu mensaje"
+            placeholder={t.placeholder}
+            aria-label={t.yourMessage}
             disabled={sending || !loaded}
             className="min-w-0 flex-1 rounded-xl border border-line bg-card px-3.5 py-2.5 text-[15px] outline-none transition focus:border-accent disabled:opacity-60"
           />
           <button
             type="submit"
             disabled={sending || !loaded || (!draft.trim() && !canRetry)}
-            aria-label="Enviar"
+            aria-label={t.send}
             className="grid size-11 shrink-0 place-items-center rounded-xl bg-accent text-accent-ink transition hover:opacity-90 disabled:opacity-40"
           >
             <ArrowUp size={18} aria-hidden />

@@ -34,6 +34,7 @@ class Reason(StrEnum):
     UNVALIDATED_FIELD = "unvalidated_field"
     CONSENT_DECLINED = "consent_declined"
     SILENCE = "silence"
+    NO_PROGRESS = "no_progress"
 
 
 # Each reason belongs to exactly one terminal state. Keeping this next to the
@@ -47,6 +48,7 @@ REASON_STATE: Mapping[Reason, State] = MappingProxyType(
         Reason.UNREADABLE_LICENCE: State.NEEDS_REVIEW,
         Reason.UNREADABLE_CITY: State.NEEDS_REVIEW,
         Reason.UNVALIDATED_FIELD: State.NEEDS_REVIEW,
+        Reason.NO_PROGRESS: State.NEEDS_REVIEW,
         Reason.CONSENT_DECLINED: State.ABANDONED,
         Reason.SILENCE: State.ABANDONED,
     }

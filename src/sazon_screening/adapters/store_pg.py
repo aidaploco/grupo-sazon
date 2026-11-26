@@ -20,6 +20,7 @@ from sazon_screening.core.models import (
     CommitResult,
     ConversationRecord,
     InboundResult,
+    Lang,
     MessageRecord,
     TurnCommit,
 )
@@ -77,7 +78,12 @@ class PgStore:
     # --- conversations ------------------------------------------------------
 
     def create_conversation(
-        self, *, channel: str, market: Literal["es", "mx"], phone_e164: str | None = None
+        self,
+        *,
+        channel: str,
+        market: Literal["es", "mx"],
+        phone_e164: str | None = None,
+        language: Lang = "es",
     ) -> ConversationRecord:
         with self._pool.connection() as conn, conn.transaction():
             if phone_e164 is None:
@@ -93,9 +99,9 @@ class PgStore:
                 ).fetchone()
             assert candidate is not None
             row = conn.execute(
-                "INSERT INTO conversations (candidate_id, channel, market, state) "
-                "VALUES (%s, %s, %s, 'new') RETURNING *",
-                (candidate["id"], channel, market),
+                "INSERT INTO conversations (candidate_id, channel, market, state, language) "
+                "VALUES (%s, %s, %s, 'new', %s) RETURNING *",
+                (candidate["id"], channel, market, language),
             ).fetchone()
         assert row is not None
         return ConversationRecord.model_validate(row)
@@ -269,6 +275,12 @@ class PgStore:
                 conn.execute(
                     "UPDATE messages SET processed_at = now() WHERE id = %s",
                     (commit.inbound_message_id,),
+                )
+            if commit.erase_candidate_text:
+                # Every message they sent, including an earlier unclear answer. Our own lines stay.
+                conn.execute(
+                    "UPDATE messages SET body = '' WHERE conversation_id = %s AND direction = 'in'",
+                    (commit.conversation_id,),
                 )
         return CommitResult(ok=True, record=ConversationRecord.model_validate(row))
 
