@@ -15,6 +15,10 @@ interface Props {
   onTurn?: () => void
 }
 
+// How often an open chat asks the server for messages it did not send itself. The web has no push, so
+// this is how a nudge from the sweeper reaches someone who has left the tab open.
+const POLL_MS = 5000
+
 interface Pending {
   text: string
   clientId: string
@@ -31,6 +35,7 @@ export default function Chat({ conversationId, onTurn }: Props) {
   const [error, setError] = useState<string | null>(null)
   const [canRetry, setCanRetry] = useState(false) // a message is waiting to be sent again
   const pending = useRef<Pending | null>(null) // kept so a retry reuses the same id
+  const busy = useRef(false) // a send is in flight: do not let a poll overwrite what is on screen
   const bottom = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
 
@@ -50,6 +55,21 @@ export default function Chat({ conversationId, onTurn }: Props) {
     }
   }, [conversationId])
 
+  useEffect(() => {
+    if (!loaded || done) return
+    const timer = setInterval(() => {
+      if (busy.current || pending.current || document.hidden) return
+      getChat(conversationId)
+        .then((chat) => {
+          if (busy.current || pending.current) return // they started typing and sending meanwhile
+          setMessages(chat.messages) // the server's list is the truth: no duplicates of our bubbles
+          setLang(chat.language)
+          setDone(chat.done)
+        })
+        .catch(() => {}) // a missed poll is not worth telling the applicant about
+    }, POLL_MS)
+    return () => clearInterval(timer)
+  }, [conversationId, loaded, done])
   useEffect(() => {
     // A block body, not `=> scrollIntoView(...)`: an effect must return nothing or a cleanup.
     bottom.current?.scrollIntoView({ block: 'end', behavior: 'smooth' })
@@ -71,6 +91,7 @@ export default function Chat({ conversationId, onTurn }: Props) {
     }
     const current = pending.current
     setSending(true)
+    busy.current = true
     try {
       const result = await sendMessage(conversationId, current.text, current.clientId)
       pending.current = null
@@ -93,6 +114,7 @@ export default function Chat({ conversationId, onTurn }: Props) {
         setError('send')
       }
     } finally {
+      busy.current = false
       setSending(false)
     }
   }

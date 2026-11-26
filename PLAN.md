@@ -5,7 +5,7 @@ Working plan for the project. It condenses two earlier documents, kept in `docs/
 - **Phase 1 design** (`docs/phase1-design.md`): how the conversation works. Cited as **P1 §n**.
 - **Phase 2 build plan** (`docs/phase2-build-plan.md`): architecture, data model, scope. Cited as **P2 §n**. Parts of it are superseded (the turn lifecycle, the LLM choice); see §2 and `docs/tool-loop-evaluation.md`.
 
-Status: **M1 to M3 are done and merged; M4 is built and in review (PR #3)** (see §7). Values marked ASSUMED are ours, not the client's.
+Status: **M1 to M4 are done and merged; M5 is built on its branch** (see §7). Values marked ASSUMED are ours, not the client's.
 
 ---
 
@@ -115,7 +115,7 @@ grupo-sazon/
 
 ## 4. Data model and state machine
 
-Tables (full columns and constraints in P2 §3): `candidates`, `conversations`, `messages`, `transitions` (insert-only), `field_history` (insert-only). Planned: `jobs`, `audit_events`, `recruiters`.
+Tables (full columns and constraints in P2 §3): `candidates`, `conversations`, `messages`, `transitions` (insert-only), `field_history` (insert-only). Planned: `audit_events`, `recruiters`, and `jobs` (deferred: the sweeper claims conversation rows directly; the table returns with the WhatsApp outbox).
 
 - Candidates and conversations are separate because reapplying opens a new conversation (P1 §2).
 - `fields` on the conversation is the current view; `field_history` is the record. A correction appends a row.
@@ -166,7 +166,7 @@ Milestones, not days. Each is a vertical slice that ends with something runnable
 | M1 | Thin end-to-end slice (console, Spanish, real model, Postgres) | MUST (core) — **done** |
 | M2 | Browser surfaces: web chat, the behind-the-scenes trace view, recruiter list and detail (no login) | MUST |
 | M3 | Conversation breadth: English, the Spain/Mexico overlay, the remaining edge cases | MUST |
-| M4 | Safety and gate: input guardrails, eval suite and CI gate, model comparison, README draft | MUST complete — **built, in review** |
+| M4 | Safety and gate: input guardrails, eval suite and CI gate, model comparison, README draft | MUST complete — **done** |
 | M5 | Sweeper and nudges | SHOULD |
 | M6 | Full eval suite | SHOULD |
 | M7 | Erase endpoint and retention job | SHOULD |
@@ -243,10 +243,17 @@ Found and fixed along the way (each with a test that fails on the old code): out
 
 ### M5 — Sweeper and nudges
 
-- [ ] `worker.py`: stalled at 30 min, nudges at about 4 h and 24 h outside 21:00–08:00 local, abandoned at 72 h, job claiming with `SKIP LOCKED`.
-- [ ] Store test for two workers claiming the same job; behaviour tests on a fake clock.
+Built on branch `m5-sweeper-and-nudges` (2026-11-26).
 
-**Exit check:** with the fake clock, a silent candidate goes stalled, then nudged inside allowed hours only, then abandoned; a reply resumes them.
+- [x] **The rules** (`core/silence.py`, pure): stalled after **10 minutes** without a reply (changed from 30 on 2026-11-26), nudges at about 4 h and 24 h, abandoned at 72 h, all measured from the assistant's last question; a nudge does not restart the clock. Nudges are never sent 21:00 to 08:00 local (Madrid or Mexico City, daylight saving included), never before consent, and a nudge whose moment passed (the worker was down) is skipped, not sent late. Stalling and abandoning happen at any hour and send nothing.
+- [x] **The worker** (`worker.py`, a compose service that gets only the database URL): every 30 seconds it applies the rules to what is due. Timings are settings and accept fractions, so a demo can use seconds.
+- [x] **Claiming is `FOR UPDATE SKIP LOCKED` on the conversation row, not a jobs table** (decision, 2026-11-26): the row is the one source of truth, each conversation is its own transaction (a bad row does not stop the sweep), and a conversation with an unprocessed inbound message is skipped (a turn is running for it). The jobs table comes back with the WhatsApp outbox, where it is needed.
+- [x] **Resuming.** A reply to a stalled conversation resumes it in its own commit before the turn runs (a stalled conversation may only go to in_progress or abandoned, so a turn that qualified or disqualified them would have raised); a reply to one abandoned for silence is told so, not "a recruiter will be in touch". `nudge_1` is a statement, not a yes/no question.
+- [x] **The web chat polls** every 5 seconds while open, so a nudge reaches an applicant who left the tab open (the web has no push).
+- [x] Tests: the rules on dates (boundaries, both markets' quiet hours, daylight saving, the grace window); two workers on a real Postgres never act on the same conversation; behaviour tests with the clock moved by hand, including the exit check and a stalled applicant whose reply qualifies, disqualifies or just answers; the chat's polling.
+- [ ] A real-model check that a "sí" to a nudge is read as a reply and not as a stray answer, for an applicant stalled at the licence question and at the read-back.
+
+**Exit check, met in tests and end to end:** with the clock moved by hand, a silent applicant goes stalled, then is nudged inside allowed hours only, then abandoned, and a reply resumes them. With demo timings the real worker did the same to a live web conversation, and the nudge appeared in its chat.
 
 ### M6 — Full eval suite
 

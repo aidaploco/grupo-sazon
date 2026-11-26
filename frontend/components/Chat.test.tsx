@@ -1,5 +1,6 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { act } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Chat from './Chat'
 
@@ -122,5 +123,55 @@ describe('Chat', () => {
     mockFetch(() => json({}, 404))
     render(<Chat conversationId={ID} />)
     expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo cargar')
+  })
+
+  describe('polling for messages the applicant did not send', () => {
+    beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }))
+    afterEach(() => vi.useRealTimers())
+
+    const nudge = { id: 'n1', role: 'agent', text: 'Tu solicitud sigue abierta: respóndeme cuando puedas.', at: '' }
+
+    it('shows a nudge that arrives while the chat is open', async () => {
+      let polls = 0
+      mockFetch(() => chatState(++polls === 1 ? [opening] : [opening, nudge]))
+      render(<Chat conversationId={ID} />)
+      await screen.findByText(opening.text)
+      expect(screen.queryByText(nudge.text)).toBeNull()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5100)
+      })
+      expect(await screen.findByText(nudge.text)).toBeInTheDocument()
+    })
+
+    it('does not duplicate the applicant’s own bubbles when it polls after a send', async () => {
+      const server = [opening]
+      mockFetch((_, init) => {
+        if (init?.method === 'POST') {
+          server.push({ id: 's1', role: 'candidate', text: 'hola', at: '' }, { id: 's2', role: 'agent', text: '¿Tienes carnet?', at: '' })
+          return json({ reply: '¿Tienes carnet?', done: false, state: 'in_progress', language: 'es' })
+        }
+        return chatState([...server])
+      })
+      render(<Chat conversationId={ID} />)
+      await screen.findByText(opening.text)
+      await userEvent.type(screen.getByLabelText('Tu mensaje'), 'hola{Enter}')
+      expect(await screen.findByText('¿Tienes carnet?')).toBeInTheDocument()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5100)
+      })
+      expect(screen.getAllByText('hola')).toHaveLength(1)
+      expect(screen.getAllByText('¿Tienes carnet?')).toHaveLength(1)
+    })
+
+    it('stops polling once the conversation is over', async () => {
+      const fetchMock = mockFetch(() => chatState([opening], true))
+      render(<Chat conversationId={ID} />)
+      await screen.findByText(/ha terminado/)
+      const calls = fetchMock.mock.calls.length
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20000)
+      })
+      expect(fetchMock.mock.calls.length).toBe(calls)
+    })
   })
 })
