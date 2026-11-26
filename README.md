@@ -164,6 +164,8 @@ The simulated-applicant evaluation (`evals/simulate.py`) spends real API money; 
 - A message the input guard flags is dropped whole, including any real answer in it; the applicant has to send that part again.
 - The guard fails open: if it errors or is slow the message goes through, with the code-side gates still in force and the trace saying so.
 - A nudge reaches a web applicant only while their chat is open (it polls every 5 seconds); the web has no push. A real channel such as WhatsApp would deliver it.
+- Languages other than Spanish and English (Catalan, Portuguese and French were tried) are understood and the answers are stored correctly, but the agent keeps replying in Spanish and the record's language stays `es`. A licence "no" written in another language is confirmed first, then the applicant is disqualified, so it is safe but takes one extra turn.
+- A bare "sí" to a reminder at the licence question is saved as a yes to that question; the read-back that follows lets the applicant correct it. At the read-back itself, a bare "sí" after a period of silence does not confirm: the summary is shown again first.
 - The recruiter pages have no login, so they are for local use only. WhatsApp is a design document, not a channel.
 
 ## Documents

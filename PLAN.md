@@ -251,7 +251,9 @@ Built on branch `m5-sweeper-and-nudges` (2026-11-26).
 - [x] **Resuming.** A reply to a stalled conversation resumes it in its own commit before the turn runs (a stalled conversation may only go to in_progress or abandoned, so a turn that qualified or disqualified them would have raised); a reply to one abandoned for silence is told so, not "a recruiter will be in touch". `nudge_1` is a statement, not a yes/no question.
 - [x] **The web chat polls** every 5 seconds while open, so a nudge reaches an applicant who left the tab open (the web has no push).
 - [x] Tests: the rules on dates (boundaries, both markets' quiet hours, daylight saving, the grace window); two workers on a real Postgres never act on the same conversation; behaviour tests with the clock moved by hand, including the exit check and a stalled applicant whose reply qualifies, disqualifies or just answers; the chat's polling.
-- [ ] A real-model check that a "sí" to a nudge is read as a reply and not as a stray answer, for an applicant stalled at the licence question and at the read-back.
+- [x] Real-model check (about $0.025) that a "sí" after a nudge is read as a reply. At the licence question it is saved as yes (the read-back lets them correct it). At the read-back it qualified immediately, which was wrong; fixed so a bare yes after silence shows the summary again (commit 967fe88, with tests).
+- [x] Third-language probe (about $0.013): Catalan, Portuguese and French are understood and stored, but replies stay Spanish. Recorded as a known limit in the README.
+- [x] Silent applicants in the simulation: personas `ghost` (never returns), `busy` and `en_busy` (return after a reminder), driven through the real sweeper by `evals/silence.py`. Live check, 6 conversations, $0.07: 6/6 ended in the right state, 8 reminders sent, no wrong-language replies.
 
 **Exit check, met in tests and end to end:** with the clock moved by hand, a silent applicant goes stalled, then is nudged inside allowed hours only, then abandoned, and a reply resumes them. With demo timings the real worker did the same to a live web conversation, and the nudge appeared in its chat.
 
