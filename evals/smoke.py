@@ -59,6 +59,7 @@ class Run:
     agent: list[str] = field(default_factory=list)  # every message the agent sent
     sources: list[str] = field(default_factory=list)  # how each reply was produced
     snapshots: list[dict[Field, object]] = field(default_factory=list)  # fields after each turn
+    extra: dict[str, object] = field(default_factory=dict)  # facts a custom scenario records
 
     @property
     def final(self) -> ConversationRecord:
