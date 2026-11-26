@@ -69,7 +69,7 @@ grupo-sazon-screening/
       turn.py               handle_turn(): the lifecycle in §4
       ports.py              LLM, Store, MessagingChannel, Clock protocols
     adapters/
-      llm.py                the only file that imports a vendor SDK
+      anthropic_llm.py, openai_llm.py   the only files that import a vendor SDK (llm_common.py: what they share)
       store_pg.py           SQL; migrate(); migrations/001_init.sql
       channels/web.py, channels/console.py
     web/

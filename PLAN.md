@@ -5,7 +5,7 @@ Working plan for the project. It condenses two earlier documents, kept in `docs/
 - **Phase 1 design** (`docs/phase1-design.md`): how the conversation works. Cited as **P1 §n**.
 - **Phase 2 build plan** (`docs/phase2-build-plan.md`): architecture, data model, scope. Cited as **P2 §n**. Parts of it are superseded (the turn lifecycle, the LLM choice); see §2 and `docs/tool-loop-evaluation.md`.
 
-Status: **M1 and M2 are done and merged; M3 is built on its branch** (see §7). Values marked ASSUMED are ours, not the client's.
+Status: **M1 to M3 are done and merged; M4 is built and in review (PR #3)** (see §7). Values marked ASSUMED are ours, not the client's.
 
 ---
 
@@ -46,7 +46,7 @@ The spec's two required items are the conversational agent and the recruiter tra
 
 | # | Decision | Choice |
 |---|---|---|
-| 1 | LLM | **Claude Sonnet 5.5 at low effort runs the conversation; Claude Haiku 5.5 judges consent and reads every message in parallel (the safety net).** Ids pinned in settings, verified 2026-11-24. Haiku as the agent model is a one-line setting (10× cheaper, but it forgets to save answers about one message in six and relies on the net). An OpenAI model is compared in M4 on the same evals. Evidence: `docs/tool-loop-evaluation.md`. |
+| 1 | LLM | **OpenAI `gpt-6.2-sol` at low effort runs the conversation; OpenAI `gpt-6-luna` (reasoning off) judges consent, reads every message in parallel (the safety net) and screens for injection and abuse, so the system runs on one vendor and one key.** Chosen on 2026-11-25 by a pre-registered comparison of four models (`docs/model-comparison.md`): Sol tied Sonnet 5.5 on accuracy, had the steadier tail latency (p95 30% lower, no deadline hits), and with prompt caching cost about a quarter as much. Claude Sonnet 5.5 is one setting away (`AGENT_PROVIDER=anthropic`). Haiku and `gpt-6-luna` were ruled out as *agent* models by answering in the wrong language. As the *small* model Luna matched Claude Haiku 5.5 (identical guard verdicts on 103 messages, 24 of 24 conversations right, same price); it missed one pre-registered threshold, which traced to a scoring artifact, and was adopted on that evidence on 2026-11-26 (`docs/model-comparison.md`, follow-up 2). Haiku is one setting away. Ids pinned in settings. Evidence: `docs/tool-loop-evaluation.md`, `docs/model-comparison.md`. |
 | 2 | Agent shape | A **bounded tool loop**: `save_answer(field, said, value, certainty)`, `resolve_confirmation`, `flag_for_recruiter`. Not multi-agent: one agent, three tools, nothing that writes to the database. The FAQ stays in the prompt (no RAG, no scheduling tool). |
 | 3 | Re-asks | **Four per field** (Phase 1 said two). The screening runs without a person in the conversation, so the agent gets more chances to settle an unclear answer itself. An unclear licence gets two clarifying questions. Out of attempts: `needs_review`, a visible queue, never a block on the candidate. A failed read-back hands over only after five attempts, as a last resort against an endless loop. |
 | 4 | Start date | An exact day is not required at screening. The agent asks once roughly which day; if the candidate cannot say, it records the week as **approximate**, in their own words, flagged for the recruiter. |
@@ -61,7 +61,7 @@ The spec's two required items are the conversational agent and the recruiter tra
 ## 3. Architecture
 
 ```
-candidate browser ─┐                                   ┌─ agent model (tool loop, Sonnet)
+candidate browser ─┐                                   ┌─ agent model (tool loop, gpt-6.2-sol)
 console / evals  ──┼─> MessagingChannel ─> turn.py ────┤
 (WhatsApp: design) ┘         │           (lifecycle)   └─ small model (consent judge, safety net)
                              │                │
@@ -103,7 +103,7 @@ grupo-sazon/
       ports.py              LLM, ToolLoop, Store, Clock, MessagingChannel protocols
       (planned) guardrails.py, prompts for resume and re-engagement
     adapters/
-      llm.py                the only file that imports a vendor SDK
+      anthropic_llm.py, openai_llm.py   the only files that import a vendor SDK (llm_common.py: what they share)
       store_pg.py           SQL, migrate(), migrations/ (001 init, 002 message turn index)
       clock.py, channels/console.py
     web/                    app.py (the JSON API: chat, recruiter list/detail, trace), __main__.py
@@ -166,7 +166,7 @@ Milestones, not days. Each is a vertical slice that ends with something runnable
 | M1 | Thin end-to-end slice (console, Spanish, real model, Postgres) | MUST (core) — **done** |
 | M2 | Browser surfaces: web chat, the behind-the-scenes trace view, recruiter list and detail (no login) | MUST |
 | M3 | Conversation breadth: English, the Spain/Mexico overlay, the remaining edge cases | MUST |
-| M4 | Safety and gate: input guardrails, eval suite and CI gate, model comparison, README draft | MUST complete |
+| M4 | Safety and gate: input guardrails, eval suite and CI gate, model comparison, README draft | MUST complete — **built, in review** |
 | M5 | Sweeper and nudges | SHOULD |
 | M6 | Full eval suite | SHOULD |
 | M7 | Erase endpoint and retention job | SHOULD |
@@ -229,14 +229,17 @@ P2 §4 maps every Phase 1 edge case to where it lives; it was the checklist.
 
 ### M4 — Safety and gate
 
-Completes MUST.
+Built on branch `m4-safety-and-gate`, PR #3 (2026-11-26). Completes MUST.
 
-- [ ] Input guardrails: a length cap in code and one small-model verdict for injection, abuse and off-topic.
-- [ ] The eval suite: the simulated-candidate harness grows scenarios with expected outcomes, a gate, and a smoke subset for CI that fails if the API key is missing.
-- [ ] **Model comparison:** the same evals on Sonnet 5.5, Haiku 5.5 and an OpenAI model with adjustable reasoning, behind the adapter. Needs a second adapter. Chosen on accuracy first, then latency, then cost. Writes the LLM justification the README needs.
-- [ ] README draft.
+- [x] **Input guard and length cap.** A small-model verdict on every message after consent (ok, injection, abuse, off-topic), run beside the loop under the same deadline; injection or abuse drops the whole turn, flags the conversation and sends a fixed redirect; a guard that fails carries on. A 2,000-character cap in the core. Measured before it was trusted: `docs/input-guard-evaluation.md`.
+- [x] **The eval gate.** `evals/smoke.py`: five scripted applicants against the real agent, checked against invariants (not a score), plus the guard's labelled cases; fails rather than skips with no key; runs in CI against its own Postgres and is part of `ci-success` (about $0.20 a run). Breaking the guard turns it red. Breaking grounding does not, so the deterministic tests own that and the docstring says so.
+- [x] **Model comparison.** Four agent models on 192 simulated conversations, with the design, budget and rule committed first, then two follow-ups (prompt caching on Sol; Luna as the small model). Chosen: `gpt-6.2-sol` for the conversation and `gpt-6-luna` for the small model, one vendor and one key. A second adapter (`OpenAILoop`, `OpenAISmall`) with one contract test over both vendors. Everything is in `docs/model-comparison.md`.
+- [x] **Structured output everywhere.** Schemas for the agent's reply and tool calls are derived from their Pydantic models; the evaluation harness's rows and the guard's cases are models too; pyright now covers `evals/`.
+- [x] **README draft.**
 
-**Exit check:** CI is green on a clean clone, the smoke gate blocks a deliberately broken guardrail, and every MUST item in §8 is done.
+Found and fixed along the way (each with a test that fails on the old code): out-of-area applicants failing in every model (the prompt never said a confirmation was waiting); a refusal recorded as a name; a provider outage that could end an application; the guard's verdict cut off by a token limit; quotes made only of short words passing the grounding check; the Mexico no-licence wording.
+
+**Exit check, met:** CI is green on all seven jobs; the smoke gate blocks a deliberately broken guardrail; every MUST item in §8 is done. The README is a draft: the sample conversations and the final polish are M10.
 
 ### M5 — Sweeper and nudges
 
@@ -287,6 +290,8 @@ Never cut.
 
 Only if M1–M9 are green. Sentiment, then scheduling, then voice. Voice stays unscheduled unless the framework can hand a turn to `handle_turn`.
 
+**WhatsApp as a real channel** (thought through 2026-11-26, deliberately not started). It is where the applicants are, and I would rank it above voice. The store already fits it: the `(channel, external_message_id)` unique index is webhook de-duplication, `delivery_key` makes a retried send harmless, `candidates.phone_e164` is the identity, and the model never sees the number. What is missing is a real channel port with an inbound half (a webhook that checks the signature and parses the payload into a Pydantic model) and an outbound half (sending with retries and delivery receipts), delivered asynchronously from an outbox because a turn can take 8 s and the provider wants a fast acknowledgement. The outbox is shared with the M5 sweeper, so the two belong together. One design point matters for M5: WhatsApp allows free-form messages only within 24 hours of the applicant's last message, so the 24 h nudge and anything later must be approved templates (the `nudge_1` and `nudge_2` wording is written to serve as their bodies). A demo needs no business verification (a Meta test number or Twilio's sandbox); production does. Telegram is easy to build but is not where these applicants are, so it is skipped; a local webhook driver replaying real WhatsApp payload fixtures proves the abstraction without a phone.
+
 ## 8. Scope tiers and cut line
 
 | Tier | Items |
@@ -302,7 +307,7 @@ The cut line is the M4/M5 boundary. M10 is never cut; if time runs short, cut fr
 - Guardrails stay in M4; the sweeper stays SHOULD.
 - Erase and retention stays at M7, cut after actions and analytics.
 - Design docs and the demo video are deliverables in M10 and are never cut.
-- The agent is an agentic tool loop, not a fixed-line or compose design, and runs on Sonnet 5.5 at low effort by default (§2).
+- The agent is an agentic tool loop, not a fixed-line or compose design, and runs on gpt-6.2-sol at low effort by default (§2; Sonnet 5.5 was the first choice and is one setting away).
 - Model comparison moves to M4, on the same evals, including an OpenAI model.
 
 ## 9. Verification

@@ -29,6 +29,9 @@ from sazon_screening.core.models import (
 )
 
 YesNo = Literal["yes", "no", "unclear"]
+# What the input guard says about a candidate's message. Only "injection" and "abuse" act (the turn
+# is dropped); "off_topic" is recorded for the recruiter's view and changes nothing.
+GuardLabel = Literal["ok", "injection", "abuse", "off_topic"]
 
 
 class Clock(Protocol):
@@ -42,6 +45,19 @@ class LLM(Protocol):
 
     def judge_yes_no(self, text: str) -> YesNo:
         """Classify a reply to a yes/no question. Only called when code cannot tell."""
+        ...
+
+
+class Metered(Protocol):
+    """Anything that counts the tokens it used, so a caller can price a conversation."""
+
+    usage: dict[str, int]
+
+
+class InputGuard(Protocol):
+    def screen(self, question: str, message: str) -> GuardLabel:
+        """Classify a candidate's message, given the assistant's last question for context.
+        May raise: the caller carries on without a verdict rather than blocking a real answer."""
         ...
 
 

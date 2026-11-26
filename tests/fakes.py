@@ -118,5 +118,25 @@ class ScriptedToolLoop:
         return reply, stats
 
 
+class ScriptedGuard:
+    """Returns queued labels (or raises queued exceptions), and records what it was shown."""
+
+    def __init__(self, *labels, delay: float = 0.0) -> None:
+        self.labels = list(labels)
+        self.calls: list[tuple[str, str]] = []
+        self.delay = delay
+
+    def screen(self, question: str, message: str):
+        self.calls.append((question, message))
+        if self.delay:
+            import time
+
+            time.sleep(self.delay)
+        item = self.labels.pop(0) if self.labels else "ok"
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+
 def reply(text: str, asks: str | None, language: Lang = "es") -> LoopReply:
     return LoopReply(reply=text, asks_field=asks, language=language)

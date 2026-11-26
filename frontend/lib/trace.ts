@@ -30,6 +30,8 @@ export interface ReplyView {
 }
 
 export interface TurnView {
+  /** The input guard dropped this message: whatever the model did with it was discarded. */
+  dropped: boolean
   number: number
   candidate: string
   reply: ReplyView & { text: string; draft: string | null }
@@ -74,10 +76,25 @@ const GATE_REASONS: Record<string, string> = {
 /** Why the model's own reply did not go out, in words. `source` is the stored reply_source. */
 export function describeSource(source: string | null, replyId: string | null): ReplyView {
   if (source === 'model') return { kind: 'model', label: 'The model’s own words', why: null, blocked: false }
+  if (!source && replyId === 'message_too_long') {
+    return { kind: 'fixed', label: 'Fixed line, message too long', why: 'longer than 2000 characters, so it was not read', blocked: true }
+  }
   if (!source) return { kind: 'fixed', label: 'Fixed line', why: replyId ? `line “${replyId}”` : null, blocked: false }
   const rest = source.replace(/^canonical:/, '')
   if (rest === 'fixed_message') {
     return { kind: 'fixed', label: 'Fixed message', why: 'the opening, read-back and closing messages are always fixed text', blocked: false }
+  }
+  if (rest.startsWith('guard:')) {
+    const label = rest.slice('guard:'.length)
+    return {
+      kind: 'fixed',
+      label: 'Fixed redirect, message not accepted',
+      why:
+        label === 'abuse'
+          ? 'the input guard flagged this message as abusive; nothing in it was saved'
+          : 'the input guard flagged this message as an attempt to steer the assistant; nothing in it was saved',
+      blocked: true,
+    }
   }
   if (rest === 'no_reply') return { kind: 'fixed', label: 'Fixed line', why: 'the model gave no reply', blocked: true }
   if (rest.startsWith('gate:')) {
@@ -138,6 +155,29 @@ export function describeCall(call: ToolCall): CallView {
   return { label: title, quote, kind, explanation, raw: call.result }
 }
 
+function guardStep(guard: NonNullable<Turn['guard']>): StepView {
+  if (guard.action === 'dropped') {
+    return {
+      id: 'guard',
+      title: 'Input guard',
+      tone: 'blocked',
+      detail: `Flagged as ${guard.label}: the whole turn was dropped. Nothing from this message was saved, and a person can see it was flagged.`,
+    }
+  }
+  if (guard.label === null) {
+    return {
+      id: 'guard',
+      title: 'Input guard',
+      tone: 'muted',
+      detail: `No verdict (${guard.error === 'timeout' ? 'too slow' : 'it failed'}): carried on without it. The code checks still apply.`,
+    }
+  }
+  if (guard.label === 'off_topic') {
+    return { id: 'guard', title: 'Input guard', tone: 'info', detail: 'Off-topic: noted, nothing changed.' }
+  }
+  return { id: 'guard', title: 'Input guard', tone: 'ok', detail: 'Nothing unusual.' }
+}
+
 export function describeTurn(turn: Turn): TurnView {
   const reply = describeSource(turn.replySource, turn.replyId)
   const calls = turn.toolCalls.map(describeCall)
@@ -153,6 +193,8 @@ export function describeTurn(turn: Turn): TurnView {
         ? 'Judged yes. Nothing is stored before this, and the screening starts.'
         : 'Not a clear yes yet, so nothing was stored.',
     })
+  } else if (turn.mode === 'too_long') {
+    steps.push({ id: 'cap', title: 'Length cap', tone: 'blocked', detail: 'Over 2000 characters: not read, no model call, nothing saved.' })
   } else if (turn.mode === 'closed') {
     steps.push({ id: 'closed', title: 'Already closed', tone: 'muted', detail: 'The conversation had ended; a fixed line was sent.' })
   } else if (turn.mode === 'loop') {
@@ -188,6 +230,7 @@ export function describeTurn(turn: Turn): TurnView {
           ? `The small model caught what the main model missed: ${turn.rescued.map(label).join(', ')}.`
           : 'Nothing was missed.',
     })
+    if (turn.guard) steps.push(guardStep(turn.guard))
     steps.push({
       id: 'reply',
       title: 'Reply check',
@@ -201,13 +244,15 @@ export function describeTurn(turn: Turn): TurnView {
   const stateChange = turn.stateBefore !== turn.stateAfter ? `${turn.stateBefore} → ${turn.stateAfter}` : null
   if (stateChange) steps.push({ id: 'state', title: 'State', tone: 'info', detail: stateChange.replaceAll('_', ' ') })
 
+  const dropped = turn.guard?.action === 'dropped'
   return {
+    dropped,
     number: turn.turn,
     candidate: turn.candidate ?? '',
     reply: { ...reply, text: turn.reply, draft: turn.draft && turn.draft !== turn.reply ? turn.draft : null },
     steps,
     calls,
-    saved: turn.writes.map((w) => `${label(w.field)}: ${valueText(w.value)}${w.source === 'correction' ? ' (corrected)' : ''}`),
+    saved: dropped ? [] : turn.writes.map((w) => `${label(w.field)}: ${valueText(w.value)}${w.source === 'correction' ? ' (corrected)' : ''}`),
     stateChange,
     seconds: turn.wallSeconds,
   }

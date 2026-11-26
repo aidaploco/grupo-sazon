@@ -39,10 +39,13 @@ from sazon_screening.core.models import (
     TurnUpdate,
 )
 from sazon_screening.core.outcomes import RULES, Next, Outcome, decide
-from sazon_screening.core.ports import LLM, Clock, LoopOptions, Store, ToolLoop
+from sazon_screening.core.ports import LLM, Clock, InputGuard, LoopOptions, Store, ToolLoop
 from sazon_screening.core.states import TERMINAL, Reason, State
 from sazon_screening.core.validation import Result, validate
 
+MAX_INPUT_CHARS = (
+    2000  # a longer message is not read: a person answering these questions never needs it
+)
 EXTRACT_ATTEMPTS = 2  # one try, one retry, then the fallback line
 STALE_AFTER_SECONDS = 60  # an unprocessed duplicate older than this is processed now
 _TZ = {"es": ZoneInfo("Europe/Madrid"), "mx": ZoneInfo("America/Mexico_City")}
@@ -69,6 +72,8 @@ class Deps:
     # When set, turns after consent run as the bounded tool loop (core/loop.py); otherwise as a
     # plain read of the message (used by the tests and as the safety net's reader).
     tool_llm: ToolLoop | None = None
+    # Screens every message after consent for injection and abuse, beside the loop. None: off.
+    guard: InputGuard | None = None
     loop_options: LoopOptions = field(default_factory=LoopOptions)
 
 
@@ -151,6 +156,8 @@ def handle_turn(
     # Postgres text cannot hold a NUL byte, and nothing a person types needs one. Without this a
     # single stray character would raise inside the store and the candidate would get no reply.
     text = text.replace("\x00", "")
+    too_long = len(text) > MAX_INPUT_CHARS
+    text = text[:MAX_INPUT_CHARS]  # what is stored and shown is capped too
     # 1. Dedupe: the inbound row is committed first, so a redelivery never runs twice.
     inbound = deps.store.record_inbound(conversation_id, channel, external_message_id, text)
     if inbound.duplicate:
@@ -165,7 +172,7 @@ def handle_turn(
     # The turn is rerun once if another turn moved the conversation first, then falls back.
     for _ in range(2):
         record = deps.store.get_conversation(conversation_id)
-        commit_and_text = _run_turn(deps, record, inbound, text)
+        commit_and_text = _run_turn(deps, record, inbound, text, too_long=too_long)
         if commit_and_text is None:
             break
         commit, reply, stats = commit_and_text
@@ -179,7 +186,12 @@ def handle_turn(
 
 
 def _run_turn(
-    deps: Deps, record: ConversationRecord, inbound: InboundResult, text: str
+    deps: Deps,
+    record: ConversationRecord,
+    inbound: InboundResult,
+    text: str,
+    *,
+    too_long: bool = False,
 ) -> tuple[TurnCommit, str, dict[str, Any]] | None:
     plan = _Plan(reasks=dict(record.reask_counts), notes=list(record.notes))
     started = time.monotonic()
@@ -189,6 +201,11 @@ def _run_turn(
     if record.state in TERMINAL:
         plan.reply_id = "already_closed"
         plan.stats["mode"] = "closed"
+    elif too_long:
+        # Not read at all (no model call, no guard, nothing saved): a fixed line asks for less.
+        plan.stats["mode"] = "too_long"
+        plan.reply_id = "message_too_long"
+        plan.pending_field, plan.pending_outcome = record.pending_field, record.pending_outcome
     elif record.consented_at is None:
         plan.stats["mode"] = "consent"
         _consent(deps, record, text, plan)

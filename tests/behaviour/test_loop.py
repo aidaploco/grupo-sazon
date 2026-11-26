@@ -26,13 +26,20 @@ class LoopChat:
         market="es",
         consent="sí",
         judge: list | None = None,
+        guard=None,
     ) -> None:
         self.store = store
         self.llm = ScriptedLLM()
         self.loop = ScriptedToolLoop()
         self.llm.yes_no.extend(judge or [])  # verdicts for replies code cannot read itself
+        self.guard = guard
         self.deps = Deps(
-            store, self.llm, FakeClock(), tool_llm=self.loop, loop_options=options or LoopOptions()
+            store,
+            self.llm,
+            FakeClock(),
+            tool_llm=self.loop,
+            guard=guard,
+            loop_options=options or LoopOptions(),
         )
         self.id = store.create_conversation(channel="console", market=market, language=language).id
         self.opening = begin(self.deps, self.id).reply
@@ -724,3 +731,71 @@ def test_the_prompt_carries_the_rules_the_runs_showed_the_model_needs():
         "settle it yourself",  # disputes are the model's to resolve
     ):
         assert needed in prompt, needed
+
+
+# --- a confirmation the model did not settle ------------------------------------------------
+# Found by the model comparison (all four models): after "no delivery in Quito, is that where you
+# live?", the candidate said "sí, ahí vivo, en Quito". The model saved the city again instead of
+# settling the confirmation, and the system answered with the generic city question, so the
+# candidate repeated themselves until the no-progress valve ended the conversation.
+
+
+def _out_of_area(chat):
+    chat.say("sí", [save(Field.LICENCE, "sí")], reply("¿Dónde vives?", "city"))
+    first = chat.say("vivo en Lima", [save(Field.CITY, "Lima")], reply("Ah.", "city"))
+    assert first.reply == ES["confirm_out_of_area"].format(city="Lima")
+
+
+def test_the_prompt_says_a_confirmation_is_waiting_so_the_model_settles_it(chat):
+    _out_of_area(chat)
+    chat.say("sí, ahí vivo", [("resolve_confirmation", {"answer": "yes"})], reply("Vale.", "name"))
+    prompt = chat.loop.systems[-1]  # the prompt for the turn that answered the confirmation
+    assert "A confirmation is waiting on their yes or no" in prompt
+    assert "we do not deliver in Lima" in prompt and "resolve_confirmation" in prompt
+    assert "Do NOT call save_answer again for that field" in prompt
+
+
+def test_no_confirmation_note_when_nothing_is_waiting(chat):
+    chat.say("sí", [save(Field.LICENCE, "sí")], reply("¿Dónde vives?", "city"))
+    assert "A confirmation is waiting" not in chat.loop.systems[-1]
+
+
+def test_an_unsettled_out_of_area_confirmation_is_asked_again_not_replaced_by_the_city_question(
+    chat,
+):
+    _out_of_area(chat)
+    # The model saves the city again instead of settling the confirmation.
+    result = chat.say(
+        "Sí, ahí vivo, en Lima. ¿Qué pena!",
+        [save(Field.CITY, "Lima")],
+        reply("Entiendo.", "city"),
+    )
+    assert chat.loop.results[-1][0].startswith("error: first call resolve_confirmation")
+    assert result.reply == ES["confirm_out_of_area"].format(
+        city="Lima"
+    )  # not "¿En qué ciudad vives?"
+    assert result.reply != ES["ask_city"]
+    assert chat.record.pending_outcome == "out_of_area:Lima"  # still waiting, not lost
+    assert chat.record.state is State.IN_PROGRESS
+
+
+def test_the_confirmation_can_still_be_settled_on_the_next_try(chat):
+    _out_of_area(chat)
+    chat.say("Sí, ahí vivo, en Lima", [save(Field.CITY, "Lima")], reply("Entiendo.", "city"))
+    chat.say("sí", [("resolve_confirmation", {"answer": "yes"})], reply("Vale.", "name"))
+    last = chat.say("Ana López", [save(Field.NAME, "Ana López")], reply("Gracias.", None))
+    assert last.state is State.DISQUALIFIED and chat.record.outcome_reason.value == "out_of_area"
+
+
+def test_an_unsettled_unsure_reading_is_asked_again_with_the_same_summary(chat):
+    chat.say("sí", [save(Field.LICENCE, "sí")], reply("¿Dónde vives?", "city"))
+    first = chat.say(
+        "madrid o barcelona, no sé",
+        [save(Field.CITY, "madrid o barcelona", "Madrid", certainty="unsure")],
+        reply("¿Madrid?", "confirm"),
+    )
+    assert first.reply and "Madrid" in first.reply
+    # The model asks about something else, so the gate sends the fixed confirmation again.
+    again = chat.say("mmm", [], reply("¿Cómo?", "city"))
+    assert again.reply and again.reply.startswith("Solo para confirmar") and "Madrid" in again.reply
+    assert again.reply != ES["ask_availability"]  # not the next question

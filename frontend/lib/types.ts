@@ -76,6 +76,12 @@ export interface Write {
   outcome: string
 }
 
+export interface GuardRecord {
+  label: string | null
+  error: string | null
+  action: string
+}
+
 /** One turn of the behind-the-scenes record, as stored. Every field has a safe default. */
 export interface Turn {
   turn: number
@@ -99,6 +105,7 @@ export interface Turn {
   rescued: string[]
   replySource: string | null
   draft: string | null
+  guard: GuardRecord | null
 }
 
 export interface TraceData {
