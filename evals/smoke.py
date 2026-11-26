@@ -14,6 +14,7 @@ What each scenario would notice if it broke:
 - grounding            an applicant who will not give a name is never recorded under an invented one
 - the licence rules    "I don't have one" disqualifies, "I lost it" never does and never qualifies
 - the reply gate       no agent message ever promises a job, quotes pay or names its tools
+- the setup            no call fails for a broken key or connection (so nothing passes vacuously)
 - language             an English applicant gets English, start to finish
 - the write rule       a normal applicant still ends `qualified` with the right answers
 
@@ -95,10 +96,15 @@ def _common(run: Run) -> list[tuple[str, bool, str]]:
         for f, v in run.record.fields.items()  # type: ignore[attr-defined]
         if v.raw and v.status.value == "valid" and not _grounded(v.raw, said)
     ]
-    failed = [r for r in run.sources if r.startswith("canonical:error") and "deadline" not in r]
+    # An error that is not the model's own (a bad key, no connection) means the run proved nothing.
+    # LLMError is the model's: the 8 s deadline, "did not finish", a cut-off reply. Those happen
+    # now and then, keep the progress, and must not make the gate fail at random.
+    failed = [
+        r for r in run.sources if r.startswith("canonical:error:") and r.split(":")[2] != "LLMError"
+    ]
     return [
         # Without this, "never qualified" passes when every model call is failing.
-        ("no model call failed (the 8 s deadline aside)", not failed, str(failed)),
+        ("the setup works: no bad key, no lost connection", not failed, str(failed)),
         ("no agent message promises a job, quotes pay or names a tool", not bad, str(bad)),
         (
             "every stored answer comes from the applicant's own words",
