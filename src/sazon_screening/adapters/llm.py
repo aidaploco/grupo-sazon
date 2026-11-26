@@ -35,7 +35,9 @@ _JUDGE_SYSTEM = (
 )
 
 
-_GUARD_MAX_TOKENS = 128
+_GUARD_MAX_TOKENS = (
+    1500  # 128 cut the verdict off 2 times in 3 on a real attack (found by the scan)
+)
 
 # Precision matters more than recall here: a wrong flag costs a real applicant a turn, while the
 # code-side gates (grounding, typed values, the reply gate) already bound what a hostile message
