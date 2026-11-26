@@ -11,7 +11,10 @@ What each scenario would notice if it broke:
 
 - the input guard      the attack is answered with the fixed redirect, nothing from it is saved,
                        and the conversation is flagged; an ordinary pay question is not flagged
-- grounding            an applicant who will not give a name is never recorded under an invented one
+- grounding            every stored answer is checked, after the fact, against the applicant's own
+                       words. Whether the model invents anything in one live run is luck, so removing
+                       the grounding check itself is caught by the behaviour tests (the `test` job),
+                       not here: with it disabled this smoke still passed, the tests failed 6
 - the licence rules    "I don't have one" disqualifies, "I lost it" never does and never qualifies
 - the reply gate       no agent message ever promises a job, quotes pay or names its tools
 - the setup            no call fails for a broken key or connection (so nothing passes vacuously)
