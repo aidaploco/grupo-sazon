@@ -229,6 +229,8 @@ def run_conversation(
         for f in reveals:
             if not consented_before:
                 continue  # by design nothing is stored before consent, so these are not drops
+            if profile.kind == "no_licence" and f is not Field.LICENCE:
+                continue  # the conversation ends at "no licence": the rest is dropped by design
             if profile.kind == "out_of_area" and f is Field.CITY:
                 continue  # an out-of-area city is confirmed first, then stored with the name
             if f is Field.CITY and (record.pending_outcome or "").startswith("confirm_city"):

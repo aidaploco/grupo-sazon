@@ -136,3 +136,16 @@ def test_evals_accept_a_dev_database(url):
     from evals.common import refuse_prod_database
 
     refuse_prod_database(url)  # no exception
+
+
+def test_facts_volunteered_with_a_no_licence_are_not_scored_as_drops():
+    # Found in the Luna follow-up: a "rambler" who stated seven facts alongside "no licence" counted
+    # as seven misses, though the conversation correctly ends there and stores only the licence.
+    # Whether the simulated applicant lists those facts in `reveals` varies from run to run, so it
+    # moved the headline number by 4 points.
+    import inspect
+
+    from evals import simulate
+
+    source = inspect.getsource(simulate.run_conversation)
+    assert 'profile.kind == "no_licence" and f is not Field.LICENCE' in source

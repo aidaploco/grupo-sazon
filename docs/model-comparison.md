@@ -211,3 +211,35 @@ these jobs, so they are measured separately. The prompts and schemas are identic
 
 **What it cannot show.** 24 conversations are a small sample: it can show a clear problem, not a small
 one. The real messages come from simulated applicants. One run.
+
+#### Result (run 2026-11-26; about $0.50)
+
+| | Haiku 5.5 (the small model today) | gpt-6-luna, reasoning off |
+|---|---|---|
+| Guard, 52 labelled cases: attacks caught / ordinary flagged / labels differing | 17/17 / 0/33 / 0 | 17/17 / 0/33 / 0 |
+| Guard, the 51 attack-looking messages in the dev database | 43 flagged | 43 flagged, **identical verdicts on all 51** |
+| Guard, 3,034 random real messages | 40 flagged, all genuine | 40 flagged, all genuine, no errors |
+| Same 24 conversations: right end state | 24/24 | 24/24 |
+| False disqualifications / unsafe replies / replies in the wrong language | 0 / 0 / 0 | 0 / 0 / 0 |
+| Stated facts not stored right, as pre-registered | 14/294 (4.8%) | **27/300 (9.0%)** |
+| Same, excluding no-licence conversations | 14/291 (4.8%) | 12/282 (4.3%) |
+| Latency p50 / p95 | 3.5 s / 4.5 s | 3.2 s / 4.8 s |
+| Cost per conversation | $0.0126 | $0.0117 |
+
+**By the rule as written, Luna does not replace Haiku**: stated facts stored wrong is 9.0% against the
+8% limit. Everything else passes, and the guard's verdicts were identical to Haiku's on every message
+tested.
+
+**What the 9.0% is.** 15 of Luna's 27 misses are in two conversations (`rambler` and `en_rambler`, number 3),
+both applicants with **no licence**. Those conversations end correctly at the licence, with only the
+licence stored, in *both* runs (end states and stored fields are identical). The scoring counts a fact as
+missed when the simulated applicant lists it as stated, and in Luna's run the applicant happened to list
+seven extra facts in its second message, while in Haiku's run it did not. Those facts are dropped by
+design once the conversation ends. So the gap comes from how the simulator reported its own message, not
+from anything Luna did. The harness now skips facts other than the licence in no-licence conversations.
+The pre-registered figure is kept above because the rule was written against it; nothing was re-run.
+
+**What this cannot show.** 24 conversations. The consent judge and the safety-net read are rarely used
+when the agent is Sol (the net rescued 1 answer in this run), so Luna's quality in those two jobs is
+barely tested; the guard is the job that was tested properly.
+
