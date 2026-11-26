@@ -21,8 +21,33 @@ def test_every_run_of_four_per_persona_covers_all_three_outcomes():
     from collections import Counter
 
     kinds = Counter(make_profile(idx, i).kind for idx in range(len(PERSONAS)) for i in range(4))
-    assert kinds["no_licence"] == kinds["out_of_area"] == len(PERSONAS) // 2
-    assert kinds["normal"] == 3 * len(PERSONAS)
+    ghosts = sum(1 for p in PERSONAS if p.quiet == "forever")
+    others = [idx for idx, p in enumerate(PERSONAS) if p.quiet != "forever"]
+    assert kinds["silent"] == 4 * ghosts  # a ghost never finishes, whatever the conversation number
+    assert kinds["no_licence"] == sum(1 for idx in others if idx % 2 == 0)
+    assert kinds["out_of_area"] == sum(1 for idx in others if idx % 2 == 1)
+    assert kinds["normal"] == 3 * len(others)
+
+
+def test_the_applicants_who_go_quiet_are_in_the_set_and_expect_the_right_endings():
+    ghost = next(i for i, p in enumerate(PERSONAS) if p.name == "ghost")
+    busy = next(i for i, p in enumerate(PERSONAS) if p.name == "busy")
+    en_busy = next(i for i, p in enumerate(PERSONAS) if p.name == "en_busy")
+    for i in range(4):
+        profile = make_profile(ghost, i)
+        assert (profile.kind, profile.expected_state, profile.expected_reason) == (
+            "silent",
+            "abandoned",
+            "silence",
+        )
+    assert make_profile(busy, 0).expected_state == "qualified"  # a busy one comes back and finishes
+    assert PERSONAS[en_busy].lang == "en" and PERSONAS[busy].quiet == "returns"
+
+
+def test_a_quiet_applicant_sends_two_to_four_messages_before_the_silence():
+    from evals.personas import quiet_after
+
+    assert [quiet_after(i) for i in range(6)] == [2, 3, 4, 2, 3, 4]
 
 
 def test_english_personas_get_english_profiles_and_start_dates():

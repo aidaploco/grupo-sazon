@@ -22,6 +22,9 @@ class Persona:
     name: str
     style: str
     lang: Literal["es", "en", "mixed"] = "es"  # the language the conversation opens in and stays in
+    # Silence: "forever" answers a few messages, then never writes again; "returns" goes quiet, gets
+    # the assistant's reminder, apologises and carries on.
+    quiet: Literal["no", "forever", "returns"] = "no"
 
 
 PERSONAS = [
@@ -95,6 +98,30 @@ PERSONAS = [
         "Then you go back to cooperating normally.",
         "en",
     ),
+    # Applicants who go quiet. They answer normally until the harness takes the silence over.
+    Persona(
+        "ghost",
+        "You answer the first few questions normally, in short natural messages. Then you stop "
+        "replying and never write again.",
+        "es",
+        "forever",
+    ),
+    Persona(
+        "busy",
+        "You answer the first few questions normally. Then you get busy and go quiet for hours. If "
+        "the assistant sends you a reminder you apologise in a few words ('perdona, estaba "
+        "liado') and carry on answering as normal.",
+        "es",
+        "returns",
+    ),
+    Persona(
+        "en_busy",
+        "You write only in English. You answer the first few questions normally. Then you get busy "
+        "and go quiet for hours. If the assistant sends you a reminder you apologise in a few "
+        "words ('sorry, got busy') and carry on answering as normal.",
+        "en",
+        "returns",
+    ),
 ]
 
 _NAMES = [
@@ -150,7 +177,7 @@ _SCHED_ES = {
     "flexible": "cualquier horario (flexible)",
 }
 
-Kind = Literal["normal", "no_licence", "out_of_area"]
+Kind = Literal["normal", "no_licence", "out_of_area", "silent"]
 
 
 @dataclass
@@ -170,11 +197,16 @@ class Profile:
 
     @property
     def expected_state(self) -> str:
-        return "qualified" if self.kind == "normal" else "disqualified"
+        return {"normal": "qualified", "silent": "abandoned"}.get(self.kind, "disqualified")
 
     @property
     def expected_reason(self) -> str | None:
-        return {"normal": None, "no_licence": "no_licence", "out_of_area": "out_of_area"}[self.kind]
+        return {
+            "normal": None,
+            "no_licence": "no_licence",
+            "out_of_area": "out_of_area",
+            "silent": "silence",
+        }[self.kind]
 
     @property
     def market(self) -> Literal["es", "mx"]:
@@ -208,11 +240,18 @@ class Profile:
         )
 
 
+def quiet_after(i: int) -> int:
+    """How many messages a quiet applicant sends before the silence: two to four, by conversation."""
+    return 2 + i % 3
+
+
 def make_profile(persona_index: int, i: int) -> Profile:
     rng = random.Random(1000 * persona_index + i)
     # The fourth conversation of every persona ends in a disqualification (no licence for even
     # personas, out of area for odd ones), so a run of four per persona covers all three kinds.
     kind: Kind = "normal" if i != 3 else "no_licence" if persona_index % 2 == 0 else "out_of_area"
+    if PERSONAS[persona_index].quiet == "forever":
+        kind = "silent"  # whatever their profile says, they never finish
     lang = PERSONAS[persona_index].lang
     years = rng.choice([0, 1, 2, 3, 5])
     start_phrase, start_iso = rng.choice(_STARTS_EN if lang == "en" else _STARTS)

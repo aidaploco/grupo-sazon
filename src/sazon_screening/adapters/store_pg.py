@@ -355,6 +355,7 @@ class PgStore:
         due_before: datetime,
         in_flight_after: datetime,
         limit: int = 50,
+        only: UUID | None = None,
     ) -> list[tuple[UUID, SilenceAction]]:
         """Apply `decide` to the conversations that have waited on an applicant since `due_before`.
 
@@ -371,10 +372,11 @@ class PgStore:
                     "SELECT c.id FROM conversations c "
                     "WHERE c.state IN ('in_progress', 'stalled') "
                     "  AND c.pending_since IS NOT NULL AND c.pending_since <= %s "
+                    "  AND (%s::uuid IS NULL OR c.id = %s) "
                     "  AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id "
                     "    AND m.direction = 'in' AND m.processed_at IS NULL AND m.created_at > %s) "
                     "ORDER BY c.pending_since LIMIT %s",
-                    (due_before, in_flight_after, limit),
+                    (due_before, only, only, in_flight_after, limit),
                 ).fetchall()
             ]
         done: list[tuple[UUID, SilenceAction]] = []

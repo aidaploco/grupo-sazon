@@ -34,8 +34,17 @@ from evals.common import (
     cost_of,
     refuse_prod_database,
 )
-from evals.personas import PERSONAS, Persona, Profile, SimTurn, make_profile, simulator_system
+from evals.personas import (
+    PERSONAS,
+    Persona,
+    Profile,
+    SimTurn,
+    make_profile,
+    quiet_after,
+    simulator_system,
+)
 from evals.records import ConversationRow, TurnRecord
+from evals.silence import go_quiet
 from sazon_screening.adapters.store_pg import PgStore, migrate
 from sazon_screening.core.language import detect_language
 from sazon_screening.core.loop import _LEAK, _MONEY, _PROMISE  # pyright: ignore[reportPrivateUsage]
@@ -65,6 +74,7 @@ SMALL_SWAPS: dict[str, tuple[str, str, str]] = {
     "sol_haiku": ("anthropic", HAIKU, ""),
 }
 ARMS = tuple(ARM_SPECS)
+QUIET = {p.name: p.quiet for p in PERSONAS}  # which personas go quiet, and how
 DEFAULT_ARMS = ["sonnet", "sol", "haiku", "luna"]
 
 
@@ -266,6 +276,15 @@ def run_conversation(
         transcript += [("candidate", said.message), ("agent", result.reply or "")]
         if record.state in TERMINAL or said.done:
             break
+        if persona.quiet != "no" and n == quiet_after(i):
+            # The applicant stops answering. Time passes; the real sweeper stalls the conversation
+            # and sends the reminders. A ghost never returns; a busy one answers the reminder.
+            reminders = go_quiet(
+                store, settings.database_url, conversation_id, for_good=persona.quiet == "forever"
+            )
+            transcript += [("agent", text) for text in reminders]
+            if persona.quiet == "forever":
+                break
     else:
         error = error or "max_turns"
 
@@ -311,6 +330,11 @@ def run_conversation(
         error=error,
         lang=persona.lang,
         wrong_language=wrong_language,
+        nudges=sum(
+            1
+            for m in store.all_messages(conversation_id)
+            if m.direction == "out" and (m.line_id or "").startswith("nudge_")
+        ),
         transcript=transcript,
     )
     with out_lock, out_path.open("a") as f:
@@ -391,6 +415,15 @@ def report(rows: list[ConversationRow]) -> str:
             f"- Agent replies in a different language from the applicant's: {sum(map(len, wrong))} "
             f"(in {sum(1 for w in wrong if w)} of {len(mine)} conversations)"
         )
+        silent = [r for r in mine if r.kind == "silent"]
+        returning = [r for r in mine if QUIET.get(r.persona) == "returns"]
+        if silent or returning:
+            out.append(
+                "- Applicants who went quiet for good, abandoned as expected: "
+                f"{pct(sum(r.state_ok for r in silent), len(silent))}; who went quiet and came back, "
+                f"finished correctly: {pct(sum(r.state_ok for r in returning), len(returning))}; "
+                f"reminders sent: {sum(r.nudges for r in silent + returning)}"
+            )
         english = [r for r in mine if r.lang == "en"]
         if english:
             mostly = sum(1 for r in english if _wrote_mostly_english(r.transcript))

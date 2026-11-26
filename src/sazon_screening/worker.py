@@ -40,15 +40,21 @@ def silence_policy(settings: Settings) -> SilencePolicy:
 
 
 def run_once(
-    store: PgStore, clock: Clock, policy: SilencePolicy, *, limit: int = 100
+    store: PgStore,
+    clock: Clock,
+    policy: SilencePolicy,
+    *,
+    limit: int = 100,
+    only: UUID | None = None,
 ) -> list[tuple[UUID, SilenceAction]]:
-    """One pass: whatever is due right now."""
+    """One pass: whatever is due right now (or only `only`, for a harness driving one at a time)."""
     now = clock.now()
     done = store.sweep(
         lambda record: decide(record, now, policy),
         due_before=now - policy.stall_after,
         in_flight_after=now - IN_FLIGHT,
         limit=limit,
+        only=only,
     )
     for conversation_id, action in done:
         log.info("%s: %s", conversation_id, type(action).__name__.lower())
