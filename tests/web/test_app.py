@@ -73,6 +73,7 @@ def test_a_chat_turn_returns_only_the_reply_state_and_done(site):
         "reply": "¡Genial! ¿En qué ciudad vives?",
         "done": False,
         "state": "in_progress",
+        "language": "es",
     }  # no stats, no trace, nothing about the model
     chat = site.client.get(f"/api/conversations/{cid}").json()
     assert set(chat) == {"id", "state", "done", "language", "messages"}
@@ -254,3 +255,12 @@ def test_a_nul_character_through_the_api_does_not_crash_the_turn(site):
     site.loop.script.append(([], reply("¿Tienes carnet?", "licence")))
     res = site.say(cid, "hola\u0000mundo")
     assert res.status_code == 200 and res.json()["reply"]
+
+
+def test_an_english_chat_opens_in_english_and_reports_its_language(site):
+    res = site.client.post("/api/conversations", json={"market": "mx", "language": "en"})
+    data = res.json()
+    assert data["language"] == "en" and "automated assistant" in data["messages"][0]["text"]
+    reply_ = site.say(data["id"], "yes please")
+    assert reply_.json()["language"] == "en" and "driver's license" in reply_.json()["reply"]
+    assert site.client.post("/api/conversations", json={"language": "fr"}).status_code == 422

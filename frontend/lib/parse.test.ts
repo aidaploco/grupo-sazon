@@ -3,8 +3,8 @@ import { parseChat, parseDetail, parseList, parseReply, parseTrace } from './par
 
 describe('parsing what the API sends', () => {
   it('turns anything malformed into a safe default', () => {
-    expect(parseChat(null)).toEqual({ id: '', state: '', done: false, messages: [] })
-    expect(parseReply('x')).toEqual({ reply: null, done: false, state: '' })
+    expect(parseChat(null)).toEqual({ id: '', state: '', done: false, language: 'es', messages: [] })
+    expect(parseReply('x')).toEqual({ reply: null, done: false, state: '', language: 'es' })
     expect(parseList(42)).toEqual({ counts: {}, items: [] })
     expect(parseTrace([]).turns).toEqual([])
     expect(parseDetail(undefined).summary.fields).toEqual({})

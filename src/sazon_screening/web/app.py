@@ -127,9 +127,15 @@ def create_app(deps: Deps, store: PgStore) -> FastAPI:
         # The dedupe index spans all conversations, so the id carries the conversation.
         external_id = f"{conversation_id}:{body.client_id}"
         result = handle_turn(deps, record.id, text, external_id, channel=CHANNEL)
-        # Only the reply and whether the chat is over go to the browser: never the trace.
+        # Only the reply, whether the chat is over and its language go to the browser (the page's
+        # own text follows the language): never the trace.
         return JSONResponse(
-            {"reply": result.reply, "done": result.state in TERMINAL, "state": result.state.value}
+            {
+                "reply": result.reply,
+                "done": result.state in TERMINAL,
+                "state": result.state.value,
+                "language": store.get_conversation(record.id).language,
+            }
         )
 
     # --- recruiter endpoints --------------------------------------------------
