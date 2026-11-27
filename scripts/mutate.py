@@ -82,6 +82,19 @@ MUTATIONS = [
     M("loop: a dropped turn keeps its saves", "core/loop.py", "plan.writes.clear()", "pass"),
     M("loop: a dropped turn is not flagged", "core/loop.py", "    plan.flagged = True\n    run.resolved", "    run.resolved"),
     M("loop: a guard error blocks the turn", "core/loop.py", "return _Guarded(None, f\"{type(exc).__name__}\", time.monotonic() - started)", "raise"),
+    # erasure and retention
+    M("erase: the candidate row stays", "adapters/store_pg.py", '        conn.execute("DELETE FROM candidates WHERE id = %s", (candidate_id,))\n', "        pass\n"),
+    M("erase: no audit event", "adapters/store_pg.py", "\"VALUES ('erased', %s, %s, %s)\",", "\"SELECT 1 WHERE %s::text IS NULL AND %s::uuid IS NULL AND %s::jsonb IS NULL\","),
+    M("erase: the traces stay", "adapters/store_pg.py", '"DELETE FROM turn_traces WHERE conversation_id IN "', '"DELETE FROM turn_traces WHERE FALSE AND conversation_id IN "'),
+    M("erase: a second erase writes a second event", "adapters/store_pg.py", "        if found is None:\n            return None\n", "        if found is None:\n            found = {}\n"),
+    M("erase: the reason is not recorded", "adapters/store_pg.py", 'Jsonb({"reason": reason, "removed": removed})', 'Jsonb({"removed": removed})'),
+    M("retention: recent messages do not count as activity", "adapters/store_pg.py", '"  COALESCE((SELECT max(m.created_at) FROM messages m WHERE m.conversation_id = v.id), "\n    "           v.started_at)) >= %(before)s"', '"  v.started_at) >= %(before)s"'),
+    M("retention: activity never protects a candidate", "adapters/store_pg.py", "NOT EXISTS (\" + _ACTIVE_SINCE + \")", "NOT EXISTS (\" + _ACTIVE_SINCE + \" LIMIT 0)"),
+    M("retention: no recheck under the lock", "adapters/store_pg.py", "if expired_before is not None and _active_since(conn, candidate_id, expired_before):", "if False:"),
+    M("retention: a recent candidate with no conversation is expired", "adapters/store_pg.py", '"SELECT c.id FROM candidates c WHERE c.created_at < %(before)s "', '"SELECT c.id FROM candidates c WHERE TRUE "'),
+    M("retention: the period is ignored", "worker.py", "clock.now() - timedelta(days=retention_days)", "clock.now()"),
+    M("web: erase answers 200 for nobody", "web/app.py", "        if removed is None:\n            raise HTTPException(404, \"candidate not found\")\n", "        removed = removed or {}\n"),
+    M("web: a chat erased mid-message is a server error", "web/app.py", "except (KeyError, psycopg.errors.ForeignKeyViolation):", "except KeyError:"),
     # worker.py
     M("worker: the sweep ignores the stall limit", "worker.py", "due_before=now - policy.stall_after,", "due_before=now,", equivalent="a pre-filter: decide() applies the stall limit itself"),
 ]  # fmt: skip

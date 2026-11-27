@@ -14,6 +14,7 @@ import argparse
 import logging
 import signal
 import threading
+import time
 from datetime import timedelta
 from uuid import UUID
 
@@ -61,6 +62,14 @@ def run_once(
     return done
 
 
+def run_retention(store: PgStore, clock: Clock, retention_days: int) -> list[UUID]:
+    """Erase the candidates idle for `retention_days`. Each gets one audit event."""
+    done = store.purge_expired(clock.now() - timedelta(days=retention_days))
+    for candidate_id in done:
+        log.info("%s: erased by retention", candidate_id)
+    return done
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Stall, nudge and abandon silent conversations.")
     parser.add_argument("--once", action="store_true", help="one pass, then exit")
@@ -78,8 +87,16 @@ def main(argv: list[str] | None = None) -> int:
         signal.signal(name, lambda *_: stop.set())
     log.info("sweeping every %.0fs: %s", interval, policy)
     try:
+        next_retention = 0.0  # monotonic time; the first pass runs at once
         while True:
-            run_once(store, SystemClock(), policy)
+            clock = SystemClock()
+            run_once(store, clock, policy)
+            if args.once or time.monotonic() >= next_retention:
+                try:
+                    run_retention(store, clock, settings.retention_days)
+                except Exception:  # noqa: BLE001 - expiry failing must not stop the nudges
+                    log.exception("retention pass failed")
+                next_retention = time.monotonic() + settings.retention_every_s
             if args.once or stop.wait(interval):
                 return 0
     finally:

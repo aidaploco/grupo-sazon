@@ -9,8 +9,8 @@ conversation, gpt-6-luna as the small model).
 
 1. **Scripted scenarios** (`uv run python -m evals.suite --runs 5`): the 15 scenarios of Phase 2
    §7, each as a fixed script of what the applicant says, five runs each, checks written as plain
-   functions over the stored conversation. About $2.50 in all, including a first single run used to
-   debug the scripts.
+   functions over the stored conversation. About $2.50 in all, an estimate: the suite does not meter its
+   own spend, and the figure comes from the smoke's per-conversation cost.
 2. **Simulated applicants** (`uv run python -m evals.simulate --arms sol_luna --convs 5`): 15
    personas, five conversations each, a model plays each applicant from a hidden profile and the
    result is scored against that profile. $0.93.

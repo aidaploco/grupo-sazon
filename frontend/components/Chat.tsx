@@ -30,6 +30,7 @@ export default function Chat({ conversationId, onTurn }: Props) {
   const [lang, setLang] = useState<Lang>('es') // the page's own words follow the conversation
   const t = COPY[lang]
   const [done, setDone] = useState(false)
+  const [gone, setGone] = useState(false) // the server no longer has this conversation (erased)
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -49,14 +50,20 @@ export default function Chat({ conversationId, onTurn }: Props) {
         setDone(chat.done)
         setLoaded(true)
       })
-      .catch(() => alive && setError('load'))
+      .catch((err) => {
+        if (!alive) return
+        if (err instanceof ApiError && err.status === 404) {
+          setLoaded(true)
+          setGone(true)
+        } else setError('load')
+      })
     return () => {
       alive = false
     }
   }, [conversationId])
 
   useEffect(() => {
-    if (!loaded || done) return
+    if (!loaded || done || gone) return
     const timer = setInterval(() => {
       if (busy.current || pending.current || document.hidden) return
       getChat(conversationId)
@@ -66,17 +73,20 @@ export default function Chat({ conversationId, onTurn }: Props) {
           setLang(chat.language)
           setDone(chat.done)
         })
-        .catch(() => {}) // a missed poll is not worth telling the applicant about
+        .catch((err) => {
+          // A missed poll is not worth telling the applicant about, but a 404 means it is gone for good.
+          if (err instanceof ApiError && err.status === 404) setGone(true)
+        })
     }, POLL_MS)
     return () => clearInterval(timer)
-  }, [conversationId, loaded, done])
+  }, [conversationId, loaded, done, gone])
   useEffect(() => {
     // A block body, not `=> scrollIntoView(...)`: an effect must return nothing or a cleanup.
     bottom.current?.scrollIntoView({ block: 'end', behavior: 'smooth' })
   }, [messages, sending])
   useEffect(() => {
-    if (!sending && !done) input.current?.focus()
-  }, [sending, done])
+    if (!sending && !done && !gone) input.current?.focus()
+  }, [sending, done, gone])
 
   async function submit(event: React.FormEvent) {
     event.preventDefault()
@@ -101,7 +111,12 @@ export default function Chat({ conversationId, onTurn }: Props) {
       if (result.done) setDone(true)
       onTurn?.()
     } catch (err) {
-      if (err instanceof ApiError && err.status >= 400 && err.status < 500) {
+      if (err instanceof ApiError && err.status === 404) {
+        // Erased while the page was open: nothing to retry.
+        pending.current = null
+        setCanRetry(false)
+        setGone(true)
+      } else if (err instanceof ApiError && err.status >= 400 && err.status < 500) {
         // The server refused this message (empty, too long): retrying cannot help.
         pending.current = null
         setCanRetry(false)
@@ -150,9 +165,9 @@ export default function Chat({ conversationId, onTurn }: Props) {
           {error === 'load' ? t.loadFailed : error === 'refused' ? t.refused : t.sendFailed}
         </p>
       )}
-      {done ? (
+      {done || gone ? (
         <div className="rounded-xl border border-line bg-card p-4 text-center text-sm">
-          <p className="font-medium">{t.ended}</p>
+          <p className="font-medium">{gone ? t.gone : t.ended}</p>
           <Link href="/" className="mt-1 inline-block text-accent hover:underline">
             {t.another}
           </Link>

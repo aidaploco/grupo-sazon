@@ -13,6 +13,7 @@ import uuid
 from typing import Any, Literal
 from uuid import UUID
 
+import psycopg
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict
@@ -126,7 +127,12 @@ def create_app(deps: Deps, store: PgStore) -> FastAPI:
             raise HTTPException(422, "bad client_id")
         # The dedupe index spans all conversations, so the id carries the conversation.
         external_id = f"{conversation_id}:{body.client_id}"
-        result = handle_turn(deps, record.id, text, external_id, channel=CHANNEL)
+        try:
+            result = handle_turn(deps, record.id, text, external_id, channel=CHANNEL)
+            language = store.get_conversation(record.id).language
+        except (KeyError, psycopg.errors.ForeignKeyViolation):
+            # Erased while this message was being handled: the conversation is gone, not broken.
+            raise HTTPException(404, "conversation not found") from None
         # Only the reply, whether the chat is over and its language go to the browser (the page's
         # own text follows the language): never the trace.
         return JSONResponse(
@@ -134,7 +140,7 @@ def create_app(deps: Deps, store: PgStore) -> FastAPI:
                 "reply": result.reply,
                 "done": result.state in TERMINAL,
                 "state": result.state.value,
-                "language": store.get_conversation(record.id).language,
+                "language": language,
             }
         )
 
@@ -172,6 +178,7 @@ def create_app(deps: Deps, store: PgStore) -> FastAPI:
         ]
         timeline.sort(key=lambda e: e["at"])
         return {
+            "candidate_id": str(record.candidate_id),
             "conversation": _headline(record),
             "summary": {
                 "state": summary.state.value,
@@ -183,6 +190,15 @@ def create_app(deps: Deps, store: PgStore) -> FastAPI:
             "messages": [_message(m) for m in store.all_messages(conversation_id)],
             "timeline": timeline,
         }
+
+    @app.delete("/api/recruiter/candidates/{candidate_id}")
+    def erase_candidate(candidate_id: UUID) -> dict[str, Any]:
+        """Remove everything held about a candidate, every conversation included, and leave one
+        audit event. With no login the actor is simply "recruiter"."""
+        removed = store.erase_candidate(candidate_id, actor="recruiter", reason="request")
+        if removed is None:
+            raise HTTPException(404, "candidate not found")
+        return {"erased": True, "removed": removed}
 
     @app.get("/api/recruiter/conversations/{conversation_id}/trace")
     def recruiter_trace(conversation_id: UUID) -> dict[str, Any]:

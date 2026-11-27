@@ -90,6 +90,7 @@ function event(v: unknown): TimelineEvent {
 export function parseDetail(v: unknown): Detail {
   const d = rec(v)
   return {
+    candidate_id: str(d.candidate_id),
     conversation: headline(d.conversation),
     summary: summary(d.summary),
     messages: arr(d.messages).map(message),

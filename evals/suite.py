@@ -1,7 +1,7 @@
 """The full eval suite (M6): every scenario in P2 §7, run several times against the real agent.
 
     uv run python -m evals.suite                     # 15 scenarios x 5 runs (see --runs)
-    uv run python -m evals.suite --runs 10 --max-usd 4
+    uv run python -m evals.suite --runs 10
     uv run python -m evals.suite --only "licence no" --runs 3
 
 The smoke (`evals.smoke`) is the quick CI check of what must always hold. This is the slower,
@@ -13,7 +13,9 @@ Gate (P2 §7): a critical scenario must pass every run, one failing run blocks. 
 applicants, so a run only varies with the model's own wording and timing; the persona simulation
 (`evals.simulate`) covers the free-form applicants.
 
-It needs real keys and a real Postgres whose name does not end in `_prod`.
+It needs real keys and a real Postgres whose name does not end in `_prod`. It does not meter its own
+spend (the persona simulation does): about $0.03 per scripted conversation is an estimate from the
+smoke, so a run of 15 scenarios x 5 costs roughly $2.50.
 """
 
 import argparse

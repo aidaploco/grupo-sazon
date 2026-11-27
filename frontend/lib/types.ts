@@ -56,6 +56,7 @@ export interface TimelineEvent {
 }
 
 export interface Detail {
+  candidate_id: string
   conversation: Headline
   summary: Summary
   messages: ChatMessage[]

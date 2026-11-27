@@ -46,6 +46,10 @@ class Settings(BaseSettings):
     quiet_hours_start: int = 21  # no nudge from this local hour...
     quiet_hours_end: int = 8  # ...until this one
     worker_interval_s: float = 30  # how often the sweeper looks
+    # Privacy (Phase 1 §6): everything about a candidate goes this long after their last activity.
+    # ASSUMED: the brief gives no period. 180 days covers a hiring round and a re-application.
+    retention_days: int = 180
+    retention_every_s: float = 3600  # how often the worker looks for expired candidates
     log_level: str = "INFO"
 
 
