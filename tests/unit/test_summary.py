@@ -56,3 +56,26 @@ def test_unvalidated_and_missing_fields_are_open_points():
     assert "City was not collected" in summary.open_points
     assert "Conversation was flagged for a human to read" in summary.open_points
     assert "NEEDS REVIEW (unvalidated field)" in summary.text()
+
+
+def _flag(summary) -> list[str]:
+    return [p for p in summary.open_points if p.startswith("Platform was recorded as none")]
+
+
+def test_a_platform_skipped_at_zero_years_is_flagged_once_the_years_are_corrected():
+    skipped = FieldValue(value=None, status=FieldStatus.VALID, raw="")  # what the agent stores
+    record = _record()
+    assert _flag(build_summary(record)) == []  # 0 years, no platform: nothing odd
+    record.fields[Field.EXPERIENCE_PLATFORM] = skipped
+    record.fields[Field.EXPERIENCE_YEARS] = FieldValue(value=2, status=FieldStatus.VALID, raw="2")
+    (point,) = _flag(build_summary(record))
+    assert "now 2 years" in point
+
+
+def test_a_platform_the_candidate_said_they_have_none_of_is_not_flagged():
+    record = _record()
+    record.fields[Field.EXPERIENCE_YEARS] = FieldValue(value=3, status=FieldStatus.VALID, raw="3")
+    record.fields[Field.EXPERIENCE_PLATFORM] = FieldValue(
+        value=None, status=FieldStatus.VALID, raw="ninguna"
+    )
+    assert _flag(build_summary(record)) == []

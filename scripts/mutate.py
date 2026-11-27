@@ -107,6 +107,9 @@ MUTATIONS = [
     M("action: the audit row records the new value", "adapters/store_pg.py", "            detail: dict[str, Any] = dict(wanted)\n", "            detail: dict[str, Any] = dict(wanted)\n            if value is not None:\n                detail['value'] = value.value\n"),
     M("web: an invalid override value is accepted", "web/app.py", "if result.outcome not in _OVERRIDABLE or result.value is None:", "if False:"),
     M("web: a refused action is a server error", "web/app.py", "        except ActionRefused as refused:\n            raise HTTPException(409, _REFUSALS[refused.code]) from None\n", "        except ActionRefused:\n            raise\n"),
+    M("summary: a platform the candidate answered is flagged too", "core/summary.py", "        and not platform.raw\n", "        and True\n"),
+    M("summary: a skipped platform is never flagged", "core/summary.py", "        and years.value > 0\n", "        and years.value > 99\n"),
+    M("web: a recruiter cannot set the platform to none", "web/app.py", "nothing = result.value is None and body.field is not Field.EXPERIENCE_PLATFORM", "nothing = result.value is None"),
     # worker.py
     M("worker: the sweep ignores the stall limit", "worker.py", "due_before=now - policy.stall_after,", "due_before=now,", equivalent="a pre-filter: decide() applies the stall limit itself"),
 ]  # fmt: skip

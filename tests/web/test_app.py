@@ -6,7 +6,7 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi.testclient import TestClient
 
-from sazon_screening.core.models import Field
+from sazon_screening.core.models import Field, FieldStatus, FieldValue
 from sazon_screening.core.ports import LoopOptions
 from sazon_screening.core.turn import Deps
 from sazon_screening.web.app import MAX_MESSAGE_CHARS, create_app
@@ -420,3 +420,45 @@ def test_acting_on_an_erased_conversation_is_not_found(site):
     candidate = site.client.get(f"/api/recruiter/conversations/{cid}").json()["candidate_id"]
     site.client.delete(f"/api/recruiter/candidates/{candidate}")
     assert _act(site, cid, "advance").status_code == 404
+
+
+def test_a_corrected_experience_flags_a_platform_that_was_skipped_and_the_recruiter_can_set_it(
+    site,
+):
+    cid = _disqualified(site)
+    site.store.apply_action(
+        UUID(cid),
+        request_id="seed-0001-abcd",
+        action="override",
+        actor="t",
+        field=Field.EXPERIENCE_YEARS,
+        value=FieldValue(value=0, status=FieldStatus.VALID, raw="0"),
+    )
+    site.store.apply_action(
+        UUID(cid),
+        request_id="seed-0002-abcd",
+        action="override",
+        actor="t",
+        field=Field.EXPERIENCE_PLATFORM,
+        value=FieldValue(value=None, status=FieldStatus.VALID, raw=""),
+    )
+
+    def points():
+        detail = site.client.get(f"/api/recruiter/conversations/{cid}").json()
+        return [p for p in detail["summary"]["open_points"] if p.startswith("Platform was")]
+
+    assert points() == []
+    assert _act(site, cid, "override", field="experience_years", value="2").status_code == 200
+    assert len(points()) == 1
+    assert (
+        _act(site, cid, "override", field="experience_platform", value="Rappi").status_code == 200
+    )
+    assert points() == []
+    # "none" is an answer for the platform: it is accepted, and it settles the question too
+    assert (
+        _act(site, cid, "override", field="experience_platform", value="ninguna").status_code == 200
+    )
+    assert points() == []
+    assert (
+        _act(site, cid, "override", field="city", value="").status_code == 422
+    )  # not for the rest

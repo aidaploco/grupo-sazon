@@ -269,7 +269,9 @@ def create_app(deps: Deps, store: PgStore) -> FastAPI:
         validators as an answer in the chat; the outcome rules are not run again (state stays)."""
         conversation_or_404(conversation_id)
         result = validate(body.field, body.value.strip(), today=deps.clock.now().date())
-        if result.outcome not in _OVERRIDABLE or result.value is None:
+        # "No platform" is a real answer for the platform field (a null value), and only there.
+        nothing = result.value is None and body.field is not Field.EXPERIENCE_PLATFORM
+        if result.outcome not in _OVERRIDABLE or nothing:
             raise HTTPException(422, "that value is not valid for this field")
         item = FieldValue(
             value=result.value, status=FieldStatus.VALID, raw=body.value.strip(), note=result.note

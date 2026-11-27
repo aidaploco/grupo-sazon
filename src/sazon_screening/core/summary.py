@@ -78,6 +78,23 @@ def build_summary(record: ConversationRecord) -> Summary:
             open_points.append(f'{_LABELS[field]} could not be validated: "{item.raw}"')
         elif item.note:
             open_points.append(f"{_LABELS[field]}: {item.note}")
+    years, platform = (
+        record.fields.get(Field.EXPERIENCE_YEARS),
+        record.fields.get(Field.EXPERIENCE_PLATFORM),
+    )
+    if (
+        years is not None
+        and isinstance(years.value, int)
+        and years.value > 0
+        and platform is not None
+        and platform.value is None
+        and not platform.raw
+    ):
+        # The platform was never asked: it was filled in as "none" when the experience was 0 years.
+        open_points.append(
+            f"Platform was recorded as none when experience was 0, but experience is now "
+            f"{years.value} years: check the platform"
+        )
     open_points.extend(record.notes)
     if record.flagged:
         open_points.append("Conversation was flagged for a human to read")
