@@ -46,6 +46,19 @@ export async function eraseCandidate(candidateId: string): Promise<void> {
   await request(`/recruiter/candidates/${encodeURIComponent(candidateId)}`, { method: 'DELETE' })
 }
 
+/**
+ * Advance or reject a finished candidate. `requestId` identifies this click: a retry reuses it and
+ * is recognised by the server, so a double click or a dropped connection cannot record it twice.
+ */
+export async function decide(id: string, action: 'advance' | 'reject', requestId: string): Promise<void> {
+  await request(`/recruiter/conversations/${encodeURIComponent(id)}/${action}`, post({ request_id: requestId }))
+}
+
+/** Correct one answer. The server checks the value with the same rules as the chat. */
+export async function overrideField(id: string, field: string, value: string, requestId: string): Promise<void> {
+  await request(`/recruiter/conversations/${encodeURIComponent(id)}/override`, post({ request_id: requestId, field, value }))
+}
+
 export async function getTrace(id: string): Promise<TraceData> {
   return parseTrace(await request(`/recruiter/conversations/${encodeURIComponent(id)}/trace`))
 }

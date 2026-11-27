@@ -277,9 +277,11 @@ Built on branch `m5-sweeper-and-nudges` (2026-11-26).
 
 ### M8 — Recruiter actions
 
-- [ ] Advance, reject, override a field, with `request_id` idempotency, audit rows and the `disposition` column (§6 fix 1).
+- [x] Advance, reject, override a field, with `request_id` idempotency, audit rows and the `disposition` column (§6 fix 1). `POST /api/recruiter/conversations/{id}/{advance,reject,override}`; migration 006 adds `request_id` and `conversation_id` to `audit_events` with a unique index on the request id.
+- [x] Rules, each pinned by a test: a disposition never changes `state` (advancing a disqualified candidate is the point: §11's answer to automated rejection); only finished conversations that got consent can be acted on; deciding the same thing twice is refused (409) and not audited, changing one's mind is allowed and both are on record; an override uses the chat's own validators (422 and no audit row on a bad value) and does not re-run the outcome rules; the audit row names the field, never the value (the value goes to `field_history`, which erasure removes); a request id reused for another conversation, action or field is refused; the applicant is told nothing.
+- [x] UI: Advance, Reject and a correction form on the candidate page; a "Recruiter: advanced/rejected" pill in the list and the detail; actions in the timeline. A click keeps its request id until it succeeds.
 
-**Exit check:** each action leaves one audit row, and replaying a request changes nothing.
+**Exit check, met:** each action leaves one audit row, and replaying a request changes nothing (also with eight identical requests at once); a failure halfway leaves no row and no change; an erase after an override leaves the value nowhere in the audit trail.
 
 ### M9 — Analytics strip
 

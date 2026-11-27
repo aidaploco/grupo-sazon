@@ -50,6 +50,7 @@ function headline(v: unknown): Headline {
   return {
     id: str(d.id),
     candidate_id: str(d.candidate_id),
+    disposition: strOrNull(d.disposition),
     state: str(d.state, 'unknown'),
     reason: strOrNull(d.reason),
     flagged: bool(d.flagged),

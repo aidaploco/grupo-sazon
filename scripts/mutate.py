@@ -95,6 +95,21 @@ MUTATIONS = [
     M("retention: the period is ignored", "worker.py", "clock.now() - timedelta(days=retention_days)", "clock.now()"),
     M("web: erase answers 200 for nobody", "web/app.py", "        if removed is None:\n            raise HTTPException(404, \"candidate not found\")\n", "        removed = removed or {}\n"),
     M("web: a chat erased mid-message is a server error", "web/app.py", "except (KeyError, psycopg.errors.ForeignKeyViolation):", "except KeyError:"),
+    # recruiter actions
+    M("action: a replay is applied again", "adapters/store_pg.py", "            if seen is not None:\n", "            if False:\n"),
+    M("action: a reused request id for something else is accepted", "adapters/store_pg.py", "                if not same:\n", "                if False:\n"),
+    M("action: a conversation still going can be acted on", "adapters/store_pg.py", "            if record.state not in TERMINAL:\n", "            if False:\n"),
+    M("action: consent is not required", "adapters/store_pg.py", "            if record.consented_at is None:\n", "            if False:\n"),
+    M("action: deciding the same thing twice is allowed", "adapters/store_pg.py", "                if record.disposition == target:\n", "                if False:\n"),
+    M("action: no audit row", "adapters/store_pg.py", '"INSERT INTO audit_events "\n                "(action, actor, candidate_id, conversation_id, request_id, detail) "', '"SELECT 1 WHERE %s::text IS NULL AND %s::text IS NULL AND %s::uuid IS NULL AND %s::uuid IS NULL AND %s::text IS NULL AND %s::jsonb IS NULL OR 1 = 1 --"\n                "(action, actor, candidate_id, conversation_id, request_id, detail) "'),
+    M("action: the audit row is not locked against a concurrent request", "adapters/store_pg.py", '"SELECT * FROM conversations WHERE id = %s FOR UPDATE", (conversation_id,)', '"SELECT * FROM conversations WHERE id = %s", (conversation_id,)'),
+    M("action: an override leaves no history row", "adapters/store_pg.py", "                    \"VALUES (%s, %s, %s, %s, 'recruiter', 'override')\",", "                    \"SELECT %s, %s, %s, %s WHERE FALSE AND 'recruiter' = 'override'\","),
+    M("action: the audit row records the new value", "adapters/store_pg.py", "            detail: dict[str, Any] = dict(wanted)\n", "            detail: dict[str, Any] = dict(wanted)\n            if value is not None:\n                detail['value'] = value.value\n"),
+    M("web: an invalid override value is accepted", "web/app.py", "if result.outcome not in _OVERRIDABLE or result.value is None:", "if False:"),
+    M("web: a refused action is a server error", "web/app.py", "        except ActionRefused as refused:\n            raise HTTPException(409, _REFUSALS[refused.code]) from None\n", "        except ActionRefused:\n            raise\n"),
+    M("summary: a platform the candidate answered is flagged too", "core/summary.py", "        and not platform.raw\n", "        and True\n"),
+    M("summary: a skipped platform is never flagged", "core/summary.py", "        and years.value > 0\n", "        and years.value > 99\n"),
+    M("web: a recruiter cannot set the platform to none", "web/app.py", "nothing = result.value is None and body.field is not Field.EXPERIENCE_PLATFORM", "nothing = result.value is None"),
     # worker.py
     M("worker: the sweep ignores the stall limit", "worker.py", "due_before=now - policy.stall_after,", "due_before=now,", equivalent="a pre-filter: decide() applies the stall limit itself"),
 ]  # fmt: skip
