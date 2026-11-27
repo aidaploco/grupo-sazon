@@ -330,3 +330,93 @@ def test_every_row_in_the_list_names_its_candidate_so_it_can_be_erased_from_ther
     assert row["candidate_id"] == detail["candidate_id"]
     assert site.client.delete(f"/api/recruiter/candidates/{row['candidate_id']}").status_code == 200
     assert site.client.get("/api/recruiter/conversations").json()["items"] == []
+
+
+# --- recruiter actions --------------------------------------------------------------------
+
+
+def _disqualified(site: Site) -> str:
+    cid = site.start()
+    site.say(cid, "sí")
+    site.loop.script.append(([save(Field.LICENCE, "no tengo carnet")], reply("Entiendo.", None)))
+    site.say(cid, "no tengo carnet")
+    return cid
+
+
+def _act(site: Site, cid: str, what: str, request_id: str | None = None, **body):
+    return site.client.post(
+        f"/api/recruiter/conversations/{cid}/{what}",
+        json={"request_id": request_id or uuid4().hex, **body},
+    )
+
+
+def test_advancing_a_disqualified_candidate_shows_in_list_detail_and_timeline(site):
+    cid = _disqualified(site)
+    res = _act(site, cid, "advance")
+    assert res.status_code == 200 and res.json()["disposition"] == "advanced"
+    (row,) = site.client.get("/api/recruiter/conversations").json()["items"]
+    assert (row["state"], row["disposition"]) == ("disqualified", "advanced")
+    detail = site.client.get(f"/api/recruiter/conversations/{cid}").json()
+    assert detail["conversation"]["disposition"] == "advanced"
+    assert any(e["kind"] == "action" and "advanced" in e["text"] for e in detail["timeline"])
+
+
+def test_the_applicant_never_sees_the_decision(site):
+    cid = _disqualified(site)
+    before = site.client.get(f"/api/conversations/{cid}").json()
+    _act(site, cid, "reject")
+    after = site.client.get(f"/api/conversations/{cid}").json()
+    assert after == before and "disposition" not in json.dumps(after)
+
+
+def test_replaying_a_click_returns_the_same_result_and_one_audit_row(site):
+    cid = _disqualified(site)
+    first = _act(site, cid, "reject", "click-0001-abcd").json()
+    again = _act(site, cid, "reject", "click-0001-abcd").json()
+    assert (first["replayed"], again["replayed"]) == (False, True)
+    assert again["disposition"] == "rejected"
+    candidate = site.client.get(f"/api/recruiter/conversations/{cid}").json()["candidate_id"]
+    assert len(site.store.audit_events(UUID(candidate))) == 1
+
+
+def test_actions_on_the_wrong_conversation_or_with_a_bad_request_id_are_refused(site):
+    live = site.start()
+    assert _act(site, live, "advance").status_code == 409  # still going
+    done = _disqualified(site)
+    assert _act(site, done, "advance", "short").status_code == 422
+    assert _act(site, str(uuid4()), "advance").status_code == 404
+    assert _act(site, done, "advance").status_code == 200
+    assert _act(site, done, "advance").status_code == 409  # already advanced, new request
+    assert (
+        site.client.post(f"/api/recruiter/conversations/{done}/advance", json={}).status_code == 422
+    )
+
+
+def test_an_override_goes_through_the_validators_and_a_bad_value_writes_nothing(site):
+    cid = _disqualified(site)
+    candidate = UUID(site.client.get(f"/api/recruiter/conversations/{cid}").json()["candidate_id"])
+    bad = _act(site, cid, "override", field="experience_years", value="muchísimos")
+    assert bad.status_code == 422
+    assert _act(site, cid, "override", field="nombre", value="x").status_code == 422
+    assert site.store.audit_events(candidate) == []
+    good = _act(site, cid, "override", field="experience_years", value="3")
+    assert good.status_code == 200
+    detail = site.client.get(f"/api/recruiter/conversations/{cid}").json()
+    assert detail["summary"]["fields"]["Delivery experience (years)"] == "3"
+    assert detail["conversation"]["state"] == "disqualified"  # the rules are not run again
+    (event,) = site.store.audit_events(candidate)
+    assert event["detail"] == {"field": "experience_years"}
+
+
+def test_a_recruiter_can_correct_the_licence_to_no(site):
+    cid = _disqualified(site)
+    assert _act(site, cid, "override", field="licence", value="no").status_code == 200
+    detail = site.client.get(f"/api/recruiter/conversations/{cid}").json()
+    assert detail["summary"]["fields"]["Driver's licence"] == "No"
+
+
+def test_acting_on_an_erased_conversation_is_not_found(site):
+    cid = _disqualified(site)
+    candidate = site.client.get(f"/api/recruiter/conversations/{cid}").json()["candidate_id"]
+    site.client.delete(f"/api/recruiter/candidates/{candidate}")
+    assert _act(site, cid, "advance").status_code == 404

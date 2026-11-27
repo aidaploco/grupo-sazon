@@ -2,6 +2,7 @@
 
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
+import DispositionPill from '@/components/DispositionPill'
 import EraseCandidate from '@/components/EraseCandidate'
 import Header from '@/components/Header'
 import StatePill from '@/components/StatePill'
@@ -85,6 +86,11 @@ export default function RecruiterList() {
                   <td className="px-4 py-3">
                     <StatePill state={row.state} />
                     {row.reason && <span className="ml-2 text-xs text-muted">{reasonLabel(row.reason)}</span>}
+                    {row.disposition && (
+                      <span className="ml-2">
+                        <DispositionPill disposition={row.disposition} />
+                      </span>
+                    )}
                   </td>
                   <td className="px-4 py-3 text-muted">{dateTime(row.started_at)}</td>
                   <td className="px-4 py-3 text-muted uppercase">{row.market}</td>

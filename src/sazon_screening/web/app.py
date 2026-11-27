@@ -18,11 +18,19 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict
 
-from sazon_screening.adapters.store_pg import PgStore
-from sazon_screening.core.models import ConversationRecord, MessageRecord
+from sazon_screening.adapters.store_pg import ActionRefused, PgStore
+from sazon_screening.core.models import (
+    ConversationRecord,
+    Field,
+    FieldStatus,
+    FieldValue,
+    MessageRecord,
+)
+from sazon_screening.core.outcomes import Outcome
 from sazon_screening.core.states import TERMINAL, State
 from sazon_screening.core.summary import build_summary
 from sazon_screening.core.turn import MAX_INPUT_CHARS, Deps, begin, handle_turn
+from sazon_screening.core.validation import validate
 
 CHANNEL = "web"
 MAX_MESSAGE_CHARS = MAX_INPUT_CHARS  # refused here first; the core caps it too
@@ -35,6 +43,29 @@ class Incoming(BaseModel):
 
     text: str
     client_id: str  # fresh per send from the browser; a retry of the same send reuses it
+
+
+class Decision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    request_id: str  # one per click; a retry of the same click reuses it
+
+
+class Override(Decision):
+    field: Field
+    value: str = ""  # what the recruiter typed; checked by the same validators as the chat
+
+
+# Why a recruiter action was refused, and the status it gets. All of them are "that is not allowed
+# now", so 409; a value that fails validation is 422 and never reaches the store.
+_REFUSALS = {
+    "not_finished": "the conversation is still going: wait for it to finish",
+    "no_consent": "the candidate never gave consent, so there is nothing to act on",
+    "already": "that decision is already recorded",
+    "request_reused": "that request id was already used for something else",
+}
+# A recruiter may set a "no" licence: it is a fact they are correcting, not an answer to act on.
+_OVERRIDABLE = {Outcome.OK, Outcome.DATE_FAR_OUT, Outcome.LICENCE_NO}
 
 
 class NewConversation(BaseModel):
@@ -58,6 +89,7 @@ def _headline(record: ConversationRecord) -> dict[str, Any]:
     return {
         "id": str(record.id),
         "candidate_id": str(record.candidate_id),
+        "disposition": record.disposition,
         "state": record.state.value,
         "reason": record.outcome_reason.value if record.outcome_reason else None,
         "flagged": record.flagged,
@@ -69,6 +101,14 @@ def _headline(record: ConversationRecord) -> dict[str, Any]:
         "started_at": record.started_at,
         "ended_at": record.ended_at,
     }
+
+
+def _audit_text(event: dict[str, Any]) -> str:
+    detail = event["detail"]
+    if event["action"] == "override":
+        return f"{event['actor']} overrode {detail.get('field')}"
+    before = detail.get("from") or "no decision"
+    return f"{event['actor']} marked {detail.get('to')} (was {before})"
 
 
 def create_app(deps: Deps, store: PgStore) -> FastAPI:
@@ -177,6 +217,10 @@ def create_app(deps: Deps, store: PgStore) -> FastAPI:
             }
             for h in store.field_history(conversation_id)
         ]
+        timeline += [
+            {"at": a["at"], "kind": "action", "text": _audit_text(a)}
+            for a in store.conversation_audit(conversation_id)
+        ]
         timeline.sort(key=lambda e: e["at"])
         return {
             "candidate_id": str(record.candidate_id),
@@ -191,6 +235,46 @@ def create_app(deps: Deps, store: PgStore) -> FastAPI:
             "messages": [_message(m) for m in store.all_messages(conversation_id)],
             "timeline": timeline,
         }
+
+    def act(conversation_id: UUID, body: Decision, action: str, **extra: Any) -> dict[str, Any]:
+        conversation_or_404(conversation_id)
+        if not _CLIENT_ID.match(body.request_id):
+            raise HTTPException(422, "bad request_id")
+        try:
+            done = store.apply_action(
+                conversation_id,
+                request_id=body.request_id,
+                action=action,
+                actor="recruiter",  # no login: the actor is the role, not a person
+                **extra,
+            )
+        except KeyError:
+            raise HTTPException(404, "conversation not found") from None  # erased meanwhile
+        except ActionRefused as refused:
+            raise HTTPException(409, _REFUSALS[refused.code]) from None
+        return {"ok": True, **done}
+
+    @app.post("/api/recruiter/conversations/{conversation_id}/advance")
+    def advance(conversation_id: UUID, body: Decision) -> dict[str, Any]:
+        """Move a finished candidate forward. Their state stays as the agent left it."""
+        return act(conversation_id, body, "advance")
+
+    @app.post("/api/recruiter/conversations/{conversation_id}/reject")
+    def reject(conversation_id: UUID, body: Decision) -> dict[str, Any]:
+        return act(conversation_id, body, "reject")
+
+    @app.post("/api/recruiter/conversations/{conversation_id}/override")
+    def override(conversation_id: UUID, body: Override) -> dict[str, Any]:
+        """Correct one answer on a finished conversation. The new value goes through the same
+        validators as an answer in the chat; the outcome rules are not run again (state stays)."""
+        conversation_or_404(conversation_id)
+        result = validate(body.field, body.value.strip(), today=deps.clock.now().date())
+        if result.outcome not in _OVERRIDABLE or result.value is None:
+            raise HTTPException(422, "that value is not valid for this field")
+        item = FieldValue(
+            value=result.value, status=FieldStatus.VALID, raw=body.value.strip(), note=result.note
+        )
+        return act(conversation_id, body, "override", field=body.field, value=item)
 
     @app.delete("/api/recruiter/candidates/{candidate_id}")
     def erase_candidate(candidate_id: UUID) -> dict[str, Any]:

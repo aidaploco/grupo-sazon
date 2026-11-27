@@ -25,6 +25,7 @@ export interface ReplyResult {
 export interface Headline {
   id: string
   candidate_id: string
+  disposition: string | null
   state: string
   reason: string | null
   flagged: boolean

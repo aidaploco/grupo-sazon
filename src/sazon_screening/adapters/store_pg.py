@@ -22,6 +22,8 @@ from psycopg_pool import ConnectionPool
 from sazon_screening.core.models import (
     CommitResult,
     ConversationRecord,
+    Field,
+    FieldValue,
     InboundResult,
     Lang,
     MessageRecord,
@@ -31,6 +33,19 @@ from sazon_screening.core.silence import Nudge, SilenceAction, Stall
 from sazon_screening.core.states import TERMINAL, Reason, State, transition
 
 log = logging.getLogger(__name__)
+
+# What a recruiter can decide about a finished conversation. Separate from `state`: the agent's
+# verdict stays as it was, and the decision sits beside it.
+DISPOSITIONS = {"advance": "advanced", "reject": "rejected"}
+
+
+class ActionRefused(Exception):
+    """A recruiter action the rules do not allow. `code` says which rule."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
 
 # Two processes migrating at once take this lock in turn, so each migration runs once.
 _MIGRATION_LOCK = 7_264_002
@@ -417,6 +432,103 @@ class PgStore:
             except Exception:  # noqa: BLE001 - one bad row must not stop the rest
                 log.exception("could not purge candidate %s", candidate_id)
         return done
+
+    # --- recruiter actions ----------------------------------------------------------------
+
+    def apply_action(
+        self,
+        conversation_id: UUID,
+        *,
+        request_id: str,
+        action: str,
+        actor: str,
+        field: Field | None = None,
+        value: FieldValue | None = None,
+    ) -> dict[str, Any]:
+        """Advance or reject a finished conversation, or override one of its fields.
+
+        One transaction: lock the conversation, look the request id up, check the rules, change
+        the record, write the audit row. A request id already used for the same action on the same
+        conversation (and field) is a replay: nothing changes and the stored outcome comes back. The
+        same id for anything else is refused. The audit row holds the action and the field name,
+        never the new value; the value goes to `field_history`, which an erasure removes.
+
+        Raises KeyError for an unknown conversation and ActionRefused for a broken rule.
+        """
+        with self._pool.connection() as conn, conn.transaction():
+            row = conn.execute(
+                "SELECT * FROM conversations WHERE id = %s FOR UPDATE", (conversation_id,)
+            ).fetchone()
+            if row is None:
+                raise KeyError(conversation_id)
+            record = ConversationRecord.model_validate(row)
+            wanted = {"field": field.value} if field is not None else {}
+            seen = conn.execute(
+                "SELECT conversation_id, action, detail FROM audit_events WHERE request_id = %s",
+                (request_id,),
+            ).fetchone()
+            if seen is not None:
+                same = (
+                    seen["conversation_id"] == conversation_id
+                    and seen["action"] == action
+                    and seen["detail"].get("field") == wanted.get("field")
+                )
+                if not same:
+                    raise ActionRefused("request_reused")
+                return {"replayed": True, "disposition": record.disposition}
+
+            if record.state not in TERMINAL:
+                raise ActionRefused("not_finished")
+            if record.consented_at is None:
+                raise ActionRefused("no_consent")
+
+            detail: dict[str, Any] = dict(wanted)
+            if action in DISPOSITIONS:
+                target = DISPOSITIONS[action]
+                if record.disposition == target:
+                    raise ActionRefused("already")
+                detail |= {"from": record.disposition, "to": target}
+                conn.execute(
+                    "UPDATE conversations SET disposition = %s, version = version + 1 "
+                    "WHERE id = %s",
+                    (target, conversation_id),
+                )
+            elif action == "override" and field is not None and value is not None:
+                conn.execute(
+                    "UPDATE conversations SET fields = fields || %s, version = version + 1 "
+                    "WHERE id = %s",
+                    (_json({field.value: value.model_dump(mode="json")}), conversation_id),
+                )
+                conn.execute(
+                    "INSERT INTO field_history "
+                    "(conversation_id, field, value, status, source, outcome) "
+                    "VALUES (%s, %s, %s, %s, 'recruiter', 'override')",
+                    (conversation_id, field.value, _json(value.value), value.status.value),
+                )
+            else:
+                raise ValueError(f"unknown action {action!r}")
+
+            inserted = conn.execute(
+                "INSERT INTO audit_events "
+                "(action, actor, candidate_id, conversation_id, request_id, detail) "
+                "VALUES (%s, %s, %s, %s, %s, %s) "
+                "ON CONFLICT (request_id) WHERE request_id IS NOT NULL DO NOTHING RETURNING id",
+                (action, actor, record.candidate_id, conversation_id, request_id, Jsonb(detail)),
+            ).fetchone()
+            if inserted is None:  # the same id raced in for another conversation
+                raise ActionRefused("request_reused")
+            after = conn.execute(
+                "SELECT disposition FROM conversations WHERE id = %s", (conversation_id,)
+            ).fetchone()
+        return {"replayed": False, "disposition": after["disposition"] if after else None}
+
+    def conversation_audit(self, conversation_id: UUID) -> list[dict[str, Any]]:
+        with self._pool.connection() as conn:
+            return conn.execute(
+                "SELECT at, action, actor, detail FROM audit_events "
+                "WHERE conversation_id = %s ORDER BY id",
+                (conversation_id,),
+            ).fetchall()
 
     def audit_events(self, candidate_id: UUID | None = None) -> list[dict[str, Any]]:
         with self._pool.connection() as conn:

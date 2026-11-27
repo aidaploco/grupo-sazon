@@ -5,7 +5,9 @@ import Link from 'next/link'
 import { useParams, useRouter } from 'next/navigation'
 import { useEffect, useRef, useState } from 'react'
 import EraseCandidate from '@/components/EraseCandidate'
+import DispositionPill from '@/components/DispositionPill'
 import Header from '@/components/Header'
+import RecruiterActions from '@/components/RecruiterActions'
 import StatePill from '@/components/StatePill'
 import TracePanel from '@/components/TracePanel'
 import { getDetail } from '@/lib/api'
@@ -13,6 +15,7 @@ import { dateTime, messageText, reasonLabel, time } from '@/lib/format'
 import type { Detail } from '@/lib/types'
 
 type Tab = 'transcript' | 'trace'
+const FINISHED = ['qualified', 'disqualified', 'needs_review', 'abandoned']
 
 export default function CandidateDetail() {
   const { id } = useParams<{ id: string }>()
@@ -21,6 +24,7 @@ export default function CandidateDetail() {
   const [detail, setDetail] = useState<Detail | null>(null)
   const [failed, setFailed] = useState(false)
   const [tab, setTab] = useState<Tab>('transcript')
+  const [reloads, setReloads] = useState(0)
 
   useEffect(() => {
     let alive = true
@@ -42,7 +46,7 @@ export default function CandidateDetail() {
       alive = false
       clearInterval(timer)
     }
-  }, [id])
+  }, [id, reloads])
 
   return (
     <>
@@ -57,6 +61,7 @@ export default function CandidateDetail() {
             <div className="mt-3 flex flex-wrap items-center gap-3">
               <h1 className="text-2xl font-semibold tracking-tight">{detail.conversation.name ?? 'Unnamed candidate'}</h1>
               <StatePill state={detail.summary.state} />
+              <DispositionPill disposition={detail.conversation.disposition} />
               {detail.summary.reason && <span className="text-sm text-muted">{reasonLabel(detail.summary.reason)}</span>}
               {detail.summary.flagged && <span className="rounded-full bg-warn/15 px-2.5 py-0.5 text-xs text-warn">flagged</span>}
               <div className="ml-auto">
@@ -98,13 +103,21 @@ export default function CandidateDetail() {
                   )}
                 </section>
 
+                {FINISHED.includes(detail.summary.state) && (
+                  <RecruiterActions
+                    conversationId={id}
+                    disposition={detail.conversation.disposition}
+                    onDone={() => setReloads((n) => n + 1)}
+                  />
+                )}
+
                 <section className="rounded-2xl border border-line bg-card p-5" aria-label="Timeline">
                   <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-muted">Timeline</h2>
                   <ul className="space-y-1.5 text-sm">
                     {detail.timeline.map((e, i) => (
                       <li key={i} className="flex gap-3">
                         <time className="w-16 shrink-0 tabular-nums text-muted">{time(e.at)}</time>
-                        <span className={`mt-0.5 h-fit rounded px-1.5 text-[11px] uppercase ${e.kind === 'state' ? 'bg-info/15 text-info' : 'bg-soft text-muted'}`}>{e.kind}</span>
+                        <span className={`mt-0.5 h-fit rounded px-1.5 text-[11px] uppercase ${e.kind === 'state' ? 'bg-info/15 text-info' : e.kind === 'action' ? 'bg-accent/15 text-accent' : 'bg-soft text-muted'}`}>{e.kind}</span>
                         <span className="min-w-0 break-words">{e.text}</span>
                       </li>
                     ))}
