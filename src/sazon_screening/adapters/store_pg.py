@@ -444,6 +444,7 @@ class PgStore:
         actor: str,
         field: Field | None = None,
         value: FieldValue | None = None,
+        reason: str | None = None,
     ) -> dict[str, Any]:
         """Advance or reject a finished conversation, or override one of its fields.
 
@@ -451,10 +452,13 @@ class PgStore:
         the record, write the audit row. A request id already used for the same action on the same
         conversation (and field) is a replay: nothing changes and the stored outcome comes back. The
         same id for anything else is refused. The audit row holds the action and the field name,
-        never the new value; the value goes to `field_history`, which an erasure removes.
+        never the new value; the value and the recruiter's reason go to `field_history`, which an
+        erasure removes. An override needs a reason.
 
         Raises KeyError for an unknown conversation and ActionRefused for a broken rule.
         """
+        if action == "override" and not (reason and reason.strip()):
+            raise ValueError("an override needs a reason")
         with self._pool.connection() as conn, conn.transaction():
             row = conn.execute(
                 "SELECT * FROM conversations WHERE id = %s FOR UPDATE", (conversation_id,)
@@ -497,13 +501,22 @@ class PgStore:
                 conn.execute(
                     "UPDATE conversations SET fields = fields || %s, version = version + 1 "
                     "WHERE id = %s",
-                    (_json({field.value: value.model_dump(mode="json")}), conversation_id),
+                    (
+                        _json({field.value: value.model_dump(mode="json")}),
+                        conversation_id,
+                    ),
                 )
                 conn.execute(
                     "INSERT INTO field_history "
-                    "(conversation_id, field, value, status, source, outcome) "
-                    "VALUES (%s, %s, %s, %s, 'recruiter', 'override')",
-                    (conversation_id, field.value, _json(value.value), value.status.value),
+                    "(conversation_id, field, value, status, source, outcome, reason) "
+                    "VALUES (%s, %s, %s, %s, 'recruiter', 'override', %s)",
+                    (
+                        conversation_id,
+                        field.value,
+                        _json(value.value),
+                        value.status.value,
+                        (reason or "").strip(),
+                    ),
                 )
             else:
                 raise ValueError(f"unknown action {action!r}")
@@ -575,7 +588,7 @@ class PgStore:
     def field_history(self, conversation_id: UUID) -> list[dict[str, Any]]:
         with self._pool.connection() as conn:
             return conn.execute(
-                "SELECT field, value, status, source, outcome, at FROM field_history "
+                "SELECT field, value, status, source, outcome, reason, at FROM field_history "
                 "WHERE conversation_id = %s ORDER BY id",
                 (conversation_id,),
             ).fetchall()

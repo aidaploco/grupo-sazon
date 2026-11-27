@@ -10,7 +10,7 @@ beforeEach(() => vi.unstubAllGlobals())
 afterEach(() => vi.unstubAllGlobals())
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>
-type Sent = { request_id: string; field?: string; value?: string }
+type Sent = { request_id: string; field?: string; value?: string; reason?: string }
 const bodies = (fn: ReturnType<typeof vi.fn<Fetch>>): Sent[] => fn.mock.calls.map(([, init]) => JSON.parse(String((init as RequestInit).body)))
 
 describe('RecruiterActions', () => {
@@ -62,9 +62,11 @@ describe('RecruiterActions', () => {
     render(<RecruiterActions conversationId={ID} disposition={null} onDone={() => {}} />)
     await userEvent.selectOptions(screen.getByLabelText('Field to correct'), 'city')
     await userEvent.type(screen.getByLabelText('New value'), 'Atlantis')
+    expect(screen.getByRole('button', { name: 'Save correction' })).toBeDisabled() // no reason yet
+    await userEvent.type(screen.getByLabelText('Reason'), 'said so on the phone')
     await userEvent.click(screen.getByRole('button', { name: 'Save correction' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('not valid')
     expect(fetchMock.mock.calls[0]?.[0]).toBe(`/api/recruiter/conversations/${ID}/override`)
-    expect(bodies(fetchMock)[0]).toMatchObject({ field: 'city', value: 'Atlantis' })
+    expect(bodies(fetchMock)[0]).toMatchObject({ field: 'city', value: 'Atlantis', reason: 'said so on the phone' })
   })
 })

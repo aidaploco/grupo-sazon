@@ -54,9 +54,9 @@ export async function decide(id: string, action: 'advance' | 'reject', requestId
   await request(`/recruiter/conversations/${encodeURIComponent(id)}/${action}`, post({ request_id: requestId }))
 }
 
-/** Correct one answer. The server checks the value with the same rules as the chat. */
-export async function overrideField(id: string, field: string, value: string, requestId: string): Promise<void> {
-  await request(`/recruiter/conversations/${encodeURIComponent(id)}/override`, post({ request_id: requestId, field, value }))
+/** Correct one answer. The server checks the value with the same rules as the chat; a reason is required. */
+export async function overrideField(id: string, field: string, value: string, reason: string, requestId: string): Promise<void> {
+  await request(`/recruiter/conversations/${encodeURIComponent(id)}/override`, post({ request_id: requestId, field, value, reason }))
 }
 
 export async function getTrace(id: string): Promise<TraceData> {

@@ -51,6 +51,11 @@ _AVAILABILITY = {"full_time": "Full-time", "part_time": "Part-time", "weekends":
 
 def _show(field: Field, item: FieldValue) -> str:
     """Recruiter-facing text: English labels and values, whatever language the chat was in."""
+    shown = _show_value(field, item)
+    return f"{shown} (edited by recruiter)" if item.edited_by else shown
+
+
+def _show_value(field: Field, item: FieldValue) -> str:
     value = item.value
     if item.status is FieldStatus.NEEDS_REVIEW:
         return f'"{item.raw}" (unvalidated)'
