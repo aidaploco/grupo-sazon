@@ -264,3 +264,69 @@ def test_an_english_chat_opens_in_english_and_reports_its_language(site):
     reply_ = site.say(data["id"], "yes please")
     assert reply_.json()["language"] == "en" and "driver's license" in reply_.json()["reply"]
     assert site.client.post("/api/conversations", json={"language": "fr"}).status_code == 422
+
+
+# --- erasure -----------------------------------------------------------------------------------
+
+
+def _candidate_of(site, cid: str) -> UUID:
+    return UUID(site.client.get(f"/api/recruiter/conversations/{cid}").json()["candidate_id"])
+
+
+def test_erasing_a_candidate_removes_their_chat_and_pages_and_leaves_one_audit_event(site):
+    cid = site.start()
+    candidate_id = _candidate_of(site, cid)
+    res = site.client.delete(f"/api/recruiter/candidates/{candidate_id}")
+    assert res.status_code == 200 and res.json()["erased"] is True
+    assert res.json()["removed"]["conversations"] == 1
+    assert site.client.get(f"/api/conversations/{cid}").status_code == 404
+    assert site.client.get(f"/api/recruiter/conversations/{cid}").status_code == 404
+    assert site.client.get("/api/recruiter/conversations").json()["items"] == []
+    (event,) = site.store.audit_events(candidate_id)
+    assert (event["action"], event["actor"]) == ("erased", "recruiter")
+
+
+def test_erasing_an_unknown_or_already_erased_candidate_is_a_404_and_adds_no_event(site):
+    cid = site.start()
+    candidate_id = _candidate_of(site, cid)
+    assert site.client.delete(f"/api/recruiter/candidates/{uuid4()}").status_code == 404
+    assert site.client.delete(f"/api/recruiter/candidates/{candidate_id}").status_code == 200
+    assert site.client.delete(f"/api/recruiter/candidates/{candidate_id}").status_code == 404
+    assert len(site.store.audit_events(candidate_id)) == 1
+
+
+def test_a_message_to_an_erased_chat_is_a_404_not_a_server_error(site):
+    cid = site.start()
+    site.client.delete(f"/api/recruiter/candidates/{_candidate_of(site, cid)}")
+    assert site.say(cid, "hola").status_code == 404
+
+
+def test_a_chat_erased_while_its_message_is_being_handled_is_a_404_too(site, monkeypatch):
+    from sazon_screening.web import app as web_app
+
+    cid = site.start()
+    candidate_id = _candidate_of(site, cid)
+    real = web_app.handle_turn
+
+    def erased_mid_turn(deps, conversation_id, text, external_id, channel="console"):
+        site.store.erase_candidate(candidate_id, actor="recruiter", reason="request")
+        return real(deps, conversation_id, text, external_id, channel=channel)
+
+    monkeypatch.setattr(web_app, "handle_turn", erased_mid_turn)
+    assert site.say(cid, "hola").status_code == 404
+    assert len(site.store.audit_events(candidate_id)) == 1  # and nothing was left half-written
+
+
+def test_the_recruiter_detail_names_the_candidate_so_a_page_can_erase_them(site):
+    cid = site.start()
+    assert UUID(site.client.get(f"/api/recruiter/conversations/{cid}").json()["candidate_id"])
+
+
+def test_every_row_in_the_list_names_its_candidate_so_it_can_be_erased_from_there(site):
+    cid = site.start()
+    (row,) = site.client.get("/api/recruiter/conversations").json()["items"]
+    assert row["id"] == cid
+    detail = site.client.get(f"/api/recruiter/conversations/{cid}").json()
+    assert row["candidate_id"] == detail["candidate_id"]
+    assert site.client.delete(f"/api/recruiter/candidates/{row['candidate_id']}").status_code == 200
+    assert site.client.get("/api/recruiter/conversations").json()["items"] == []

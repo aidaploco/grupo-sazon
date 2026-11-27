@@ -2,6 +2,7 @@
 
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
+import EraseCandidate from '@/components/EraseCandidate'
 import Header from '@/components/Header'
 import StatePill from '@/components/StatePill'
 import { listConversations } from '@/lib/api'
@@ -14,6 +15,7 @@ export default function RecruiterList() {
   const [filter, setFilter] = useState<string | null>(null)
   const [data, setData] = useState<ConversationList | null>(null)
   const [failed, setFailed] = useState(false)
+  const [reloads, setReloads] = useState(0)
 
   useEffect(() => {
     let alive = true
@@ -34,7 +36,7 @@ export default function RecruiterList() {
       alive = false
       clearInterval(timer)
     }
-  }, [filter])
+  }, [filter, reloads])
 
   const total = data ? Object.values(data.counts).reduce((a, b) => a + b, 0) : 0
   return (
@@ -65,6 +67,9 @@ export default function RecruiterList() {
                 <th className="px-4 py-3 font-medium">State</th>
                 <th className="px-4 py-3 font-medium">Started</th>
                 <th className="px-4 py-3 font-medium">Market</th>
+                <th className="px-4 py-3 text-right font-medium">
+                  <span className="sr-only">Erase</span>
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -83,18 +88,26 @@ export default function RecruiterList() {
                   </td>
                   <td className="px-4 py-3 text-muted">{dateTime(row.started_at)}</td>
                   <td className="px-4 py-3 text-muted uppercase">{row.market}</td>
+                  <td className="px-4 py-3 text-right">
+                    <EraseCandidate
+                      compact
+                      candidateId={row.candidate_id}
+                      label={row.name ?? 'unnamed candidate'}
+                      onErased={() => setReloads((n) => n + 1)}
+                    />
+                  </td>
                 </tr>
               ))}
               {data && data.items.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="px-4 py-10 text-center text-muted">
+                  <td colSpan={6} className="px-4 py-10 text-center text-muted">
                     No conversations here yet.
                   </td>
                 </tr>
               )}
               {!data && (
                 <tr>
-                  <td colSpan={5} className="px-4 py-10 text-center text-muted">
+                  <td colSpan={6} className="px-4 py-10 text-center text-muted">
                     Loading…
                   </td>
                 </tr>

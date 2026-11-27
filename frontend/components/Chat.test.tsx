@@ -120,9 +120,26 @@ describe('Chat', () => {
   })
 
   it('says so when the conversation cannot be loaded', async () => {
-    mockFetch(() => json({}, 404))
+    mockFetch(() => json({}, 500))
     render(<Chat conversationId={ID} />)
     expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo cargar')
+  })
+
+  it('says the conversation no longer exists when it was erased, and offers a new one', async () => {
+    mockFetch(() => json({}, 404))
+    render(<Chat conversationId={ID} />)
+    expect(await screen.findByText(/ya no existe/)).toBeInTheDocument()
+    expect(screen.queryByLabelText('Tu mensaje')).toBeNull()
+    expect(screen.getByRole('link', { name: 'Empezar otra' })).toBeInTheDocument()
+  })
+
+  it('handles a send that finds the conversation erased: no retry, no error banner', async () => {
+    mockFetch((_, init) => (init?.method === 'POST' ? json({}, 404) : chatState()))
+    render(<Chat conversationId={ID} />)
+    await screen.findByText(opening.text)
+    await userEvent.type(screen.getByLabelText('Tu mensaje'), 'hola{Enter}')
+    expect(await screen.findByText(/ya no existe/)).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   describe('polling for messages the applicant did not send', () => {
@@ -161,6 +178,22 @@ describe('Chat', () => {
       })
       expect(screen.getAllByText('hola')).toHaveLength(1)
       expect(screen.getAllByText('¿Tienes carnet?')).toHaveLength(1)
+    })
+
+    it('stops polling, and says so, when the conversation is erased while the chat is open', async () => {
+      let polls = 0
+      const fetchMock = mockFetch(() => (++polls === 1 ? chatState() : json({}, 404)))
+      render(<Chat conversationId={ID} />)
+      await screen.findByText(opening.text)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5100)
+      })
+      expect(await screen.findByText(/ya no existe/)).toBeInTheDocument()
+      const calls = fetchMock.mock.calls.length
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20000)
+      })
+      expect(fetchMock.mock.calls.length).toBe(calls)
     })
 
     it('stops polling once the conversation is over', async () => {

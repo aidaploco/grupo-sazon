@@ -68,6 +68,24 @@ def _dumps(value: Any) -> str:
     return json.dumps(value, default=str)
 
 
+# True for a candidate (c.id) with a conversation that started, ended or had a message on or after
+# %(before)s. Used to find expired candidates and again, under the lock, before erasing one.
+_ACTIVE_SINCE = (
+    "SELECT 1 FROM conversations v WHERE v.candidate_id = c.id AND GREATEST("
+    "  v.started_at, COALESCE(v.ended_at, v.started_at), "
+    "  COALESCE((SELECT max(m.created_at) FROM messages m WHERE m.conversation_id = v.id), "
+    "           v.started_at)) >= %(before)s"
+)
+
+
+def _active_since(conn: Any, candidate_id: UUID, before: datetime) -> bool:
+    row = conn.execute(
+        "SELECT EXISTS (" + _ACTIVE_SINCE + ") AS active FROM candidates c WHERE c.id = %(id)s",
+        {"before": before, "id": candidate_id},
+    ).fetchone()
+    return bool(row and row["active"])
+
+
 class PgStore:
     def __init__(self, database_url: str, *, max_size: int = 5) -> None:
         self._pool = ConnectionPool(
@@ -295,6 +313,118 @@ class PgStore:
                     (commit.conversation_id,),
                 )
         return CommitResult(ok=True, record=ConversationRecord.model_validate(row))
+
+    # --- erasure and retention ------------------------------------------------------------
+
+    def erase_candidate(
+        self, candidate_id: UUID, *, actor: str, reason: str
+    ) -> dict[str, int] | None:
+        """Remove everything held about a candidate and leave one audit event saying so.
+
+        Their conversations, messages, answers, history, transitions and traces go, and so does the
+        candidate row (the phone with it), all in one transaction: either everything is gone and the
+        event is written, or nothing changed. Returns how many rows went from each table, or None
+        when there is no such candidate (so erasing twice leaves one event, not two).
+        """
+        with self._pool.connection() as conn, conn.transaction():
+            return self._erase(conn, candidate_id, actor=actor, reason=reason)
+
+    def _erase(
+        self,
+        conn: Any,
+        candidate_id: UUID,
+        *,
+        actor: str,
+        reason: str,
+        expired_before: datetime | None = None,
+    ) -> dict[str, int] | None:
+        found = conn.execute(
+            "SELECT id FROM candidates WHERE id = %s FOR UPDATE", (candidate_id,)
+        ).fetchone()
+        if found is None:
+            return None
+        # Locked, so a turn in flight finishes first or finds the conversation gone.
+        conn.execute(
+            "SELECT id FROM conversations WHERE candidate_id = %s FOR UPDATE", (candidate_id,)
+        )
+        if expired_before is not None and _active_since(conn, candidate_id, expired_before):
+            return None  # they came back between the lookup and the lock: leave them alone
+        # Children before parents: history points at messages, everything at conversations.
+        removed: dict[str, int] = {}
+        removed["turn_traces"] = conn.execute(
+            "DELETE FROM turn_traces WHERE conversation_id IN "
+            "(SELECT id FROM conversations WHERE candidate_id = %s)",
+            (candidate_id,),
+        ).rowcount
+        removed["field_history"] = conn.execute(
+            "DELETE FROM field_history WHERE conversation_id IN "
+            "(SELECT id FROM conversations WHERE candidate_id = %s)",
+            (candidate_id,),
+        ).rowcount
+        removed["transitions"] = conn.execute(
+            "DELETE FROM transitions WHERE conversation_id IN "
+            "(SELECT id FROM conversations WHERE candidate_id = %s)",
+            (candidate_id,),
+        ).rowcount
+        removed["messages"] = conn.execute(
+            "DELETE FROM messages WHERE conversation_id IN "
+            "(SELECT id FROM conversations WHERE candidate_id = %s)",
+            (candidate_id,),
+        ).rowcount
+        removed["conversations"] = conn.execute(
+            "DELETE FROM conversations WHERE candidate_id = %s", (candidate_id,)
+        ).rowcount
+        conn.execute("DELETE FROM candidates WHERE id = %s", (candidate_id,))
+        conn.execute(
+            "INSERT INTO audit_events (action, actor, candidate_id, detail) "
+            "VALUES ('erased', %s, %s, %s)",
+            (actor, candidate_id, Jsonb({"reason": reason, "removed": removed})),
+        )
+        return removed
+
+    def expired_candidates(self, before: datetime, limit: int = 100) -> list[UUID]:
+        """Candidates whose last activity, in any conversation, is older than `before`.
+
+        Activity is the latest of a conversation's start, end and last message, so a candidate who
+        came back last week is not expired because their first application is old.
+        """
+        with self._pool.connection() as conn:
+            rows = conn.execute(
+                "SELECT c.id FROM candidates c WHERE c.created_at < %(before)s "
+                "AND NOT EXISTS (" + _ACTIVE_SINCE + ") ORDER BY c.created_at LIMIT %(limit)s",
+                {"before": before, "limit": limit},
+            ).fetchall()
+        return [row["id"] for row in rows]
+
+    def purge_expired(self, before: datetime, *, limit: int = 100) -> list[UUID]:
+        """Erase every expired candidate, each in its own transaction (one failing row does not
+        stop the rest). Returns the candidates erased."""
+        done: list[UUID] = []
+        for candidate_id in self.expired_candidates(before, limit):
+            try:
+                with self._pool.connection() as conn, conn.transaction():
+                    if (
+                        self._erase(
+                            conn,
+                            candidate_id,
+                            actor="worker",
+                            reason="retention",
+                            expired_before=before,
+                        )
+                        is not None
+                    ):
+                        done.append(candidate_id)
+            except Exception:  # noqa: BLE001 - one bad row must not stop the rest
+                log.exception("could not purge candidate %s", candidate_id)
+        return done
+
+    def audit_events(self, candidate_id: UUID | None = None) -> list[dict[str, Any]]:
+        with self._pool.connection() as conn:
+            return conn.execute(
+                "SELECT id, at, action, actor, candidate_id, detail FROM audit_events "
+                "WHERE (%s::uuid IS NULL OR candidate_id = %s) ORDER BY id",
+                (candidate_id, candidate_id),
+            ).fetchall()
 
     # --- read side, for the web views (not part of the core Store protocol) --------------
 

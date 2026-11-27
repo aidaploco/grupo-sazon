@@ -41,6 +41,11 @@ export async function getDetail(id: string): Promise<Detail> {
   return parseDetail(await request(`/recruiter/conversations/${encodeURIComponent(id)}`))
 }
 
+/** Remove everything held about a candidate (every conversation) and leave one audit event. */
+export async function eraseCandidate(candidateId: string): Promise<void> {
+  await request(`/recruiter/candidates/${encodeURIComponent(candidateId)}`, { method: 'DELETE' })
+}
+
 export async function getTrace(id: string): Promise<TraceData> {
   return parseTrace(await request(`/recruiter/conversations/${encodeURIComponent(id)}/trace`))
 }

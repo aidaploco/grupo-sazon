@@ -62,7 +62,8 @@ def store(postgres_url):
     migrate(postgres_url)
     with psycopg.connect(postgres_url, autocommit=True) as conn:
         conn.execute(
-            "TRUNCATE messages, field_history, transitions, conversations, candidates CASCADE"
+            "TRUNCATE messages, field_history, transitions, conversations, candidates, "
+            "audit_events CASCADE"
         )
     s = PgStore(postgres_url)
     yield s

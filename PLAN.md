@@ -5,7 +5,7 @@ Working plan for the project. It condenses two earlier documents, kept in `docs/
 - **Phase 1 design** (`docs/phase1-design.md`): how the conversation works. Cited as **P1 §n**.
 - **Phase 2 build plan** (`docs/phase2-build-plan.md`): architecture, data model, scope. Cited as **P2 §n**. Parts of it are superseded (the turn lifecycle, the LLM choice); see §2 and `docs/tool-loop-evaluation.md`.
 
-Status: **M1 to M5 are done and merged; M6 is built on its branch** (see §7). Values marked ASSUMED are ours, not the client's.
+Status: **M1 to M6 are done and merged; M7 is built on its branch** (see §7). Values marked ASSUMED are ours, not the client's.
 
 ---
 
@@ -146,7 +146,7 @@ From P2 §11. These change the build, so they are recorded here.
 1. **Recruiter advance/reject vs. terminal states** → a `disposition` column outside the state machine.
 2. **Web chat has no phone** → optional phone field on the start page, validated as E.164 in code; time zone from city, else market.
 3. **Consent declined "stores nothing"** → keep the conversation row and transition, delete message bodies.
-4. **"Never edited" history vs. erasure** → erasure deletes rows and leaves an `erased` audit event.
+4. **"Never edited" history vs. erasure** → erasure deletes rows and leaves an `erased` audit event. Built in M7: the candidate row goes too (the phone with it), so `candidates.erased_at` is unused; the audit table is append-only and holds counts, never text.
 5. **"Flagged for a human" has no state** → a `flagged` boolean; the conversation can still finish.
 6. **Availability is one value but "part-time and weekends" is real** → store a list.
 7. **FAQ content undefined** → about ten entries, marked ASSUMED, in the prompt (no RAG).
@@ -203,7 +203,7 @@ Built on branch `m2-web-surfaces` (2026-11-25).
 - [x] Real runs found two bugs the tests could not: the grounding guard ignored quotes made only of short words (the model saved `experience_years = 0` with the quote `"x"`), and an effect in the chat returned a value, which crashed the page in a real browser but not in jsdom. Both fixed, with tests that fail on the old code.
 - [ ] Still to do before merging: Aida's own run in a browser, and a look at what she finds.
 
-**Not built, on purpose:** recruiter login and CSRF (decision 9), actions, analytics, erase.
+**Not built, on purpose:** recruiter login and CSRF (decision 9), actions, analytics.
 
 **Exit check:** a candidate completes the M1 conversation in the browser; the recruiter list finds them, the detail page and the trace open for them.
 
@@ -267,9 +267,13 @@ Built on branch `m5-sweeper-and-nudges` (2026-11-26).
 
 ### M7 — Erase and retention
 
-- [ ] Erase endpoint (deletes rows, leaves an `erased` audit event) and the retention job.
+- [x] Erase: `DELETE /api/recruiter/candidates/{id}` removes the candidate, every conversation, message, answer, history row, transition and trace in one transaction and writes one `audit_events` row (actor, reason, counts; no text, name or phone; append-only by trigger). A second erase finds nobody and writes nothing. A chat erased mid-message ends in a 404, and the applicant's page says the conversation no longer exists.
+- [x] Retention: the worker erases a candidate 180 days after their last activity in any conversation (ASSUMED period, `RETENTION_DAYS`), re-checking under the lock so someone who returns mid-purge is kept; one audit event each; a failing pass is logged and does not stop the nudges.
+- [x] Recruiter page: "Erase candidate" with an inline two-step confirm that says what goes.
+- [x] Mutation review extended: 12 breaks aimed at erase and retention, all caught (one needed a test for the lookup, which the recheck had been masking).
+- [ ] Not covered, by design of the scope: the model vendors' logs, backups and application logs (named in the README's known limits).
 
-**Exit check:** erasing a candidate removes their rows and messages and leaves exactly one audit event.
+**Exit check:** erasing a candidate removes their rows and messages and leaves exactly one audit event. Met: tested on a real Postgres with a second candidate untouched, atomic on failure, and through the API.
 
 ### M8 — Recruiter actions
 
@@ -340,7 +344,7 @@ A few patterns were adapted from earlier internal projects (settings, migrations
 | Cost: about $0.05 per conversation on Sonnet | Settings switch to Haiku (about $0.006); prompt caching is on |
 | Over-scoping | Tiers, milestone cut line, drop order |
 | Explaining AI-written code | Small `core/`, one job per file, tests that read as the spec, and a walkthrough of each core file |
-| PII | Scrubbed logs and traces (planned), synthetic eval data, erase endpoint (planned), phone never passes through the model, nothing stored before consent |
+| PII | Scrubbed logs and traces (planned), synthetic eval data, erase endpoint and retention job (built, M7), phone never passes through the model, nothing stored before consent |
 | Compliance (hiring tools are high-risk under the EU AI Act; automated rejection has GDPR implications) | Every transition and answer is logged and reviewable; recruiter override (M8); confirm before disqualifying. Not legal advice: confirm with someone who knows |
 
 ## 12. Not verified yet

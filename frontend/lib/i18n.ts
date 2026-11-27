@@ -13,6 +13,7 @@ export interface Copy {
   loadFailed: string
   sendFailed: string
   refused: string
+  gone: string
   start: { badge: string; title: string; lead: string; spain: string; mexico: string; cities: { es: string; mx: string }; demo: string; recruiter: string; failed: string; loading: string }
 }
 
@@ -28,6 +29,7 @@ export const COPY: Record<Lang, Copy> = {
     loadFailed: 'No se pudo cargar esta conversación.',
     sendFailed: 'No se pudo enviar. Pulsa Enviar para reintentar.',
     refused: 'No se pudo enviar ese mensaje. Prueba con uno más corto.',
+    gone: 'Esta conversación ya no existe: sus datos se han eliminado.',
     start: {
       badge: '45 locales · España y México',
       title: 'Reparte con Grupo Sazón.',
@@ -52,6 +54,7 @@ export const COPY: Record<Lang, Copy> = {
     loadFailed: 'This conversation could not be loaded.',
     sendFailed: 'Could not send. Press Send to try again.',
     refused: 'That message could not be sent. Try a shorter one.',
+    gone: 'This conversation no longer exists: its data has been deleted.',
     start: {
       badge: '45 locations · Spain and Mexico',
       title: 'Deliver with Grupo Sazón.',

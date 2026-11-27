@@ -2,8 +2,9 @@
 
 import { ArrowLeft } from 'lucide-react'
 import Link from 'next/link'
-import { useParams } from 'next/navigation'
-import { useEffect, useState } from 'react'
+import { useParams, useRouter } from 'next/navigation'
+import { useEffect, useRef, useState } from 'react'
+import EraseCandidate from '@/components/EraseCandidate'
 import Header from '@/components/Header'
 import StatePill from '@/components/StatePill'
 import TracePanel from '@/components/TracePanel'
@@ -15,6 +16,8 @@ type Tab = 'transcript' | 'trace'
 
 export default function CandidateDetail() {
   const { id } = useParams<{ id: string }>()
+  const router = useRouter()
+  const erased = useRef(false) // once erased there is nothing to load: stop asking
   const [detail, setDetail] = useState<Detail | null>(null)
   const [failed, setFailed] = useState(false)
   const [tab, setTab] = useState<Tab>('transcript')
@@ -22,6 +25,7 @@ export default function CandidateDetail() {
   useEffect(() => {
     let alive = true
     async function load() {
+      if (erased.current) return
       try {
         const next = await getDetail(id)
         if (alive) {
@@ -55,6 +59,15 @@ export default function CandidateDetail() {
               <StatePill state={detail.summary.state} />
               {detail.summary.reason && <span className="text-sm text-muted">{reasonLabel(detail.summary.reason)}</span>}
               {detail.summary.flagged && <span className="rounded-full bg-warn/15 px-2.5 py-0.5 text-xs text-warn">flagged</span>}
+              <div className="ml-auto">
+                <EraseCandidate
+                  candidateId={detail.candidate_id}
+                  onErased={() => {
+                    erased.current = true
+                    router.push('/recruiter')
+                  }}
+                />
+              </div>
             </div>
             <p className="mt-1 text-sm text-muted">
               {detail.conversation.market.toUpperCase()} · {detail.conversation.language} · {detail.conversation.channel} · started{' '}

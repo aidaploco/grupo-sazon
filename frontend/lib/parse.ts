@@ -49,6 +49,7 @@ function headline(v: unknown): Headline {
   const d = rec(v)
   return {
     id: str(d.id),
+    candidate_id: str(d.candidate_id),
     state: str(d.state, 'unknown'),
     reason: strOrNull(d.reason),
     flagged: bool(d.flagged),
@@ -90,6 +91,7 @@ function event(v: unknown): TimelineEvent {
 export function parseDetail(v: unknown): Detail {
   const d = rec(v)
   return {
+    candidate_id: str(d.candidate_id),
     conversation: headline(d.conversation),
     summary: summary(d.summary),
     messages: arr(d.messages).map(message),

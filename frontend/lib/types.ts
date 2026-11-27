@@ -24,6 +24,7 @@ export interface ReplyResult {
 
 export interface Headline {
   id: string
+  candidate_id: string
   state: string
   reason: string | null
   flagged: boolean
@@ -56,6 +57,7 @@ export interface TimelineEvent {
 }
 
 export interface Detail {
+  candidate_id: string
   conversation: Headline
   summary: Summary
   messages: ChatMessage[]
