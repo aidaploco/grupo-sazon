@@ -46,4 +46,17 @@ describe('EraseCandidate', () => {
     expect(onErased).not.toHaveBeenCalled()
     expect(screen.getByRole('button', { name: 'Yes, erase' })).toBeEnabled()
   })
+
+  it('compact: a trash icon named for the candidate, with the same two-step confirm and one DELETE', async () => {
+    const fetchMock = vi.fn(async () => json({ erased: true, removed: {} }))
+    vi.stubGlobal('fetch', fetchMock)
+    const onErased = vi.fn()
+    render(<EraseCandidate compact label="Ana" candidateId={ID} onErased={onErased} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Erase Ana' }))
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(screen.getByRole('group', { name: 'Confirm erasure' })).toHaveTextContent(/cannot be undone/i)
+    await userEvent.click(screen.getByRole('button', { name: 'Yes, erase' }))
+    await waitFor(() => expect(onErased).toHaveBeenCalledTimes(1))
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
 })

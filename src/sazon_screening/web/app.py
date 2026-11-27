@@ -57,6 +57,7 @@ def _headline(record: ConversationRecord) -> dict[str, Any]:
     fields = {f.value: v for f, v in record.fields.items()}
     return {
         "id": str(record.id),
+        "candidate_id": str(record.candidate_id),
         "state": record.state.value,
         "reason": record.outcome_reason.value if record.outcome_reason else None,
         "flagged": record.flagged,

@@ -49,6 +49,7 @@ function headline(v: unknown): Headline {
   const d = rec(v)
   return {
     id: str(d.id),
+    candidate_id: str(d.candidate_id),
     state: str(d.state, 'unknown'),
     reason: strOrNull(d.reason),
     flagged: bool(d.flagged),
