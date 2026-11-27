@@ -10,11 +10,12 @@ to localhost by default (see `__main__.py`) and the README names this as a known
 
 import re
 import uuid
-from typing import Any, Literal
+from datetime import UTC, date, datetime
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 import psycopg
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict
 
@@ -196,6 +197,25 @@ def create_app(deps: Deps, store: PgStore) -> FastAPI:
         return {
             "counts": store.state_counts(),
             "items": [_headline(r) for r in store.list_conversations(state)],
+        }
+
+    @app.get("/api/recruiter/analytics")
+    def recruiter_analytics(
+        start: Annotated[date | None, Query(alias="from")] = None,
+        end: Annotated[date | None, Query(alias="to")] = None,
+    ) -> dict[str, Any]:
+        """Numbers for the strip over the conversations that started from `from` (included) up to
+        `to` (not included), both optional. Counts come with the rates, so "3 of 5" is visible."""
+        if start is not None and end is not None and start >= end:
+            raise HTTPException(422, "`from` must be before `to`")
+
+        def midnight(day: date | None) -> datetime | None:
+            return datetime(day.year, day.month, day.day, tzinfo=UTC) if day else None
+
+        return {
+            "from": start.isoformat() if start else None,
+            "to": end.isoformat() if end else None,
+            **store.analytics(midnight(start), midnight(end)),
         }
 
     @app.get("/api/recruiter/conversations/{conversation_id}")

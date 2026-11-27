@@ -285,9 +285,11 @@ Built on branch `m5-sweeper-and-nudges` (2026-11-26).
 
 ### M9 — Analytics strip
 
-- [ ] Completion rate, drop-off by stage (from `pending_field`), average duration, disqualification reasons.
+- [x] `GET /api/recruiter/analytics?from=&to=` (a half-open range on `started_at`, both ends optional) and a strip above the candidates table, refreshed with the list. One SQL query each, in `PgStore.analytics`, never derived from the list payload (capped at 200 and filtered by state).
+- [x] Definitions, each pinned by a test and a mutation: **completed** = qualified + disqualified + needs_review, over **all started**; **drop-off** = abandoned conversations grouped by where they stopped (`pending_field`; "consent" when consent was never given, which also covers declined consent); **quiet now** = stalled, shown beside it by stage, never inside the drop-off number, because those applicants can come back; **duration** = `ended_at - started_at` for completed conversations, as an average with the **median** beside it (one applicant who returns after a 24 h nudge swamps the mean); **reasons** = `outcome_reason` of disqualified conversations only (other states carry reasons too).
+- [x] Counts come with every rate; zero started means no rate (a dash), not 0%. The strip reports the agent's outcome: a recruiter's disposition changes no number. Erased and purged candidates leave the numbers (README known limit).
 
-**Exit check:** the strip matches hand-counted numbers on a seeded set of conversations.
+**Exit check, met:** on a seeded set of 13 conversations the strip matches numbers counted by hand (5 of 13 completed, average 96 s, median 90 s, drop-off by stage, reasons), including a range that includes its start and excludes its end, an empty period, and one abandoned row per path.
 
 ### M10 — Ship
 
