@@ -20,6 +20,8 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from sazon_screening.core.models import (
+    FIELD_ORDER,
+    READBACK,
     CommitResult,
     ConversationRecord,
     Field,
@@ -34,8 +36,15 @@ from sazon_screening.core.states import TERMINAL, Reason, State, transition
 
 log = logging.getLogger(__name__)
 
+# Conversations that started in [start, end), either end open.
+_WINDOW = (
+    "(started_at >= %(start)s OR %(start)s IS NULL) AND (started_at < %(end)s OR %(end)s IS NULL)"
+)
+
 # What a recruiter can decide about a finished conversation. Separate from `state`: the agent's
 # verdict stays as it was, and the decision sits beside it.
+# A conversation that ended with a result, whatever it was (not one that went quiet).
+COMPLETED = (State.QUALIFIED, State.DISQUALIFIED, State.NEEDS_REVIEW)
 DISPOSITIONS = {"advance": "advanced", "reject": "rejected"}
 
 
@@ -563,6 +572,81 @@ class PgStore:
                 (state, state, limit),
             ).fetchall()
         return [ConversationRecord.model_validate(r) for r in rows]
+
+    def analytics(
+        self, start: datetime | None = None, end: datetime | None = None
+    ) -> dict[str, Any]:
+        """Numbers for the recruiter's strip, from SQL over the conversations that started in
+        `[start, end)` (either end may be open). Counts first, rates only when there is something to
+        divide by. The agent's outcome is what is counted: a recruiter's advance or reject, and
+        a candidate erased since, change nothing here (an erased candidate is simply gone)."""
+        args = {"start": start, "end": end}
+        done = tuple(s.value for s in COMPLETED)
+        with self._pool.connection() as conn:
+            by_state = {
+                r["state"]: r["n"]
+                for r in conn.execute(
+                    "SELECT state, count(*) AS n FROM conversations WHERE "
+                    + _WINDOW
+                    + " GROUP BY state",
+                    args,
+                ).fetchall()
+            }
+            duration = conn.execute(
+                "SELECT count(*) AS n, "
+                "  avg(extract(epoch FROM ended_at - started_at)) AS average, "
+                "  percentile_cont(0.5) WITHIN GROUP "
+                "    (ORDER BY extract(epoch FROM ended_at - started_at)) AS median "
+                "FROM conversations WHERE " + _WINDOW + " AND state = ANY(%(done)s) "
+                "AND ended_at IS NOT NULL",
+                {**args, "done": list(done)},
+            ).fetchone()
+            # Where applicants went quiet: for good (abandoned), and right now (they may return).
+            stages = conn.execute(
+                "SELECT state, "
+                "  CASE WHEN consented_at IS NULL THEN 'consent' "
+                "       ELSE COALESCE(pending_field, 'other') END AS stage, count(*) AS n "
+                "FROM conversations WHERE " + _WINDOW + " AND state IN ('abandoned', 'stalled') "
+                "GROUP BY 1, 2",
+                args,
+            ).fetchall()
+            reasons = conn.execute(
+                "SELECT outcome_reason AS reason, count(*) AS n "
+                "FROM conversations WHERE " + _WINDOW + " AND state = 'disqualified' "
+                "GROUP BY 1 ORDER BY n DESC, reason",
+                args,
+            ).fetchall()
+        started = sum(by_state.values())
+        completed = sum(by_state.get(s, 0) for s in done)
+        dropped: dict[str, dict[str, int]] = {}
+        for row in stages:
+            kind = "abandoned" if row["state"] == "abandoned" else "quiet"
+            dropped.setdefault(row["stage"], {"abandoned": 0, "quiet": 0})[kind] = row["n"]
+        order = ["consent", *(f.value for f in FIELD_ORDER), READBACK, "confirm", "other"]
+        return {
+            "started": started,
+            "completed": completed,
+            "completion_rate": completed / started if started else None,
+            "by_state": by_state,
+            "duration": {
+                "count": duration["n"] if duration else 0,
+                "average_s": float(duration["average"])
+                if duration and duration["average"] is not None
+                else None,
+                "median_s": float(duration["median"])
+                if duration and duration["median"] is not None
+                else None,
+            },
+            "drop_off": [
+                {"stage": stage, **dropped[stage]}
+                for stage in sorted(
+                    dropped, key=lambda x: order.index(x) if x in order else len(order)
+                )
+            ],
+            "disqualified": [
+                {"reason": r["reason"] or "unknown", "count": r["n"]} for r in reasons
+            ],
+        }
 
     def state_counts(self) -> dict[str, int]:
         with self._pool.connection() as conn:

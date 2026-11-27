@@ -1,5 +1,5 @@
-import { parseChat, parseDetail, parseList, parseReply, parseTrace } from './parse'
-import type { ChatState, ConversationList, Detail, ReplyResult, TraceData } from './types'
+import { parseAnalytics, parseChat, parseDetail, parseList, parseReply, parseTrace } from './parse'
+import type { Analytics, ChatState, ConversationList, Detail, ReplyResult, TraceData } from './types'
 
 export class ApiError extends Error {
   constructor(readonly status: number) {
@@ -35,6 +35,12 @@ export async function sendMessage(id: string, text: string, clientId: string): P
 export async function listConversations(state?: string): Promise<ConversationList> {
   const q = state ? `?state=${encodeURIComponent(state)}` : ''
   return parseList(await request(`/recruiter/conversations${q}`))
+}
+
+/** Numbers over the conversations that started on or after `from` (a YYYY-MM-DD date), or all of them. */
+export async function getAnalytics(from?: string): Promise<Analytics> {
+  const q = from ? `?from=${encodeURIComponent(from)}` : ''
+  return parseAnalytics(await request(`/recruiter/analytics${q}`))
 }
 
 export async function getDetail(id: string): Promise<Detail> {

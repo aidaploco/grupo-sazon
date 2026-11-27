@@ -1,6 +1,7 @@
 // What the API sends is parsed, not trusted: anything malformed becomes a safe default, so one
 // odd value in a stored trace can never blank the page.
 import type {
+  Analytics,
   ChatMessage,
   ChatState,
   ConversationList,
@@ -160,5 +161,29 @@ export function parseTrace(v: unknown): TraceData {
     pendingField: strOrNull(d.pending_field),
     pendingOutcome: strOrNull(d.pending_outcome),
     turns: arr(d.turns).map(parseTurn),
+  }
+}
+
+const numOrNull = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+
+export function parseAnalytics(v: unknown): Analytics {
+  const d = rec(v)
+  const duration = rec(d.duration)
+  const byState: Record<string, number> = {}
+  for (const [k, n] of Object.entries(rec(d.by_state))) byState[k] = num(n)
+  return {
+    started: num(d.started),
+    completed: num(d.completed),
+    completionRate: numOrNull(d.completion_rate),
+    duration: { count: num(duration.count), averageS: numOrNull(duration.average_s), medianS: numOrNull(duration.median_s) },
+    dropOff: arr(d.drop_off).map((r) => {
+      const x = rec(r)
+      return { stage: str(x.stage, 'other'), abandoned: num(x.abandoned), quiet: num(x.quiet) }
+    }),
+    disqualified: arr(d.disqualified).map((r) => {
+      const x = rec(r)
+      return { reason: str(x.reason, 'unknown'), count: num(x.count) }
+    }),
+    byState,
   }
 }

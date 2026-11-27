@@ -117,3 +117,15 @@ export interface TraceData {
   pendingOutcome: string | null
   turns: Turn[]
 }
+
+export interface Analytics {
+  started: number
+  completed: number
+  /** null when nobody started: there is nothing to divide by */
+  completionRate: number | null
+  duration: { count: number; averageS: number | null; medianS: number | null }
+  /** Where applicants stopped answering: for good (abandoned) and right now (quiet, they may return). */
+  dropOff: { stage: string; abandoned: number; quiet: number }[]
+  disqualified: { reason: string; count: number }[]
+  byState: Record<string, number>
+}

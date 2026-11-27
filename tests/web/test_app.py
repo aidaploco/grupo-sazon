@@ -493,3 +493,26 @@ def test_an_edited_answer_says_so_in_the_summary_and_the_timeline_gives_the_reas
     assert untouched and all("edited" not in v for v in untouched.values())
     texts = [e["text"] for e in detail["timeline"] if e["kind"] == "field"]
     assert any("because: he confirmed by phone" in t for t in texts)
+
+
+# --- analytics ------------------------------------------------------------------------------
+
+
+def test_the_analytics_endpoint_returns_counts_with_the_rates(site):
+    _disqualified(site)
+    site.start()  # still going
+    a = site.client.get("/api/recruiter/analytics").json()
+    assert (a["started"], a["completed"], a["completion_rate"]) == (2, 1, 0.5)
+    assert a["disqualified"] == [{"reason": "no_licence", "count": 1}]
+    assert (a["from"], a["to"]) == (None, None)
+
+
+def test_the_analytics_range_is_validated_and_half_open(site):
+    _disqualified(site)
+    assert site.client.get("/api/recruiter/analytics?from=2999-01-01").json()["started"] == 0
+    assert site.client.get("/api/recruiter/analytics?to=2000-01-01").json()["started"] == 0
+    assert site.client.get("/api/recruiter/analytics?from=not-a-date").status_code == 422
+    same = site.client.get("/api/recruiter/analytics?from=2026-11-05&to=2026-11-05")
+    assert same.status_code == 422
+    backwards = site.client.get("/api/recruiter/analytics?from=2026-11-06&to=2026-11-05")
+    assert backwards.status_code == 422
