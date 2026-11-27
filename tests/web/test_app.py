@@ -320,3 +320,13 @@ def test_a_chat_erased_while_its_message_is_being_handled_is_a_404_too(site, mon
 def test_the_recruiter_detail_names_the_candidate_so_a_page_can_erase_them(site):
     cid = site.start()
     assert UUID(site.client.get(f"/api/recruiter/conversations/{cid}").json()["candidate_id"])
+
+
+def test_every_row_in_the_list_names_its_candidate_so_it_can_be_erased_from_there(site):
+    cid = site.start()
+    (row,) = site.client.get("/api/recruiter/conversations").json()["items"]
+    assert row["id"] == cid
+    detail = site.client.get(f"/api/recruiter/conversations/{cid}").json()
+    assert row["candidate_id"] == detail["candidate_id"]
+    assert site.client.delete(f"/api/recruiter/candidates/{row['candidate_id']}").status_code == 200
+    assert site.client.get("/api/recruiter/conversations").json()["items"] == []
