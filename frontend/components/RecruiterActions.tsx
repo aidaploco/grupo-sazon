@@ -40,6 +40,7 @@ export default function RecruiterActions({
   const [error, setError] = useState<string | null>(null)
   const [field, setField] = useState('name')
   const [value, setValue] = useState('')
+  const [reason, setReason] = useState('')
 
   async function run(key: string, send: (requestId: string) => Promise<void>) {
     if (intent.current?.key !== key) intent.current = { key, id: newId() }
@@ -49,6 +50,7 @@ export default function RecruiterActions({
       await send(intent.current.id)
       intent.current = null
       setValue('')
+      setReason('')
       onDone()
     } catch (e) {
       setError(explain(e))
@@ -87,7 +89,8 @@ export default function RecruiterActions({
         className="mt-5 space-y-2"
         onSubmit={(e) => {
           e.preventDefault()
-          if (value.trim()) run(`override:${field}:${value.trim()}`, (id) => overrideField(conversationId, field, value.trim(), id))
+          if (value.trim() && reason.trim())
+            run(`override:${field}:${value.trim()}:${reason.trim()}`, (id) => overrideField(conversationId, field, value.trim(), reason.trim(), id))
         }}
       >
         <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">Correct an answer</h3>
@@ -111,11 +114,24 @@ export default function RecruiterActions({
             placeholder="New value"
             className="min-w-40 flex-1 rounded-lg border border-line bg-card px-3 py-1.5 text-sm"
           />
-          <button type="submit" disabled={busy || !value.trim()} className={`${button} border-line hover:bg-soft`}>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <input
+            aria-label="Reason"
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            maxLength={500}
+            placeholder="Why (required), e.g. confirmed by phone"
+            className="min-w-40 flex-1 rounded-lg border border-line bg-card px-3 py-1.5 text-sm"
+          />
+          <button type="submit" disabled={busy || !value.trim() || !reason.trim()} className={`${button} border-line hover:bg-soft`}>
             Save correction
           </button>
         </div>
-        <p className="text-xs text-muted">Checked by the same rules as the chat. The agent’s result does not change.</p>
+        <p className="text-xs text-muted">
+          Checked by the same rules as the chat. The summary will say “edited by recruiter”, and your reason stays with the answer’s history.
+          The agent’s result does not change.
+        </p>
       </form>
       {error && (
         <p role="alert" className="mt-3 text-sm text-bad">

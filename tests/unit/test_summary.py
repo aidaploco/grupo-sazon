@@ -79,3 +79,13 @@ def test_a_platform_the_candidate_said_they_have_none_of_is_not_flagged():
         value=None, status=FieldStatus.VALID, raw="ninguna"
     )
     assert _flag(build_summary(record)) == []
+
+
+def test_an_answer_a_recruiter_changed_is_marked_and_the_others_are_not():
+    record = _record()
+    record.fields[Field.CITY] = FieldValue(
+        value="Sevilla", status=FieldStatus.VALID, raw="Sevilla", edited_by="recruiter"
+    )
+    fields = build_summary(record).fields
+    assert fields["City"] == "Sevilla (edited by recruiter)"
+    assert all("edited" not in v for k, v in fields.items() if k != "City")

@@ -77,6 +77,8 @@ class FieldValue(_Strict):
     status: FieldStatus
     raw: str
     note: str | None = None
+    # Set when a person, not the candidate, put this value here. The summary says so.
+    edited_by: Literal["recruiter"] | None = None
 
 
 class HistoryItem(_Strict):

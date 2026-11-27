@@ -34,6 +34,7 @@ from sazon_screening.core.validation import validate
 
 CHANNEL = "web"
 MAX_MESSAGE_CHARS = MAX_INPUT_CHARS  # refused here first; the core caps it too
+MAX_REASON_CHARS = 500
 _CLIENT_ID = re.compile(r"^[A-Za-z0-9-]{8,64}$")
 _STATES = [s.value for s in State]
 
@@ -54,6 +55,7 @@ class Decision(BaseModel):
 class Override(Decision):
     field: Field
     value: str = ""  # what the recruiter typed; checked by the same validators as the chat
+    reason: str = ""  # why: kept with the answer's history, so an erasure removes it too
 
 
 # Why a recruiter action was refused, and the status it gets. All of them are "that is not allowed
@@ -213,6 +215,7 @@ def create_app(deps: Deps, store: PgStore) -> FastAPI:
                 "kind": "field",
                 "text": (
                     f"{h['field']} = {h['value']!r} [{h['status']}, {h['source']}, {h['outcome']}]"
+                    + (f" because: {h['reason']}" if h["reason"] else "")
                 ),
             }
             for h in store.field_history(conversation_id)
@@ -273,10 +276,17 @@ def create_app(deps: Deps, store: PgStore) -> FastAPI:
         nothing = result.value is None and body.field is not Field.EXPERIENCE_PLATFORM
         if result.outcome not in _OVERRIDABLE or nothing:
             raise HTTPException(422, "that value is not valid for this field")
+        reason = body.reason.strip()
+        if not reason or len(reason) > MAX_REASON_CHARS:
+            raise HTTPException(422, f"a reason of 1 to {MAX_REASON_CHARS} characters is required")
         item = FieldValue(
-            value=result.value, status=FieldStatus.VALID, raw=body.value.strip(), note=result.note
+            value=result.value,
+            status=FieldStatus.VALID,
+            raw=body.value.strip(),
+            note=result.note,
+            edited_by="recruiter",
         )
-        return act(conversation_id, body, "override", field=body.field, value=item)
+        return act(conversation_id, body, "override", field=body.field, value=item, reason=reason)
 
     @app.delete("/api/recruiter/candidates/{candidate_id}")
     def erase_candidate(candidate_id: UUID) -> dict[str, Any]:

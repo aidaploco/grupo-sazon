@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from sazon_screening.core.models import Field, FieldStatus, FieldValue
 from sazon_screening.core.ports import LoopOptions
 from sazon_screening.core.turn import Deps
-from sazon_screening.web.app import MAX_MESSAGE_CHARS, create_app
+from sazon_screening.web.app import MAX_MESSAGE_CHARS, MAX_REASON_CHARS, create_app
 from tests.behaviour.test_loop import save
 from tests.fakes import FakeClock, ScriptedLLM, ScriptedToolLoop, reply
 
@@ -346,7 +346,11 @@ def _disqualified(site: Site) -> str:
 def _act(site: Site, cid: str, what: str, request_id: str | None = None, **body):
     return site.client.post(
         f"/api/recruiter/conversations/{cid}/{what}",
-        json={"request_id": request_id or uuid4().hex, **body},
+        json={
+            "request_id": request_id or uuid4().hex,
+            **({"reason": "checked by phone"} if what == "override" else {}),
+            **body,
+        },
     )
 
 
@@ -402,7 +406,7 @@ def test_an_override_goes_through_the_validators_and_a_bad_value_writes_nothing(
     good = _act(site, cid, "override", field="experience_years", value="3")
     assert good.status_code == 200
     detail = site.client.get(f"/api/recruiter/conversations/{cid}").json()
-    assert detail["summary"]["fields"]["Delivery experience (years)"] == "3"
+    assert detail["summary"]["fields"]["Delivery experience (years)"] == "3 (edited by recruiter)"
     assert detail["conversation"]["state"] == "disqualified"  # the rules are not run again
     (event,) = site.store.audit_events(candidate)
     assert event["detail"] == {"field": "experience_years"}
@@ -412,7 +416,7 @@ def test_a_recruiter_can_correct_the_licence_to_no(site):
     cid = _disqualified(site)
     assert _act(site, cid, "override", field="licence", value="no").status_code == 200
     detail = site.client.get(f"/api/recruiter/conversations/{cid}").json()
-    assert detail["summary"]["fields"]["Driver's licence"] == "No"
+    assert detail["summary"]["fields"]["Driver's licence"] == "No (edited by recruiter)"
 
 
 def test_acting_on_an_erased_conversation_is_not_found(site):
@@ -431,6 +435,7 @@ def test_a_corrected_experience_flags_a_platform_that_was_skipped_and_the_recrui
         request_id="seed-0001-abcd",
         action="override",
         actor="t",
+        reason="seed",
         field=Field.EXPERIENCE_YEARS,
         value=FieldValue(value=0, status=FieldStatus.VALID, raw="0"),
     )
@@ -439,6 +444,7 @@ def test_a_corrected_experience_flags_a_platform_that_was_skipped_and_the_recrui
         request_id="seed-0002-abcd",
         action="override",
         actor="t",
+        reason="seed",
         field=Field.EXPERIENCE_PLATFORM,
         value=FieldValue(value=None, status=FieldStatus.VALID, raw=""),
     )
@@ -462,3 +468,28 @@ def test_a_corrected_experience_flags_a_platform_that_was_skipped_and_the_recrui
     assert (
         _act(site, cid, "override", field="city", value="").status_code == 422
     )  # not for the rest
+
+
+def test_an_override_without_a_reason_is_refused_and_writes_nothing(site):
+    cid = _disqualified(site)
+    candidate = UUID(site.client.get(f"/api/recruiter/conversations/{cid}").json()["candidate_id"])
+    for reason in ("", "   ", "x" * (MAX_REASON_CHARS + 1)):
+        res = _act(site, cid, "override", field="experience_years", value="3", reason=reason)
+        assert res.status_code == 422
+    no_field = site.client.post(
+        f"/api/recruiter/conversations/{cid}/override",
+        json={"request_id": uuid4().hex, "field": "experience_years", "value": "3"},
+    )
+    assert no_field.status_code == 422
+    assert site.store.audit_events(candidate) == []
+
+
+def test_an_edited_answer_says_so_in_the_summary_and_the_timeline_gives_the_reason(site):
+    cid = _disqualified(site)
+    _act(site, cid, "override", field="experience_years", value="3", reason="he confirmed by phone")
+    detail = site.client.get(f"/api/recruiter/conversations/{cid}").json()
+    assert detail["summary"]["fields"]["Delivery experience (years)"] == "3 (edited by recruiter)"
+    untouched = {k: v for k, v in detail["summary"]["fields"].items() if "years" not in k}
+    assert untouched and all("edited" not in v for v in untouched.values())
+    texts = [e["text"] for e in detail["timeline"] if e["kind"] == "field"]
+    assert any("because: he confirmed by phone" in t for t in texts)

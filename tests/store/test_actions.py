@@ -23,10 +23,12 @@ def _finished(store, state: str = "qualified"):
 
 
 def _city(value: str) -> FieldValue:
-    return FieldValue(value=value, status=FieldStatus.VALID, raw=value)
+    return FieldValue(value=value, status=FieldStatus.VALID, raw=value, edited_by="recruiter")
 
 
 def _do(store, chat, action="advance", request_id=None, **extra):
+    if action == "override":
+        extra.setdefault("reason", "typo in the chat")
     return store.apply_action(
         chat.id, request_id=request_id or uuid4().hex, action=action, actor="recruiter", **extra
     )
@@ -179,3 +181,40 @@ def test_erasing_after_an_override_leaves_the_value_nowhere_in_the_audit_trail(s
         "advance",
         "erased",
     ]
+
+
+def test_an_override_needs_a_reason_and_without_one_nothing_is_written(store):
+    chat = _finished(store)
+    for reason in (None, "", "   "):
+        with pytest.raises(ValueError):
+            _do(store, chat, "override", field=Field.CITY, value=_city("Sevilla"), reason=reason)
+    assert _audit(store, chat) == []
+    assert [h for h in store.field_history(chat.id) if h["source"] == "recruiter"] == []
+
+
+def test_the_reason_is_kept_with_the_answers_history_and_never_in_the_audit_row(store):
+    chat = _finished(store)
+    _do(
+        store,
+        chat,
+        "override",
+        field=Field.CITY,
+        value=_city("Sevilla"),
+        reason="  Called him: Sevilla ",
+    )
+    (row,) = [h for h in store.field_history(chat.id) if h["source"] == "recruiter"]
+    assert row["reason"] == "Called him: Sevilla"
+    assert "Sevilla" not in json.dumps(_audit(store, chat), default=str)
+    assert store.get_conversation(chat.id).fields[Field.CITY].edited_by == "recruiter"
+
+
+def test_erasing_removes_the_reason_with_the_history_it_belongs_to(store, postgres_url):
+    chat = _finished(store)
+    _do(store, chat, "override", field=Field.CITY, value=_city("Valladolid"), reason="phone call")
+    store.erase_candidate(chat.record.candidate_id, actor="recruiter", reason="request")
+    with psycopg.connect(postgres_url) as conn:
+        left = conn.execute(
+            "SELECT count(*) FROM field_history WHERE reason IS NOT NULL"
+        ).fetchone()
+    assert left is not None and left[0] == 0
+    assert "phone call" not in json.dumps(store.audit_events(), default=str)
