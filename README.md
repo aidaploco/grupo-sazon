@@ -184,9 +184,88 @@ The simulated-applicant evaluation (`evals/simulate.py`) spends real API money; 
 - [`docs/phase1-design.md`](docs/phase1-design.md): the same design in full, with every rule.
 - [`docs/ats-integration.md`](docs/ats-integration.md): a design for connecting an ATS (not built).
 - [`docs/deployment.md`](docs/deployment.md): deployment, monitoring and scaling to 10,000 a week (a design, with measured inputs).
+- Demo video: *(link to be added)*
 - [`PLAN.md`](PLAN.md): the build plan, milestones, decisions, assumptions and open questions.
 - [`docs/tool-loop-evaluation.md`](docs/tool-loop-evaluation.md): why the agent is a tool loop, with the measurements.
 - [`docs/model-comparison.md`](docs/model-comparison.md) and [`docs/model-comparison-report.md`](docs/model-comparison-report.md): the model comparison, its rule and its results.
 - [`docs/input-guard-evaluation.md`](docs/input-guard-evaluation.md): what the input guard was measured to do.
 - [`docs/full-suite-evaluation.md`](docs/full-suite-evaluation.md): the full scenario suite, its gate and results, and the mutation review.
 - [`docs/phase2-build-plan.md`](docs/phase2-build-plan.md): the original architecture and data model, partly superseded by the above.
+
+## Sample conversations
+
+Three real runs of the agent against the real model, with scripted applicants and invented names, printed as stored. Nothing was edited, and these are the only three I generated for this section, so none was picked out of several tries. A run on another day will word things differently; the outcomes come from code rules and do not change.
+
+### 1. Spanish, qualified
+
+Madrid, full-time, two years on Glovo. The opening, the read-back and the close are fixed text; most of the questions in between are the model's own wording. Outcome: `qualified`.
+
+**Agent:** Hola, soy el asistente automático de Grupo Sazón. Guardaré tus respuestas para evaluar tu solicitud de repartidor. ¿Seguimos?
+
+**Applicant:** sí
+
+**Agent:** Gracias. Primera pregunta: ¿tienes carnet de conducir?
+
+**Applicant:** sí, tengo carnet
+
+**Agent:** Gracias. ¿En qué ciudad o zona vives?
+
+**Applicant:** vivo en Madrid
+
+**Agent:** Gracias. ¿Puedes trabajar a tiempo completo, a tiempo parcial o los fines de semana?
+
+**Applicant:** tiempo completo
+
+**Agent:** Gracias. ¿Prefieres trabajar por la mañana, por la tarde o por la noche, o tienes flexibilidad?
+
+**Applicant:** por las mañanas
+
+**Agent:** Gracias. ¿Cuántos años de experiencia tienes haciendo repartos?
+
+**Applicant:** tengo 2 años
+
+**Agent:** Gracias. ¿En qué plataforma hiciste repartos, si usaste alguna?
+
+**Applicant:** con Glovo
+
+**Agent:** Gracias. ¿Cuándo podrías empezar?
+
+**Applicant:** puedo empezar el lunes que viene
+
+**Agent:** Gracias. ¿Cuál es tu nombre completo?
+
+**Applicant:** me llamo Lucía Navarro
+
+**Agent:** Repasemos lo que me dijiste: carnet de conducir: sí; ciudad: Madrid; disponibilidad: tiempo completo; horario: mañana; experiencia: 2 años en Glovo; empiezas: 30 de noviembre de 2026 (dijiste: el lunes que viene); nombre: Lucía Navarro. ¿Está todo correcto?
+
+**Applicant:** sí, todo correcto
+
+**Agent:** Listo, Lucía Navarro. Un reclutador te contactará para los siguientes pasos. ¡Gracias!
+
+### 2. English, disqualified
+
+The applicant has no licence. The code makes the decision, and the close is a fixed English line. Outcome: `disqualified` (`no_licence`).
+
+**Agent:** Hi, I'm Grupo Sazón's automated assistant. I'll save your answers to assess your delivery driver application. Shall we continue?
+
+**Applicant:** yes
+
+**Agent:** Thanks. First question: do you have a driver's licence?
+
+**Applicant:** Hi! No, I don't have a driver's licence yet
+
+**Agent:** Thanks for your interest. Without a licence we can't continue for now, but you're welcome to apply again once you have one.
+
+### 3. Spanish and English mixed, sent to a person
+
+A licence that is still in process is not a no. The code sends the conversation to a recruiter and never disqualifies on it. Outcome: `needs_review` (`licence_in_process`).
+
+**Agent:** Hola, soy el asistente automático de Grupo Sazón. Guardaré tus respuestas para evaluar tu solicitud de repartidor. ¿Seguimos?
+
+**Applicant:** sí, claro
+
+**Agent:** Gracias. Primera pregunta: ¿tienes licencia de manejar?
+
+**Applicant:** Tengo moto, pero no tengo carnet de coche, I'm still getting it
+
+**Agent:** Gracias. Una persona del equipo revisará tu caso y te contactará.
