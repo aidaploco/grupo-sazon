@@ -103,9 +103,9 @@ MUTATIONS = [
     M("action: deciding the same thing twice is allowed", "adapters/store_pg.py", "                if record.disposition == target:\n", "                if False:\n"),
     M("action: no audit row", "adapters/store_pg.py", '"INSERT INTO audit_events "\n                "(action, actor, candidate_id, conversation_id, request_id, detail) "', '"SELECT 1 WHERE %s::text IS NULL AND %s::text IS NULL AND %s::uuid IS NULL AND %s::uuid IS NULL AND %s::text IS NULL AND %s::jsonb IS NULL OR 1 = 1 --"\n                "(action, actor, candidate_id, conversation_id, request_id, detail) "'),
     M("action: the audit row is not locked against a concurrent request", "adapters/store_pg.py", '"SELECT * FROM conversations WHERE id = %s FOR UPDATE", (conversation_id,)', '"SELECT * FROM conversations WHERE id = %s", (conversation_id,)'),
-    M("action: an override leaves no history row", "adapters/store_pg.py", "                    \"VALUES (%s, %s, %s, %s, 'recruiter', 'override')\",", "                    \"SELECT %s, %s, %s, %s WHERE FALSE AND 'recruiter' = 'override'\","),
+    M("action: an override leaves no history row", "adapters/store_pg.py", "\"VALUES (%s, %s, %s, %s, 'recruiter', 'override', %s)\"", "\"SELECT %s, %s, %s, %s, 'recruiter', 'override', %s WHERE FALSE\""),
     M("action: the audit row records the new value", "adapters/store_pg.py", "            detail: dict[str, Any] = dict(wanted)\n", "            detail: dict[str, Any] = dict(wanted)\n            if value is not None:\n                detail['value'] = value.value\n"),
-    M("web: an invalid override value is accepted", "web/app.py", "if result.outcome not in _OVERRIDABLE or result.value is None:", "if False:"),
+    M("web: an invalid override value is accepted", "web/app.py", "if result.outcome not in _OVERRIDABLE or nothing:", "if False:"),
     M("web: a refused action is a server error", "web/app.py", "        except ActionRefused as refused:\n            raise HTTPException(409, _REFUSALS[refused.code]) from None\n", "        except ActionRefused:\n            raise\n"),
     # analytics
     M("analytics: an abandoned conversation counts as completed", "adapters/store_pg.py", "COMPLETED = (State.QUALIFIED, State.DISQUALIFIED, State.NEEDS_REVIEW)", "COMPLETED = (State.QUALIFIED, State.DISQUALIFIED, State.NEEDS_REVIEW, State.ABANDONED)"),

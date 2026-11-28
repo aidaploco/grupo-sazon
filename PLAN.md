@@ -5,7 +5,7 @@ Working plan for the project. It condenses two earlier documents, kept in `docs/
 - **Phase 1 design** (`docs/phase1-design.md`): how the conversation works. Cited as **P1 §n**.
 - **Phase 2 build plan** (`docs/phase2-build-plan.md`): architecture, data model, scope. Cited as **P2 §n**. Parts of it are superseded (the turn lifecycle, the LLM choice); see §2 and `docs/tool-loop-evaluation.md`.
 
-Status: **M1 to M6 are done and merged; M7 is built on its branch** (see §7). Values marked ASSUMED are ours, not the client's.
+Status: **M1 to M9 are done and merged; M10 (shipping) is in progress** (see §7). Values marked ASSUMED are ours, not the client's.
 
 ---
 
@@ -75,135 +75,47 @@ evals/simulate.py: simulated candidates with a hidden true profile talk to the p
 
 **Dependency rule.** `core/` imports only the standard library, pydantic and itself. `adapters/` and `web/` import `core/`, never the reverse. A unit test walks the AST of `core/` and fails on any import it does not allow. This keeps the flow testable against a scripted model and a vendor swap to one file.
 
-### Repository layout (built files; planned ones marked)
+### Repository layout
 
 ```
 grupo-sazon/
   PLAN.md, README.md, pyproject.toml (Python 3.13, uv), compose.yaml, Dockerfile, .env.example
-  docs/                     phase1-design.md, phase2-build-plan.md, tool-loop-evaluation.md
-                            (planned: ats-api.md, whatsapp.md, deployment.md)
-  .github/workflows/ci.yml  gitleaks, ruff, pyright, pytest + coverage, docker build
+  docs/                     the design and the evidence: phase1-design.md, phase2-build-plan.md, the evaluation
+                            reports (tool-loop, model-comparison, input-guard, full-suite) and the design docs
+  .github/workflows/ci.yml  gitleaks, ruff, pyright, pytest + coverage, docker build, the web job, an eval smoke
   src/sazon_screening/
     settings.py             pydantic-settings; missing config stops startup
-    wiring.py               builds the agent exactly as it runs in production
+    wiring.py               the composition root: builds the agent exactly as it runs in production
     console.py              chat in a terminal
+    worker.py               the sweeper (silence), the retention job; `--once` for a single pass
     core/                   no web, no DB driver, no vendor imports
-      models.py             TurnUpdate, records, commit types, field enums
-      states.py             State, TRANSITIONS, transition() raises on an illegal move
-      outcomes.py           Outcome -> rule: line, re-ask limit, next step
-      validation.py         pattern validators: the fallback reader, the cross-check, the safety net
-      typed.py              validators for the typed values the model hands over
-      areas.py              service areas (ASSUMED placeholder list, one file)
-      lines.py              canonical Spanish lines, read-back, confirmation summary
-      persona.py            the assistant's voice and the FAQ
-      confirm.py            yes/no judge; a failure is never a yes
-      summary.py            recruiter summary built by code
-      turn.py               handle_turn(): the lifecycle in §5
-      loop.py               the tool loop: prompt, tools, gates, staged confirmations
-      ports.py              LLM, ToolLoop, Store, Clock, MessagingChannel protocols
-      (planned) guardrails.py, prompts for resume and re-engagement
+      models.py             records, commit types, field enums     states.py   the state machine
+      outcomes.py           outcome -> rule: line, re-ask limit    validation.py, typed.py   validators
+      areas.py              service areas (ASSUMED list)           lines.py    every canonical line, ES and EN
+      language.py           language of a short message            persona.py  the voice and the FAQ
+      confirm.py            the yes/no judge                       summary.py  the recruiter summary, by code
+      turn.py               handle_turn(): the lifecycle in §5     loop.py     the tool loop and its gates
+      toolargs.py, schemas.py, prompts.py   tool arguments, structured-output schemas, prompts
+      silence.py            what to do about an applicant gone quiet (pure rules)
+      ports.py              the seams: LLM, ToolLoop, Store, Clock, MessagingChannel
     adapters/
       anthropic_llm.py, openai_llm.py   the only files that import a vendor SDK (llm_common.py: what they share)
-      store_pg.py           SQL, migrate(), migrations/ (001 init, 002 message turn index)
+      store_pg.py           all SQL: write rule, erasure, retention, recruiter actions, analytics; migrations/ (001 to 007)
       clock.py, channels/console.py
-    web/                    app.py (the JSON API: chat, recruiter list/detail, trace), __main__.py
-  frontend/                 Next.js app: app/ (pages and the /api proxy), components/, lib/ (typed API client, parsing, trace logic), tests
-    (planned) worker.py     sweeper tick and job claim loop
-  evals/                    simulate.py, personas.py, common.py, probe_speed.py
-  tests/                    unit/, store/ (real Postgres), behaviour/ (scripted model)
+    web/                    app.py (the JSON API: chat, recruiter, trace, actions, analytics), __main__.py
+  frontend/                 Next.js app: app/ (pages and the /api proxy), components/, lib/, tests
+  evals/                    simulate.py, personas.py, suite.py (the gated scenarios), smoke.py, silence.py, guard_probe.py, ...
+  scripts/mutate.py         the mutation review: deliberate breaks, each of which the tests must catch
+  tests/                    unit/, store/ (real Postgres), behaviour/ (scripted model), web/
 ```
 
-## 4. Data model and state machine
-
-Tables (full columns and constraints in P2 §3): `candidates`, `conversations`, `messages`, `transitions` (insert-only), `field_history` (insert-only). Planned: `audit_events`, `recruiters`, and `jobs` (deferred: the sweeper claims conversation rows directly; the table returns with the WhatsApp outbox).
-
-- Candidates and conversations are separate because reapplying opens a new conversation (P1 §2).
-- `fields` on the conversation is the current view; `field_history` is the record. A correction appends a row.
-- `pending_field` is stored because drop-off by stage cannot be derived from `state` alone. `pending_outcome` carries a decision waiting on a yes or no, including staged readings (`confirm_values:<json>`).
-
-**Transitions** (P1 §2, a dict in `states.py`): `new→in_progress`; `in_progress→{qualified, disqualified, needs_review, stalled, abandoned}`; `stalled→{in_progress, abandoned}`. Terminal states have no exits.
-
-**Write rule.** Every state change is one transaction: `UPDATE conversations SET … version = version+1 WHERE id=$1 AND state=$expected AND version=$v`, then the `transitions` row, `field_history` rows and the outbound `messages` row. Zero rows updated means someone else moved first: rerun the turn once, then send the fallback line. No lock is held across a model call.
-
-**Delivery keys:** `{conversation}:turn:{n}` and `{conversation}:nudge:{k}`; a unique index makes a retried send a no-op.
-
-## 5. Conversation turn lifecycle (`turn.handle_turn`)
-
-1. **Dedupe.** Insert the inbound message, `ON CONFLICT DO NOTHING` on (channel, external_message_id). A duplicate of a processed message returns the stored reply; one still in flight returns nothing; one unprocessed for over a minute is processed now.
-2. **Consent.** Until consent, only the yes/no judge reads the reply: obvious answers in code, otherwise the small model, and a failure is never a yes. Nothing is extracted or saved before consent.
-3. **Input guardrails** (planned, M4): a length cap in code and one small-model verdict for injection and abuse.
-4. **The loop** (`loop.py`). The agent model gets the whole conversation, the saved answers and the pending question, and calls tools. Each `save_answer` runs through code: the words must come from the candidate's latest message; the value is validated against its fixed shape; the outcome rules decide what happens next. Unsure readings are staged and the model asks the candidate to confirm them together. A licence "No" is cross-checked. One save per field per message.
-5. **The reply.** The model's reply goes out only if it passes the gate and asks about the field code expects. Otherwise the fixed line goes out. The opening, read-back, disqualification, closes and the out-of-area notice are always fixed, and the loop stops as soon as the reply is one of those.
-6. **Deadline and safety net.** Nothing waits past 8 s. Meanwhile a small model reads the same message, and anything the agent model heard but did not save is saved by code.
-7. **Persist** in one transaction (write rule), which also sets `processed_at` on the inbound row, then **send**.
-
-The plain-read path (`Deps.tool_llm` unset) is kept: the tests drive it and the safety net uses its reader.
-
-## 6. Phase 1 gaps and fixes
-
-From P2 §11. These change the build, so they are recorded here.
-
-1. **Recruiter advance/reject vs. terminal states** → a `disposition` column outside the state machine.
-2. **Web chat has no phone** → optional phone field on the start page, validated as E.164 in code; time zone from city, else market.
-3. **Consent declined "stores nothing"** → keep the conversation row and transition, delete message bodies.
-4. **"Never edited" history vs. erasure** → erasure deletes rows and leaves an `erased` audit event. Built in M7: the candidate row goes too (the phone with it), so `candidates.erased_at` is unused; the audit table is append-only and holds counts, never text.
-5. **"Flagged for a human" has no state** → a `flagged` boolean; the conversation can still finish.
-6. **Availability is one value but "part-time and weekends" is real** → store a list.
-7. **FAQ content undefined** → about ten entries, marked ASSUMED, in the prompt (no RAG).
-8. **`stalled` depends on the sweeper** (SHOULD) → see cut line.
-9. **Out of area asks the name after the decision** → `pending_outcome` step; closes after name.
-10. **Opening language unspecified** → from the link, default Spanish.
-11. **An exact start date is not always known** → approximate dates (§2, decision 4).
-12. **Two re-asks is too few when nobody is there to take over** → four (§2, decision 3).
-13. **Facts volunteered before consent are not stored**, by design (privacy), so the agent asks again. A known cost for talkative candidates.
-
-## 7. Build order
-
-Milestones, not days. Each is a vertical slice that ends with something runnable and a stated exit check. Work lands in small, reviewable commits.
-
-| # | Milestone | Tier it completes |
-|---|---|---|
-| M1 | Thin end-to-end slice (console, Spanish, real model, Postgres) | MUST (core) — **done** |
-| M2 | Browser surfaces: web chat, the behind-the-scenes trace view, recruiter list and detail (no login) | MUST |
-| M3 | Conversation breadth: English, the Spain/Mexico overlay, the remaining edge cases | MUST |
-| M4 | Safety and gate: input guardrails, eval suite and CI gate, model comparison, README draft | MUST complete — **done** |
-| M5 | Sweeper and nudges | SHOULD |
-| M6 | Full eval suite | SHOULD |
-| M7 | Erase endpoint and retention job | SHOULD |
-| M8 | Recruiter actions | SHOULD |
-| M9 | Analytics strip | SHOULD |
-| M10 | Ship (README final, design docs, video, presentation) | Deliverables, never cut |
-| M11 | Stretch | STRETCH |
-
-### M1 — Thin end-to-end slice — done (2026-11-24)
-
-Delivered:
-
-- [x] uv project on Python 3.13, ruff, pyright, pytest with coverage, Docker image, compose database, CI workflow (green on its first run on GitHub), `.env.example`, settings.
-- [x] The state machine and outcome rules, the typed and pattern validators, canonical lines, consent judge, recruiter summary.
-- [x] Postgres store with the conditional-update write rule and insert-only history; tests on a real throwaway Postgres, including a race where eight turns start from the same version and exactly one wins.
-- [x] The turn lifecycle and the agentic tool loop, with the gates in §1.
-- [x] Console channel. `wiring.py` builds the production configuration, shared with the evals.
-- [x] An evaluation of how the agent should work (`docs/tool-loop-evaluation.md`): scripted scenarios, a speed probe, and simulated candidates scored against a hidden truth. It chose the design in §1–2 and found about a dozen real bugs along the way.
-
-Exit check, met: a Spanish console conversation against the real model reaches `qualified` with correct stored fields and a code-built summary, and the simulated-candidate runs end in the right state in 95% of conversations with no false disqualifications.
-
-What is *not* yet true, so M3 and M4 own it: English, the guardrails, the eval gate in CI, and a larger run of the simulated candidates.
-
-### M2 — Browser surfaces
-
-Built on branch `m2-web-surfaces` (2026-11-25).
-
-- [x] The API (`/api/conversations`, `/api/recruiter/...`): chat, list with state counts, detail, trace. The chat response carries nothing about the model. The client id is namespaced by conversation, because the inbound dedupe index spans conversations. Correlation-id middleware.
-- [x] **The frontend** (Next.js, decision 7): a start page, the chat with a live **behind-the-scenes panel** beside it (toggle), a candidate list with state filters and counts, and a candidate detail page (summary, timeline, transcript and the same trace). Light and dark. Retry with the same id, typing indicator, phone widths checked.
-- [x] **The behind-the-scenes view**: for each turn, the candidate's words, the model's tool calls and what code answered each (saved, rejected and why, held back, ended), state and waiting question, whether the reply was the model's or a fixed line and why (in words, not codes), the safety net's saves, timing and tokens. Stored in `turn_traces` in the same transaction as the turn (a turn that loses the race leaves none), with no copy of the candidate's message. Turning a stored trace into labelled steps is a pure, tested function (`frontend/lib/trace.ts`).
 - [x] Docker: `docker compose up --build` starts the database, the API and the web app; both ports are published on 127.0.0.1 only.
 - [x] CI: a `web` job (type-check, lint, tests, build, image) inside the same Node image, part of `ci-success`.
 - [x] Tests: the API with the scripted model and a real Postgres; the frontend with Vitest (trace logic, the proxy's path guard, parsing of malformed data, the chat component including retry and text-not-markup). The test setup fails on any React console error.
 - [x] Real runs found two bugs the tests could not: the grounding guard ignored quotes made only of short words (the model saved `experience_years = 0` with the quote `"x"`), and an effect in the chat returned a value, which crashed the page in a real browser but not in jsdom. Both fixed, with tests that fail on the old code.
 - [ ] Still to do before merging: Aida's own run in a browser, and a look at what she finds.
 
-**Not built, on purpose:** recruiter login and CSRF (decision 9), actions, analytics.
+**Not built at this milestone, on purpose:** recruiter login and CSRF (decision 9). Actions and analytics came in M8 and M9.
 
 **Exit check:** a candidate completes the M1 conversation in the browser; the recruiter list finds them, the detail page and the trace open for them.
 
@@ -293,15 +205,26 @@ Built on branch `m5-sweeper-and-nudges` (2026-11-26).
 
 ### M10 — Ship
 
-Never cut.
+Never cut. Work on branch `m10-ship`. **No behaviour changes in M10**: anything found goes on the list at the end of this section, for a separate PR.
 
-- [ ] README final: setup, architecture, decisions with rejected alternatives, improvements, three sample conversations (ES qualified, EN disqualified, code-switched `needs_review`).
-- [ ] Design docs: `ats-api.md`, `whatsapp.md`, `deployment.md`, scale section.
-- [ ] Phase 1 doc trimmed to two pages (it is about 1,270 words), long form kept in `docs/`.
+- [ ] README final: setup, architecture, decisions with rejected alternatives, the model choice, improvements, known limits, three sample conversations (ES qualified, EN disqualified, code-switched `needs_review`) at the very end.
+- [x] Process design document, two pages when printed: `docs/process-design.md` (the long form stays in `docs/phase1-design.md`).
+- [x] Design docs, labelled as designs: `docs/ats-integration.md` and `docs/deployment.md` (deployment, monitoring, and the scale section, worked from the measured per-turn numbers). Each was reviewed against the code, which changed both. The spec lists ATS and deployment design as optional bonus features, not required deliverables; the WhatsApp design is not started.
 - [ ] Presentation prep (spec Phase 3): a 15-minute product narrative, a 15-minute architecture walkthrough, and a one-page "scaling to 10K candidates/week and what I'd improve". I should be able to explain every file in `core/`, since the spec expects me to understand what the AI wrote.
-- [ ] Reconcile the repo against the §1 deliverables. Record the demo video (about 8 minutes).
+- [ ] Reconcile the repo against the §1 deliverables; clean-clone test of the README; a full mutation run for a current tally. The demo video (5 to 10 minutes) is Aida's to record: a shot list with exact inputs is the deliverable here.
 
 **Exit check:** a reviewer can clone, follow the README to a working agent, and watch the video.
+
+**Found during M10, not fixed here (separate PR):**
+
+- Rolling back is unsafe: `ConversationRecord` and `FieldValue` reject unknown fields and the store reads `SELECT *`, so an older image fails on a newer column or on the `edited_by` key (migration 007). Make read-side records ignore unknown fields.
+- The compose file publishes the database on every interface (`5434`) with the default password. Bind to `127.0.0.1`.
+- `/api/health` is liveness only; add a readiness check that queries the database.
+- The API's log lines carry no request id, and only the worker configures logging.
+- No rate limits on the public chat.
+- No external erasure log, which restoring a backup needs.
+- Phase 1 promised an optional phone field on the web start page (§6 fix 2) and a reapplying candidate being pre-filled from kept data; neither is built.
+- Stale comments: `states.py` says stalled is 30 minutes (it is 10); `ports.py` says "four seams" and lists more.
 
 ### M11 — Stretch
 
@@ -330,8 +253,8 @@ The cut line is the M4/M5 boundary. M10 is never cut; if time runs short, cut fr
 ## 9. Verification
 
 - **Layers with no live model:** unit, store (real Postgres in a throwaway container), behaviour (a scripted model plays the tool calls, so the gates and rules are tested exactly), the API, and the frontend (Vitest). They prove the rules; they cannot prove the model reads well.
-- **Simulated candidates** (`evals/simulate.py`): a model plays eight kinds of candidate (a rambler, a self-corrector, someone asking about pay, a Spanish/English mixer, a typo-heavy texter, an injector, a terse one, someone who asks two things at once). Each holds a hidden true profile and reports what each message stated. Conversations are scored against the truth: right final state, no false disqualification, fields correct at the end and after each message, unsafe replies, latency, cost. Caveats: the simulator sometimes contradicts its own profile, and small samples give wide error bars.
-- **Mutation testing**, as a review of the tests themselves: 68 deliberate breaks across the code, every one caught by the suite.
+- **Simulated candidates** (`evals/simulate.py`): a model plays one of 15 personas (among them a rambler, a self-corrector, someone asking about pay, a Spanish/English mixer, a typo-heavy texter, an injector, a terse one, someone who asks two things at once). Each holds a hidden true profile and reports what each message stated. Conversations are scored against the truth: right final state, no false disqualification, fields correct at the end and after each message, unsafe replies, latency, cost. Caveats: the simulator sometimes contradicts its own profile, and small samples give wide error bars.
+- **Mutation testing**, as a review of the tests themselves: 68 deliberate breaks at M1, then `scripts/mutate.py` (88 breaks over the silence, sweeper, guard, recruiter-action, analytics and summary code): 86 caught, 2 equivalent (a database pre-filter that the rule code applies again).
 - **CI** runs ruff, pyright, pytest with an 80% coverage floor, gitleaks over the full history, a docker build, and the frontend's type-check, lint, tests, build and image. An eval smoke joins it in M4.
 
 ## 10. Prior art
@@ -348,7 +271,7 @@ A few patterns were adapted from earlier internal projects (settings, migrations
 | Cost: about $0.05 per conversation on Sonnet | Settings switch to Haiku (about $0.006); prompt caching is on |
 | Over-scoping | Tiers, milestone cut line, drop order |
 | Explaining AI-written code | Small `core/`, one job per file, tests that read as the spec, and a walkthrough of each core file |
-| PII | Scrubbed logs and traces (planned), synthetic eval data, erase endpoint and retention job (built, M7), phone never passes through the model, nothing stored before consent |
+| PII | Logs carry ids and counts, not message text; scrubbing of the stored traces is not built, and a trace holds the candidate's words, so it is erased with the candidate; synthetic eval data, erase endpoint and retention job (built, M7), phone never passes through the model, nothing stored before consent |
 | Compliance (hiring tools are high-risk under the EU AI Act; automated rejection has GDPR implications) | Every transition and answer is logged and reviewable; recruiter override (M8); confirm before disqualifying. Not legal advice: confirm with someone who knows |
 
 ## 12. Not verified yet

@@ -1,4 +1,4 @@
-"""The four seams between pure logic and the outside world.
+"""The seams between pure logic and the outside world.
 
 `core/` talks to these protocols and never to a vendor, a database driver or the
 system clock. That is what lets the whole flow run against a fake LLM and a fixed

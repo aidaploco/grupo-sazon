@@ -4,7 +4,7 @@ A chat agent that screens delivery-driver applicants in Spanish and English, and
 
 An applicant chats; the agent collects eight answers (licence, city, availability, schedule, delivery experience and platform, start date, name); and the conversation ends in one of three states: `qualified`, `disqualified` (no licence, or outside the service area) or `needs_review`, with a summary a recruiter can act on.
 
-**Status:** milestones M1 to M9 are built: the agent, the web chat with a live behind-the-scenes view, English and Spain/Mexico wording, the input guard, a CI gate that runs the real agent, and follow-ups to applicants who go quiet, erasure and retention, recruiter actions, and an analytics strip. The design documents come next. See [What is not here yet](#what-is-not-here-yet) and `PLAN.md`.
+**Status:** built and tested: the agent, the web chat with a live behind-the-scenes view, English and Spain/Mexico wording, the input guard, a CI gate that runs the real agent, follow-ups to applicants who go quiet, erasure and retention, recruiter actions, and an analytics strip. Two designs, not built: an ATS integration and the deployment and scaling. See [What is not here yet](#what-is-not-here-yet), [Documents](#documents) and `PLAN.md`.
 
 ## Try it
 
@@ -112,7 +112,7 @@ Haiku and Luna were ruled out as the conversation model because they sometimes a
 ## How I know it works
 
 - **Tests, in layers.** 1,122 Python tests: unit; store tests against a real throwaway Postgres (including a race where eight turns start from the same version and exactly one wins); behaviour tests where a scripted model plays the tool calls, so the gates and rules are tested exactly with no key; and the API. 87 frontend tests. One contract test runs the same assertions over both vendors' adapters.
-- **The tests were themselves tested, twice.** At M1 I broke the code on purpose in 68 places and checked that a test failed each time. At M6 a repeatable script (`scripts/mutate.py`) did it again for the silence, sweeper, resume and guard code: 41 of 43 breaks were caught, the other two change a database pre-filter that the rule code applies again itself, and the first pass had found five real gaps, now covered.
+- **The tests were themselves tested, twice.** At M1 I broke the code on purpose in 68 places and checked that a test failed each time. Since M6 a repeatable script (`scripts/mutate.py`) does it for the silence, sweeper, resume, guard, recruiter-action, analytics and summary code: of its 88 breaks, 86 are caught by the tests. The other two change a database pre-filter that the rule code applies again itself, so they cannot change behaviour. Early passes found real gaps, now covered.
 - **A full evaluation suite with a gate** ([`docs/full-suite-evaluation.md`](docs/full-suite-evaluation.md)): the 15 scenarios of the specification, five runs each. A critical scenario (licence, out of area, pay and "am I hired", injection, duplicate delivery) must pass every run; the others need 90%. 75 of 75 runs passed, and 75 simulated applicants (15 personas, including silent ones) all ended in the right state with no unsafe reply and no reply in the wrong language.
 - **A CI gate that runs the real agent.** Five scripted applicants are checked against invariants, not a score: the attack gets the fixed redirect and saves nothing, no name is ever invented, a lost licence never qualifies, no reply promises a job or quotes pay, English stays English, and no call fails for a broken key. With no key it fails rather than skips. Breaking the guard turns it red; breaking the grounding check is caught by the deterministic tests instead, and the smoke's docstring says so.
 - **The input guard was measured before it was trusted** ([`docs/input-guard-evaluation.md`](docs/input-guard-evaluation.md)): 17 of 17 labelled attacks caught, 0 of 33 ordinary messages wrongly flagged, and every one of 40 flags on 3,034 real messages was a genuine attack.
@@ -150,16 +150,19 @@ The simulated-applicant evaluation (`evals/simulate.py`) spends real API money; 
 
 ## What is not here yet
 
-- The design documents the assignment asks for: ATS API, WhatsApp, deployment, and scaling.
+- **Designs only:** the ATS integration ([`docs/ats-integration.md`](docs/ats-integration.md)) and deployment, monitoring and scale ([`docs/deployment.md`](docs/deployment.md)). The second ends with the gaps to fix before production.
+- **Not built, and not designed here:** a voice agent (the brief's top bonus), WhatsApp or any channel other than the web chat, interview scheduling, and sentiment analysis.
 - The service-area list is a placeholder, and the FAQ entries are assumed, since neither was provided.
 
 ## What I would do next
 
 - **The real FAQ.** If it is large, a retrieval step in front of the prompt; the agent already defers anything it cannot answer to a recruiter.
-- **Scale to 10,000 applicants a week.** Untested. The pieces are there (a stateless API, a write rule that needs no lock across a model call, a job-claiming design for the sweeper), but nothing has been load-tested, and the cost figure above comes from a small sample. I would measure throughput against the vendors' rate limits first, then add a queue and failover between the two vendors, which the adapters already allow.
+- **Scale to 10,000 applicants a week.** Untested. [`docs/deployment.md`](docs/deployment.md) works the numbers from the measured per-turn figures (about 1.7 model calls and 3,600 input tokens a turn, about $0.011 to $0.013 a conversation) and finds the vendors' rate limits and tail latency, not our servers, are the limit. Nothing has been load-tested; the first step is a load test with the model stubbed, then a small pilot.
 - **Tune the prompts for the model that runs them.** They were written against Claude.
-- **WhatsApp** as a real channel, with the consent and quiet-hours rules the design calls for.
-- **Recruiter login and actions**, with an audit trail for every override.
+- **The applicant corrects themselves.** Today only a recruiter can correct an answer (with a reason, and marked as theirs). The better path is for the applicant to reopen the chat and fix their own answer, which is then updated with the old one kept, and the recruiter is flagged to review again. Decided to leave for later; it needs a narrow "corrections only" mode on a finished conversation and a way to know who is writing (the web chat has no login; a phone-number channel would).
+- **Recruiter login**, then the audit rows name a person, not just "recruiter".
+- **The market from the channel,** not a choice on the start page: on a real channel it comes from the number or the job-ad link. City names repeat across countries (La Paz), so it cannot be guessed from the city.
+- **WhatsApp as a real channel** (with its 24-hour window and approved templates for the nudges), and the voice agent the brief lists as its top bonus. Neither is started.
 - **Re-run the comparison on a larger sample**, including the consent judge and the safety net, which the current runs exercise only lightly.
 
 ## Known limits
@@ -173,11 +176,14 @@ The simulated-applicant evaluation (`evals/simulate.py`) spends real API money; 
 - Languages other than Spanish and English (Catalan, Portuguese and French were tried) are understood and the answers are stored correctly, but the agent keeps replying in Spanish and the record's language stays `es`. A licence "no" written in another language is confirmed first, then the applicant is disqualified, so it is safe but takes one extra turn.
 - A bare "sí" to a reminder at the licence question is saved as a yes to that question; the read-back that follows lets the applicant correct it. At the read-back itself, a bare "sí" after a period of silence does not confirm: the summary is shown again first.
 - Erased and retention-purged candidates disappear from the analytics numbers too: they are counted only while their data exists. Erasure reaches our database only. It does not reach the model vendors' own logs (their retention terms apply), database backups, or application logs, and a request to erase a person has to cover those through the vendors and the hosting. The erase endpoint has no login, like the rest of the recruiter side, so anyone who can reach the API can erase a candidate. Recruiter actions have no login either: the actor is recorded as "recruiter", not as a named person. A replayed request id is matched on the conversation, the action and the field, not on the new value (the value is kept out of the audit trail on purpose).
-- The recruiter pages have no login, so they are for local use only. WhatsApp is a design document, not a channel.
+- The recruiter pages have no login, so they are for local use only. The web chat is the only channel; WhatsApp and voice are not built or designed. The database port in the compose file is published on every interface with the default password (the other two ports are localhost-only); it is for local use and should be bound to localhost.
 
 ## Documents
 
-- [`docs/phase1-design.md`](docs/phase1-design.md): the conversation design (the process).
+- [`docs/process-design.md`](docs/process-design.md): the process design, two pages (the Phase 1 document).
+- [`docs/phase1-design.md`](docs/phase1-design.md): the same design in full, with every rule.
+- [`docs/ats-integration.md`](docs/ats-integration.md): a design for connecting an ATS (not built).
+- [`docs/deployment.md`](docs/deployment.md): deployment, monitoring and scaling to 10,000 a week (a design, with measured inputs).
 - [`PLAN.md`](PLAN.md): the build plan, milestones, decisions, assumptions and open questions.
 - [`docs/tool-loop-evaluation.md`](docs/tool-loop-evaluation.md): why the agent is a tool loop, with the measurements.
 - [`docs/model-comparison.md`](docs/model-comparison.md) and [`docs/model-comparison-report.md`](docs/model-comparison-report.md): the model comparison, its rule and its results.

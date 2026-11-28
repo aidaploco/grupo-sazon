@@ -15,7 +15,7 @@ from types import MappingProxyType
 class State(StrEnum):
     NEW = "new"  # created, opening not sent yet
     IN_PROGRESS = "in_progress"  # the live conversation
-    STALLED = "stalled"  # silent for 30 min (set by the sweeper, M5)
+    STALLED = "stalled"  # silent for 10 min (set by the sweeper, M5)
     QUALIFIED = "qualified"  # terminal: every field valid and confirmed
     DISQUALIFIED = "disqualified"  # terminal: no licence, or out of area
     NEEDS_REVIEW = "needs_review"  # terminal: a human has to look
