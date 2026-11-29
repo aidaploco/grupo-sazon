@@ -56,7 +56,7 @@ All rules run in code. A partial answer is not a decline: confirm what was given
 | Start date | Parsed from ES/EN relative phrases ("el lunes", "next week"); not in the past; more than 60 days out is valid but noted for the recruiter |
 | Phone | Taken from the channel, validated as E.164; never typed by the model |
 
-**Re-asks:** at most 4 per field (raised from 2: the screening runs without a person in the conversation, so the agent gets more chances to settle an unclear answer itself), each rephrased with an example; an unclear licence gets 2 clarifying questions. After that, an unreadable licence or city answer hands off immediately; other fields are marked `needs_review` and the flow continues, ending in `needs_review`, not `qualified`.
+**Re-asks:** at most 4 per field (raised from 2: the screening runs without a person in the conversation, so the agent gets more chances to settle an unclear answer itself), each rephrased with an example; an unclear licence gets 2 clarifying questions, and availability gets 2 (an answer like "just a one-time gig" fits no option, so asking again does not help: the agent says once what the positions are, then the recruiter gets their words and the chat moves on). After that, an unreadable licence or city answer hands off immediately; other fields are marked `needs_review` and the flow continues, ending in `needs_review`, not `qualified`.
 
 **Service areas (ASSUMED placeholder):** Spain — Madrid, Barcelona, Valencia, Sevilla, Málaga. Mexico — CDMX, Guadalajara, Monterrey, Puebla.
 

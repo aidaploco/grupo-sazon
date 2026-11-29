@@ -14,6 +14,7 @@ import re
 from datetime import date
 
 from sazon_screening.core.models import Field, FieldStatus, FieldValue, Lang, Market
+from sazon_screening.core.validation import city_label
 
 MAX_CHARS = 220  # Phase 1 §5. The read-back is the only exception.
 
@@ -236,6 +237,8 @@ def _show(field: Field, item: FieldValue, lang: Lang = "es", market: Market | No
     value = item.value
     if item.status is FieldStatus.NEEDS_REVIEW:
         return f"{item.raw} ({w['to_review']})"
+    if field is Field.CITY:
+        return city_label(str(value), market, lang)
     if field is Field.LICENCE:
         return w["yes"] if value else w["no"]
     if field is Field.AVAILABILITY and isinstance(value, list):

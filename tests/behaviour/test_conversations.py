@@ -139,6 +139,56 @@ def test_a_near_miss_city_is_confirmed_before_it_is_stored(chat):
     assert chat.values()[Field.CITY] == "Madrid"
 
 
+def test_a_city_of_the_other_market_is_confirmed_with_its_country_and_noted(chat):
+    chat.say("sí")
+    chat.say("sí", [(Field.LICENCE, "sí")])
+    first = chat.say("Guadalajara", [(Field.CITY, "Guadalajara")])
+    assert first.reply == "¿Te refieres a Guadalajara, México?"
+    assert Field.CITY not in chat.record.fields
+    assert chat.say("sí").reply == ES["ask_availability"]
+    city = chat.record.fields[Field.CITY]
+    assert city.value == "Guadalajara" and "the chat was for Spain" in (city.note or "")
+
+
+def test_the_market_follows_the_city_they_live_in(chat):
+    assert chat.record.market == "es"
+    chat.say("sí")
+    chat.say("sí", [(Field.LICENCE, "sí")])
+    chat.say("Guadalajara", [(Field.CITY, "Guadalajara")])
+    assert chat.record.market == "es"  # asked, not yet confirmed
+    chat.say("sí")
+    assert chat.record.market == "mx"
+
+
+def test_a_city_that_names_its_country_moves_the_market_at_once(chat):
+    chat.say("sí")
+    chat.say("sí", [(Field.LICENCE, "sí")])
+    chat.say("Guadalajara, México", [(Field.CITY, "Guadalajara, México")])
+    assert chat.record.market == "mx" and chat.values()[Field.CITY] == "Guadalajara"
+
+
+def test_a_city_of_the_chats_own_market_leaves_it_alone(chat):
+    chat.say("sí")
+    chat.say("sí", [(Field.LICENCE, "sí")])
+    chat.say("Madrid", [(Field.CITY, "Madrid")])
+    assert chat.record.market == "es"
+
+
+def test_saying_no_to_the_other_countrys_city_goes_back_to_the_city_question(chat):
+    chat.say("sí")
+    chat.say("sí", [(Field.LICENCE, "sí")])
+    chat.say("Guadalajara", [(Field.CITY, "Guadalajara")])
+    assert chat.say("no").reply == ES["reask_city"]
+    assert Field.CITY not in chat.record.fields
+
+
+def test_naming_the_chats_own_country_for_a_city_we_serve_elsewhere_is_out_of_area(chat):
+    chat.say("sí")
+    chat.say("sí", [(Field.LICENCE, "sí")])
+    reply = chat.say("Guadalajara, España", [(Field.CITY, "Guadalajara, España")]).reply
+    assert reply == ES["confirm_out_of_area"].format(city="Guadalajara, Spain")
+
+
 def test_an_ambiguous_licence_gets_two_questions_then_goes_to_a_human(chat):
     chat.say("sí")
     for _ in range(2):
@@ -180,6 +230,17 @@ def test_a_message_that_answers_nothing_is_asked_again_then_handed_off(chat):
     last = chat.say("...", [])
     assert last.state is State.NEEDS_REVIEW
     assert chat.record.outcome_reason.value == "unreadable_licence"
+
+
+def test_an_availability_that_fits_no_option_gets_two_asks_then_the_chat_moves_on(chat):
+    chat.say("sí")
+    chat.say("sí", [(Field.LICENCE, "sí")])
+    chat.say("Madrid", [(Field.CITY, "Madrid")])
+    for text in ("solo un turno", "una vez"):
+        assert chat.say(text, [(Field.AVAILABILITY, "other")]).reply == ES["reask_availability"]
+    third = chat.say("solo una vez", [(Field.AVAILABILITY, "other")])
+    assert third.reply == ES["ask_schedule"]  # marked unvalidated, moved on
+    assert chat.record.fields[Field.AVAILABILITY].status is FieldStatus.NEEDS_REVIEW
 
 
 def test_an_unreadable_optional_field_is_marked_and_the_flow_continues_to_needs_review(chat):

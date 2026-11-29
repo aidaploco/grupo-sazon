@@ -106,6 +106,7 @@ def build_agent(
             deadline_s=settings.loop_deadline_s,
             rescue=True,
             early_stop=True,
+            one_round=settings.one_round,
         ),
     )
     return Agent(deps, [(model, agent), (small_name, small)])

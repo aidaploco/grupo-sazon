@@ -18,7 +18,7 @@ from difflib import get_close_matches
 from pydantic import JsonValue
 
 from sazon_screening.core.areas import LOOKUP
-from sazon_screening.core.models import Field
+from sazon_screening.core.models import Field, Lang, Market
 from sazon_screening.core.outcomes import Outcome
 
 MAX_YEARS = 40
@@ -152,6 +152,59 @@ def city(raw: str, *, confident: bool = True) -> Result:
     return Result(
         Outcome.NOT_IN_SERVICE_AREA, _CITY_PREFIX_RAW.sub("", raw.strip()).strip(" .,!").title()
     )
+
+
+_COUNTRY_WORD = {"es": r"\b(espana|spain)\b", "mx": r"\b(mexico|mx)\b"}
+_ANY_COUNTRY = r"\b(espana|spain|mexico|mx)\b"
+_COUNTRY_NAME: dict[Market, dict[Lang, str]] = {
+    "es": {"es": "España", "en": "Spain"},
+    "mx": {"es": "México", "en": "Mexico"},
+}
+
+
+def for_market(result: Result, said: str, market: Market | None) -> Result:
+    """A service city that belongs to the other market than this chat is confirmed, not stored.
+
+    "Guadalajara" in a Spain chat may be the one in Mexico (ours) or the one in Spain (not ours).
+    If they name a country, believe it: the chat's own country means a city we do not serve there,
+    the city's own country means it is theirs. Otherwise ask once which one they mean.
+    """
+    if market is None:
+        return result
+    n = normalise(said)
+    if result.outcome is Outcome.FUZZY_CITY and _has(_ANY_COUNTRY, n):
+        # "Guadalajara, México" reads as a near-miss only because of the country; without it,
+        # is it exactly a service city?
+        bare = city(re.sub(_ANY_COUNTRY, " ", n))
+        if bare.outcome is Outcome.OK:
+            result = bare
+    if result.outcome is not Outcome.OK or not isinstance(result.value, str):
+        return result
+    area = LOOKUP.get(normalise(result.value))
+    if area is None or area.market == market:
+        return result
+    if _has(_COUNTRY_WORD[area.market], n):
+        return result
+    if _has(_COUNTRY_WORD[market], n):
+        return Result(Outcome.NOT_IN_SERVICE_AREA, f"{area.name}, {_COUNTRY_NAME[market]['en']}")
+    return Result(Outcome.FUZZY_CITY, area.name)
+
+
+def city_label(name: str, market: Market | None, lang: Lang) -> str:
+    """The city as we say it to the candidate: with its country when it is not this chat's."""
+    area = LOOKUP.get(normalise(name))
+    if market is None or area is None or area.market == market:
+        return name
+    return f"{name}, {_COUNTRY_NAME[area.market][lang]}"
+
+
+def city_note(name: str, market: Market | None) -> str | None:
+    """For the recruiter: a city confirmed in the other market's chat."""
+    area = LOOKUP.get(normalise(name))
+    if market is None or area is None or area.market == market:
+        return None
+    there, here = _COUNTRY_NAME[area.market]["en"], _COUNTRY_NAME[market]["en"]
+    return f"confirmed as {name}, {there} (the chat was for {here})"
 
 
 # --- availability and schedule ---------------------------------------------
@@ -438,12 +491,19 @@ def name(raw: str) -> Result:
 # --- dispatch --------------------------------------------------------------
 
 
-def validate(field: Field, raw: str, *, today: date, confident: bool = True) -> Result:
+def validate(
+    field: Field,
+    raw: str,
+    *,
+    today: date,
+    confident: bool = True,
+    market: Market | None = None,
+) -> Result:
     match field:
         case Field.LICENCE:
             return licence(raw)
         case Field.CITY:
-            return city(raw, confident=confident)
+            return for_market(city(raw, confident=confident), raw, market)
         case Field.AVAILABILITY:
             return availability(raw)
         case Field.SCHEDULE:

@@ -7,8 +7,10 @@ from sazon_screening.core.outcomes import Outcome
 from sazon_screening.core.validation import (
     availability,
     city,
+    city_label,
     experience_platform,
     experience_years,
+    for_market,
     licence,
     name,
     normalise,
@@ -410,3 +412,35 @@ def test_declining_to_give_a_name_is_not_a_name(text):
 )  # fmt: skip
 def test_real_names_that_share_letters_with_refusals_still_pass(text):
     assert _validate(_Field.NAME, text, today=_TODAY).outcome is _Outcome.OK
+
+
+@pytest.mark.parametrize(
+    ("raw", "market", "outcome", "value"),
+    [
+        ("Madrid", "es", Outcome.OK, "Madrid"),
+        ("Guadalajara", "mx", Outcome.OK, "Guadalajara"),
+        # the other market's city, no country said: ask which one they mean
+        ("Guadalajara", "es", Outcome.FUZZY_CITY, "Guadalajara"),
+        ("Madrid", "mx", Outcome.FUZZY_CITY, "Madrid"),
+        ("cdmx", "es", Outcome.FUZZY_CITY, "Ciudad de México"),
+        # a country said: believe it
+        ("Guadalajara, México", "es", Outcome.OK, "Guadalajara"),
+        ("Ciudad de México", "es", Outcome.OK, "Ciudad de México"),
+        ("Guadalajara, España", "es", Outcome.NOT_IN_SERVICE_AREA, "Guadalajara, Spain"),
+        ("Madrid, Spain", "mx", Outcome.OK, "Madrid"),
+    ],
+)
+def test_a_service_city_of_the_other_market_is_confirmed(raw, market, outcome, value):
+    result = for_market(city(raw), raw, market)
+    assert (result.outcome, result.value) == (outcome, value)
+
+
+def test_without_a_market_nothing_changes():
+    assert for_market(city("Guadalajara"), "Guadalajara", None) == city("Guadalajara")
+
+
+def test_the_city_is_said_with_its_country_only_when_it_is_the_other_markets():
+    assert city_label("Guadalajara", "es", "es") == "Guadalajara, México"
+    assert city_label("Guadalajara", "es", "en") == "Guadalajara, Mexico"
+    assert city_label("Guadalajara", "mx", "es") == "Guadalajara"
+    assert city_label("Madrid", "es", "es") == "Madrid"

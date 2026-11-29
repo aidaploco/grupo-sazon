@@ -11,7 +11,7 @@ from their message, and are what gets stored and shown back.
 
 from datetime import date
 
-from sazon_screening.core.models import Field
+from sazon_screening.core.models import Field, Market
 from sazon_screening.core.outcomes import Outcome
 from sazon_screening.core.validation import (
     FAR_OUT_DAYS,
@@ -19,6 +19,7 @@ from sazon_screening.core.validation import (
     Result,
     city,
     experience_platform,
+    for_market,
     name,
 )
 
@@ -27,7 +28,9 @@ AVAILABILITY_VALUES = ("full_time", "part_time", "weekends")
 SCHEDULE_VALUES = ("morning", "afternoon", "evening", "flexible")
 
 
-def typed(field: Field, value: object, *, today: date) -> Result:
+def typed(
+    field: Field, value: object, *, today: date, market: Market | None = None, said: str = ""
+) -> Result:
     """Validate a value the model has already interpreted. Never raises."""
     match field:
         case Field.LICENCE:
@@ -41,7 +44,9 @@ def typed(field: Field, value: object, *, today: date) -> Result:
             return Result(Outcome.UNREADABLE_LICENCE)
         case Field.CITY:
             text = str(value).strip() if isinstance(value, str) else ""
-            return city(text) if text else Result(Outcome.UNREADABLE_CITY)
+            if not text:
+                return Result(Outcome.UNREADABLE_CITY)
+            return for_market(city(text), said or text, market)
         case Field.AVAILABILITY:
             items = value if isinstance(value, list) else str(value or "").split(",")
             chosen = {str(i).strip().lower() for i in items if str(i).strip()}

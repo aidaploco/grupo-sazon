@@ -113,7 +113,9 @@ RULES: dict[Outcome, Rule] = {
     Outcome.AMBIGUOUS_AVAILABILITY: Rule(
         Next.REASK,
         "reask_availability",
-        max_reasks=MAX_REASKS,
+        # Short on purpose: "just a one-time gig" fits no option, and asking again will not
+        # change that. Two tries, then the recruiter gets their words and the chat moves on.
+        max_reasks=2,
         on_exhausted=Next.MARK_AND_CONTINUE,
         reason=Reason.UNVALIDATED_FIELD,
     ),

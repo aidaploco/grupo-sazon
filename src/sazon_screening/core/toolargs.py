@@ -27,6 +27,18 @@ class SaveAnswerArgs(BaseModel):
         None, description="Your reading of it, in the form the instructions give."
     )
     certainty: Literal["clear", "unsure", "approximate"] = "clear"
+    # Only used when the system is set up to reply in one round; ignored (and never asked for)
+    # otherwise.
+    ack: str = Described(
+        "", description="A short reaction to their answer, a few words, or empty. No question."
+    )
+    reply_needed: bool = Described(
+        False,
+        description=(
+            "True when your reply must say more than a short reaction: they also asked you "
+            "something, or you need to check something with them before moving on."
+        ),
+    )
 
 
 class ResolveArgs(BaseModel):

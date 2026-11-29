@@ -38,6 +38,9 @@ class Settings(BaseSettings):
     # gpt-6.2-sol takes no "none", so "low" is also as light as it runs.
     agent_effort: str = "low"
     loop_deadline_s: float = 8.0  # longest a candidate waits before the fixed line goes out
+    # One model round for a plain answer: the model saves it and adds a short reaction, and the
+    # code attaches the next question. Off until measured against the full suite.
+    one_round: bool = False
     # Silence (Phase 1 §6): measured from the assistant's last question; nudges do not restart it.
     # Fractions are allowed, so a demo can use seconds (STALL_AFTER_MINUTES=0.1).
     stall_after_minutes: float = 10  # in_progress -> stalled
