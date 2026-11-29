@@ -2,6 +2,8 @@
 
 Aida Ploco · values marked ASSUMED are mine, not the client's
 
+> **Where the build differs from this design** (the rest was built as written; see `PLAN.md` §2, §6 and §7): a stalled conversation is 10 minutes, not 30, and an unclear answer gets four re-asks, not two (both already updated below). The web chat takes no phone number, so there is no phone validation or country-code time zone there; quiet hours follow the Spain or Mexico market. Reapplying opens a new conversation but does not pre-fill it from kept data. The agent is a tool loop, not the fixed-flow design this document first assumed (`tool-loop-evaluation.md`).
+
 ## 1. Goals & principles
 
 The agent screens every applicant by chat and hands recruiters only candidates worth a call, each with a structured summary.
