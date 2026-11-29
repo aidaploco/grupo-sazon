@@ -39,7 +39,13 @@ overriding `llm_node`. Without a placeholder LiveKit never answers, which cost a
 | Transcripts only | No recording. Deepgram's own retention is theirs to state; nothing is kept here |
 | LiveKit and Deepgram in an optional extra | The API, the sweeper and CI never install the heavy parts (ML voice-activity detection). `livekit-api`, which only mints tokens, is a normal dependency |
 
-## Changing language during a call
+## Changing language during a call (built, switched off)
+
+**Status: off by default (`VOICE_LANGUAGE_SWITCH=false`).** It worked in scripted calls with synthetic voices,
+but in real use it made the agent slower and harder to talk to, and a caller who asks for the other
+language in the wrong language ("podemos continuar en español" to an English call) is not heard by the
+recognizer in the first place. A call keeps the language chosen on the page. What follows is what was
+built and measured, kept for whoever picks it up.
 
 English-only voices read Spanish badly and Spanish voices read English badly, and recognition is pinned
 to one language, so a call cannot simply follow the words. A change is a **hand-over** to a second step

@@ -50,8 +50,10 @@ class Settings(BaseSettings):
     voice_silence_s: float = 20  # this much quiet gets "are you still there?", twice gets a goodbye
     voice_daily_cap: int = 50  # calls started per day across the site
     # A caller who asks for the other language, or plainly speaks it, is handed to that language's
-    # voice (docs/voice.md). The switch is one setting away from off.
-    voice_language_switch: bool = True
+    # voice (docs/voice.md). Off: in real calls it made the agent slower and harder to talk to, and
+    # it does not hear a switch asked for in the wrong language. A call keeps the language chosen
+    # on the page.
+    voice_language_switch: bool = False
     # Diagnostics for trying recognition modes. Never on in a real deployment: the first sets the
     # recognition language of every step (for example "multi"), the second logs what was heard.
     voice_stt_language: str | None = None

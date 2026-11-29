@@ -56,7 +56,7 @@ class CallState:
     language: Lang  # the language being spoken now
     market: Market
     key: str  # the speech key
-    switch: bool = True  # hand over to the other language's voice when asked or needed
+    switch: bool = False  # hand over to the other language's voice when asked or needed
     stt_language: str | None = None  # a diagnostic override of the recognition language
     # Set while the new voice's "shall we continue in Spanish?" is waiting for its answer. That
     # answer is read in code and never reaches the screening, where a "sí" would be saved as one.
