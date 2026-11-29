@@ -797,3 +797,24 @@ def test_an_unsettled_unsure_reading_is_asked_again_with_the_same_summary(chat):
     again = chat.say("mmm", [], reply("¿Cómo?", "city"))
     assert again.reply and again.reply.startswith("Solo para confirmar") and "Madrid" in again.reply
     assert again.reply != ES["ask_availability"]  # not the next question
+
+
+def test_an_availability_that_fits_no_option_is_noted_for_the_recruiter_after_two_asks(chat):
+    chat.say("sí", [save(Field.LICENCE, "sí")], reply("¿Dónde vives?", "city"))
+    chat.say("Madrid", [save(Field.CITY, "Madrid")], reply("¿Disponibilidad?", "availability"))
+    for n in range(2):
+        chat.say(
+            "solo un turno",
+            [save(Field.AVAILABILITY, "solo un turno", value="other")],
+            reply(
+                "Los puestos son tiempo completo, medio tiempo o fines de semana.", "availability"
+            ),
+        )
+        assert "rejected" in chat.loop.results[-1][0], n
+    chat.say(
+        "solo un día",
+        [save(Field.AVAILABILITY, "solo un día", value="other")],
+        reply("Lo apunto para el reclutador. ¿Qué horario prefieres?", "schedule"),
+    )
+    assert chat.loop.results[-1][0].startswith("not usable, so it is noted for the recruiter")
+    assert "schedule" in chat.loop.results[-1][0]
