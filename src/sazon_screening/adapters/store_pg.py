@@ -58,6 +58,7 @@ class ActionRefused(Exception):
 
 # Two processes migrating at once take this lock in turn, so each migration runs once.
 _MIGRATION_LOCK = 7_264_002
+_VOICE_LOCK = 7_264_003  # one call counted at a time, so two clicks cannot both take the last slot
 
 
 def migrate(database_url: str) -> list[str]:
@@ -573,6 +574,21 @@ class PgStore:
                 (state, state, limit),
             ).fetchall()
         return [ConversationRecord.model_validate(r) for r in rows]
+
+    def start_voice_call(self, conversation_id: UUID, daily_cap: int) -> bool:
+        """Count one more call today, unless today's cap is used up. Every call spends speech and
+        model credit, so the page cannot start more than this many in a day (UTC)."""
+        with self._pool.connection() as conn:
+            conn.execute("SELECT pg_advisory_xact_lock(%s)", (_VOICE_LOCK,))
+            today = conn.execute(
+                "SELECT count(*) AS n FROM voice_calls WHERE started_at >= date_trunc('day', now())"
+            ).fetchone()
+            if today is not None and today["n"] >= daily_cap:
+                return False
+            conn.execute(
+                "INSERT INTO voice_calls (conversation_id) VALUES (%s)", (conversation_id,)
+            )
+        return True
 
     def spoken(self, conversation_ids: list[UUID]) -> set[UUID]:
         """Which of these conversations had anything said on a call. A chat that went on by voice

@@ -59,3 +59,24 @@ class Call:
             record = self.store.get_conversation(self.conversation_id)
             reply = spoken_readback(record.fields, record.language, record.market)
         return Heard(reply, result.line_id, result.state in TERMINAL)
+
+
+class SilenceWatch:
+    """What to do each time the caller has been quiet for a while: ask once, then say goodbye.
+
+    Speaking in between starts it over, so a person who answers "I'm here" is not one step from
+    being hung up on.
+    """
+
+    def __init__(self) -> None:
+        self._asked = False
+
+    def quiet(self) -> str:
+        """ "ask" the first time, "hang_up" if they were already asked and still said nothing."""
+        if self._asked:
+            return "hang_up"
+        self._asked = True
+        return "ask"
+
+    def spoke(self) -> None:
+        self._asked = False

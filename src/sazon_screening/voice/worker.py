@@ -22,7 +22,8 @@ from livekit.plugins import deepgram, silero
 from sazon_screening.adapters.store_pg import PgStore
 from sazon_screening.core.turn import Deps
 from sazon_screening.settings import Settings, get_settings
-from sazon_screening.voice.call import Call
+from sazon_screening.voice.call import Call, SilenceWatch
+from sazon_screening.voice.spoken import CALL_LINES
 from sazon_screening.wiring import build_agent
 
 log = logging.getLogger("sazon.voice")
@@ -56,6 +57,31 @@ def _last_user_text(chat_ctx) -> str:
     return ""
 
 
+async def hang_up_after_speech(session: AgentSession) -> None:
+    """Hang up once what is being said has been spoken, all of it.
+
+    The first version hung up at the first moment the agent looked idle, which is also between two
+    sentences of the same reply: "All set," was said and the rest never was. Now it waits for the
+    speech to start, for its playout to finish, and for 0.6 s of quiet.
+    """
+    try:
+        async with asyncio.timeout(60):
+            for _ in range(300):  # up to 15 s for the speech to start
+                if session.agent_state == "speaking":
+                    break
+                await asyncio.sleep(0.05)
+            quiet = 0
+            while quiet < 12:
+                speech = session.current_speech
+                if speech is not None and not speech.done():
+                    await speech.wait_for_playout()
+                quiet = quiet + 1 if session.agent_state != "speaking" else 0
+                await asyncio.sleep(0.05)
+    except TimeoutError:
+        log.warning("the speech never finished playing: hanging up anyway")
+    session.shutdown()
+
+
 class Screener(Agent):
     def __init__(self, call: Call, opening: str | None) -> None:
         super().__init__(instructions="unused: every reply comes from handle_turn")
@@ -70,33 +96,8 @@ class Screener(Agent):
         heard = await asyncio.to_thread(self.call.hear, _last_user_text(chat_ctx))
         if heard.text:
             if heard.done:
-                self._closing = asyncio.create_task(self._hang_up_after_closing())
+                self._closing = asyncio.create_task(hang_up_after_speech(self.session))
             yield heard.text
-
-    async def _hang_up_after_closing(self) -> None:
-        """Hang up once the closing has been spoken, all of it.
-
-        The first version hung up at the first moment the agent looked idle, which is also between
-        two sentences of the same reply: "All set," was said and the rest never was. Now it waits
-        for the closing to start, for its playout to finish, and for half a second of quiet.
-        """
-        session = self.session
-        try:
-            async with asyncio.timeout(60):
-                for _ in range(300):  # up to 15 s for the closing to start
-                    if session.agent_state == "speaking":
-                        break
-                    await asyncio.sleep(0.05)
-                quiet = 0
-                while quiet < 12:  # 0.6 s in a row of not speaking
-                    speech = session.current_speech
-                    if speech is not None and not speech.done():
-                        await speech.wait_for_playout()
-                    quiet = quiet + 1 if session.agent_state != "speaking" else 0
-                    await asyncio.sleep(0.05)
-        except TimeoutError:
-            log.warning("the closing never finished playing: hanging up anyway")
-        session.shutdown()
 
 
 server = AgentServer()
@@ -137,12 +138,48 @@ async def entry(ctx: JobContext) -> None:
             # A turn must not be committed on a partial transcript.
             "preemptive_generation": {"enabled": False},
         },
+        user_away_timeout=settings.voice_silence_s,
     )
     agent = Screener(call, call.opening())
     closed = asyncio.Event()
+    lines = CALL_LINES[record.language]
+    silence = SilenceWatch()
+    ending: list[asyncio.Task[None]] = []  # kept: a task nobody holds can be collected mid-way
+
+    def say_and_hang_up(text: str) -> None:
+        if ending:
+            return
+        session.say(text, allow_interruptions=False)
+        ending.append(asyncio.create_task(hang_up_after_speech(session)))
+
+    async def _second_chance() -> None:
+        # LiveKit reports "away" once, not again while they stay quiet, so the second look is ours.
+        await asyncio.sleep(settings.voice_silence_s + 3)  # +3: the question itself takes a moment
+        if session.user_state == "away" and silence.quiet() == "hang_up":
+            say_and_hang_up(lines["silent_goodbye"])
+
+    rechecks: list[asyncio.Task[None]] = []
+
+    @session.on("user_state_changed")
+    def _quiet_or_back(event) -> None:
+        if event.new_state == "away":
+            if silence.quiet() == "ask":
+                session.say(lines["still_there"], allow_interruptions=False)
+                rechecks.append(asyncio.create_task(_second_chance()))
+            else:
+                say_and_hang_up(lines["silent_goodbye"])
+        elif event.new_state == "speaking":
+            silence.spoke()
+
+    async def _time_limit() -> None:
+        await asyncio.sleep(settings.voice_max_call_s)
+        say_and_hang_up(lines["time_limit"])
+
+    limit = asyncio.create_task(_time_limit())
 
     @session.on("close")
     def _closed(_event) -> None:
+        limit.cancel()
         closed.set()
 
     await session.start(agent=agent, room=ctx.room)

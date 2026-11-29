@@ -112,3 +112,19 @@ def test_an_approximate_date_keeps_their_words_and_says_the_recruiter_confirms()
         "es",
     )
     assert "sometime next week" in text and "confirm the exact day" in text
+
+
+def test_the_call_lines_exist_in_both_languages_and_say_where_to_carry_on():
+    from sazon_screening.voice.spoken import CALL_LINES
+
+    assert (
+        CALL_LINES["en"].keys()
+        == CALL_LINES["es"].keys()
+        == {"still_there", "silent_goodbye", "time_limit"}
+    )
+    for lang in ("en", "es"):
+        assert all(CALL_LINES[lang][k] for k in CALL_LINES[lang])
+    assert (
+        "writing" in CALL_LINES["en"]["time_limit"]
+        and "por escrito" in CALL_LINES["es"]["time_limit"]
+    )

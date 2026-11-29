@@ -1,6 +1,8 @@
 """The token a browser needs to join one call. The API mints it; the key and secret stay here."""
 
+import asyncio
 import json
+import logging
 import secrets
 from dataclasses import dataclass
 from datetime import timedelta
@@ -9,6 +11,8 @@ from uuid import UUID
 from livekit import api
 
 from sazon_screening.settings import Settings
+
+log = logging.getLogger("sazon.voice")
 
 
 class VoiceNotConfigured(RuntimeError):
@@ -70,3 +74,26 @@ def mint_call_token(settings: Settings, conversation_id: UUID) -> CallToken:
         .to_jwt()
     )
     return CallToken(settings.livekit_url, room, token)
+
+
+async def _rooms_with_people(settings: Settings, prefix: str) -> bool:
+    assert settings.livekit_url and settings.livekit_api_key and settings.livekit_api_secret
+    async with api.LiveKitAPI(
+        settings.livekit_url,
+        settings.livekit_api_key.get_secret_value(),
+        settings.livekit_api_secret.get_secret_value(),
+    ) as lk:
+        rooms = await lk.room.list_rooms(api.ListRoomsRequest())
+    return any(r.name.startswith(prefix) and r.num_participants > 0 for r in rooms.rooms)
+
+
+def call_in_progress(settings: Settings, conversation_id: UUID) -> bool:
+    """Is someone already on a call about this conversation? One at a time: two calls would each
+    run turns and hear different halves of the answers. If LiveKit cannot be asked, the answer is
+    no: the daily cap and the call length still bound what a mistake can cost."""
+    prefix = f"call-{str(conversation_id)[:8]}-"
+    try:
+        return asyncio.run(_rooms_with_people(settings, prefix))
+    except Exception:  # noqa: BLE001
+        log.warning("could not ask LiveKit whether a call is open; allowing the new one")
+        return False

@@ -2,7 +2,7 @@
 
 from sazon_screening.core.lines import LINES
 from sazon_screening.core.models import Field
-from sazon_screening.voice.call import Call
+from sazon_screening.voice.call import Call, SilenceWatch
 from tests.behaviour.chat import Chat
 from tests.fakes import update
 
@@ -71,3 +71,15 @@ def test_the_read_back_is_spoken_as_sentences_while_the_page_keeps_the_written_o
     assert "Juan Pérez" in spoken.text and "Glovo" in spoken.text and ";" not in spoken.text
     written = [m.body for m in store.all_messages(chat.id) if m.direction == "out"][-1]
     assert "Repasemos" in written  # what the page shows is unchanged
+
+
+def test_quiet_gets_one_question_and_then_a_goodbye():
+    watch = SilenceWatch()
+    assert [watch.quiet(), watch.quiet()] == ["ask", "hang_up"]
+
+
+def test_speaking_again_starts_the_silence_over():
+    watch = SilenceWatch()
+    assert watch.quiet() == "ask"
+    watch.spoke()
+    assert watch.quiet() == "ask"  # not one step from a hang-up

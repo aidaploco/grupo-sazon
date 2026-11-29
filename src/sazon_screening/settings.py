@@ -45,6 +45,10 @@ class Settings(BaseSettings):
     deepgram_api_key: SecretStr | None = None
     voice_agent_name: str = "sazon-voice"
     voice_token_ttl_s: int = 900  # the browser must join within this long of asking
+    # Limits on a call: every minute spends speech and model credit.
+    voice_max_call_s: int = 600  # one call lasts at most this long; the chat carries on in writing
+    voice_silence_s: float = 20  # this much quiet gets "are you still there?", twice gets a goodbye
+    voice_daily_cap: int = 50  # calls started per day across the site
     loop_deadline_s: float = 8.0  # longest a candidate waits before the fixed line goes out
     # One model round for a plain answer: the model saves it and adds a short reaction, and the
     # code attaches the next question. Off until measured against the full suite.

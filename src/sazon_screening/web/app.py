@@ -10,6 +10,7 @@ to localhost by default (see `__main__.py`) and the README names this as a known
 
 import re
 import uuid
+from collections.abc import Callable
 from datetime import UTC, date, datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
@@ -33,7 +34,11 @@ from sazon_screening.core.summary import build_summary
 from sazon_screening.core.turn import MAX_INPUT_CHARS, Deps, begin, handle_turn
 from sazon_screening.core.validation import validate
 from sazon_screening.settings import Settings
-from sazon_screening.voice.token import VoiceNotConfigured, mint_call_token, voice_configured
+from sazon_screening.voice.token import (
+    call_in_progress,
+    mint_call_token,
+    voice_configured,
+)
 
 CHANNEL = "web"
 MAX_MESSAGE_CHARS = MAX_INPUT_CHARS  # refused here first; the core caps it too
@@ -117,7 +122,12 @@ def _audit_text(event: dict[str, Any]) -> str:
     return f"{event['actor']} marked {detail.get('to')} (was {before})"
 
 
-def create_app(deps: Deps, store: PgStore, settings: Settings | None = None) -> FastAPI:
+def create_app(
+    deps: Deps,
+    store: PgStore,
+    settings: Settings | None = None,
+    call_open: Callable[[Settings, UUID], bool] = call_in_progress,
+) -> FastAPI:
     app = FastAPI(title="Grupo Sazón screening API", docs_url=None, redoc_url=None)
 
     @app.middleware("http")
@@ -170,12 +180,13 @@ def create_app(deps: Deps, store: PgStore, settings: Settings | None = None) -> 
         record = conversation_or_404(conversation_id)
         if record.state in TERMINAL:
             raise HTTPException(409, "the conversation has finished")
-        try:
-            if settings is None:
-                raise VoiceNotConfigured
-            call = mint_call_token(settings, conversation_id)
-        except VoiceNotConfigured:
-            raise HTTPException(503, "voice is not set up on this server") from None
+        if settings is None or not voice_configured(settings):
+            raise HTTPException(503, "voice is not set up on this server")
+        if call_open(settings, conversation_id):
+            raise HTTPException(409, "a call is already open for this conversation")
+        if not store.start_voice_call(conversation_id, settings.voice_daily_cap):
+            raise HTTPException(429, "the daily limit of calls has been reached")
+        call = mint_call_token(settings, conversation_id)
         return {"url": call.url, "room": call.room, "token": call.token}
 
     @app.post("/api/conversations/{conversation_id}/messages")

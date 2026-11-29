@@ -176,3 +176,19 @@ def spoken_readback(
         sentences.append(t["review"].format(label=_label(field, lang), raw=f"“{item.raw}”"))
     sentences.append(t["outro"])
     return vocab(" ".join(sentences), lang, market)
+
+
+# Said by the worker itself, not by a turn: they are about the call, not the application, so they
+# are not saved as messages. Each says what happens next so nobody is left wondering.
+CALL_LINES: dict[Lang, dict[str, str]] = {
+    "en": {
+        "still_there": "Are you still there? Take your time, I'm listening.",
+        "silent_goodbye": "I can't hear you, so I'll end the call here. You can carry on in writing on this page, where we left off.",
+        "time_limit": "We've reached the time limit for a call. You can carry on in writing on this page, right where we left off.",
+    },
+    "es": {
+        "still_there": "¿Sigues ahí? Tómate tu tiempo, te escucho.",
+        "silent_goodbye": "No te oigo, así que termino la llamada aquí. Puedes seguir por escrito en esta página, donde lo dejamos.",
+        "time_limit": "Hemos llegado al tiempo máximo de una llamada. Puedes seguir por escrito en esta página, justo donde lo dejamos.",
+    },
+}  # fmt: skip

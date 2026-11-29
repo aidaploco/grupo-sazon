@@ -15,7 +15,7 @@ from tests.fakes import FakeClock, ScriptedLLM, ScriptedToolLoop
 KEY, SECRET = "APIkey123", "s3cret-value-that-must-stay-here-0123456789"
 
 
-def client_for(store, **overrides) -> TestClient:
+def client_for(store, call_open=lambda *_: False, **overrides) -> TestClient:
     values = {
         "database_url": "postgresql://x/y",
         "livekit_url": "wss://example.livekit.cloud",
@@ -26,7 +26,7 @@ def client_for(store, **overrides) -> TestClient:
     deps = Deps(
         store, ScriptedLLM(), FakeClock(), tool_llm=ScriptedToolLoop(), loop_options=LoopOptions()
     )
-    return TestClient(create_app(deps, store, settings))
+    return TestClient(create_app(deps, store, settings, call_open=call_open))
 
 
 def start(client: TestClient) -> str:
@@ -79,3 +79,27 @@ def test_the_recruiter_list_says_which_conversations_were_spoken(store):
     assert items[typed]["voice"] is False and items[called]["voice"] is True
     detail = client.get(f"/api/recruiter/conversations/{called}").json()
     assert detail["conversation"]["voice"] is True
+
+
+def test_a_second_call_about_the_same_chat_is_refused(store):
+    client = client_for(store, call_open=lambda *_: True)
+    cid = start(client)
+    res = client.post(f"/api/conversations/{cid}/voice")
+    assert res.status_code == 409 and "already" in res.json()["detail"]
+
+
+def test_the_daily_cap_stops_further_calls(store):
+    client = client_for(store, voice_daily_cap=2)
+    cid = start(client)
+    assert [client.post(f"/api/conversations/{cid}/voice").status_code for _ in range(3)] == [
+        200,
+        200,
+        429,
+    ]
+
+
+def test_a_server_without_voice_does_not_even_ask_livekit(store):
+    asked = []
+    client = client_for(store, call_open=lambda *a: asked.append(a) or False, livekit_url=None)
+    cid = start(client)
+    assert client.post(f"/api/conversations/{cid}/voice").status_code == 503 and asked == []

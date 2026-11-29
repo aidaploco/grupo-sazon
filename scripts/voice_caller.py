@@ -181,5 +181,9 @@ if __name__ == "__main__":
     parser.add_argument("lines", nargs="*", help="what the caller says, in order")
     parser.add_argument("--language", choices=["en", "es"], default="en")
     parser.add_argument("--market", choices=["es", "mx"], default="es")
-    parser.add_argument("--api", default="http://127.0.0.1:8001", help="the dev API; 8000 is the stack's (sazon_prod)")
+    parser.add_argument(
+        "--api",
+        default="http://127.0.0.1:8001",
+        help="the dev API (8000 is the stack's, sazon_prod)",
+    )
     sys.exit(asyncio.run(main(parser.parse_args())))

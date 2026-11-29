@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { COPY } from '@/lib/i18n'
+import { ApiError } from '@/lib/api'
 import { MicDenied } from '@/lib/voice'
 import CallButton from './CallButton'
 
@@ -78,5 +79,17 @@ describe('CallButton', () => {
     await screen.findByText(copy.live)
     unmount()
     expect(hangUp).toHaveBeenCalled()
+  })
+
+  it.each([
+    [409, copy.busy],
+    [429, copy.limit],
+  ])('says why a call was refused (%i)', async (status, words) => {
+    startCall.mockImplementation(async () => {
+      throw new ApiError(status)
+    })
+    render(<CallButton conversationId={ID} copy={copy} onLive={vi.fn()} />)
+    await userEvent.click(screen.getByRole('button', { name: copy.start }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(words)
   })
 })

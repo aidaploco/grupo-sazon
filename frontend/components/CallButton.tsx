@@ -2,6 +2,7 @@
 
 import { Mic, PhoneOff } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { ApiError } from '@/lib/api'
 import type { Copy } from '@/lib/i18n'
 import { type CallHandle, MicDenied, startCall } from '@/lib/voice'
 
@@ -16,7 +17,7 @@ type Phase = 'idle' | 'starting' | 'live'
 
 export default function CallButton({ conversationId, copy, onLive }: Props) {
   const [phase, setPhase] = useState<Phase>('idle')
-  const [error, setError] = useState<'failed' | 'micDenied' | null>(null)
+  const [error, setError] = useState<'failed' | 'micDenied' | 'busy' | 'limit' | null>(null)
   const call = useRef<CallHandle | null>(null)
 
   useEffect(() => {
@@ -39,7 +40,15 @@ export default function CallButton({ conversationId, copy, onLive }: Props) {
       onLive(true)
     } catch (err) {
       setPhase('idle')
-      setError(err instanceof MicDenied ? 'micDenied' : 'failed')
+      setError(
+        err instanceof MicDenied
+          ? 'micDenied'
+          : err instanceof ApiError && err.status === 409
+            ? 'busy'
+            : err instanceof ApiError && err.status === 429
+              ? 'limit'
+              : 'failed',
+      )
     }
   }
 
@@ -74,7 +83,7 @@ export default function CallButton({ conversationId, copy, onLive }: Props) {
       </button>
       {error && (
         <p role="alert" className="pt-1.5 text-sm text-bad">
-          {error === 'micDenied' ? copy.micDenied : copy.failed}
+          {copy[error]}
         </p>
       )}
     </div>

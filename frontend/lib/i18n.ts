@@ -14,7 +14,7 @@ export interface Copy {
   sendFailed: string
   refused: string
   gone: string
-  call: { start: string; starting: string; live: string; hangUp: string; failed: string; micDenied: string; whileLive: string }
+  call: { start: string; starting: string; live: string; hangUp: string; failed: string; micDenied: string; whileLive: string; busy: string; limit: string }
   start: { badge: string; title: string; lead: string; spain: string; mexico: string; cities: { es: string; mx: string }; demo: string; recruiter: string; failed: string; loading: string }
 }
 
@@ -39,6 +39,8 @@ export const COPY: Record<Lang, Copy> = {
       failed: 'No se pudo iniciar la llamada. Puedes seguir escribiendo.',
       micDenied: 'Necesitamos el micrófono para hablar. Permítelo en el navegador o sigue escribiendo.',
       whileLive: 'Estás en una llamada: habla, o cuelga para escribir.',
+      busy: 'Ya hay una llamada abierta para esta conversación. Ciérrala antes de empezar otra.',
+      limit: 'Hoy ya se han hecho todas las llamadas disponibles. Puedes seguir escribiendo.',
     },
     start: {
       badge: '45 locales · España y México',
@@ -73,6 +75,8 @@ export const COPY: Record<Lang, Copy> = {
       failed: 'Could not start the call. You can keep typing.',
       micDenied: 'We need your microphone to talk. Allow it in the browser, or keep typing.',
       whileLive: 'You are on a call: speak, or hang up to type.',
+      busy: 'A call is already open for this conversation. Close it before starting another.',
+      limit: 'All of today\'s calls have been used. You can keep typing.',
     },
     start: {
       badge: '45 locations · Spain and Mexico',
