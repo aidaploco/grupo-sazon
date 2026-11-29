@@ -194,7 +194,7 @@ The simulated-applicant evaluation (`evals/simulate.py`) spends real API money; 
 
 ## Sample conversations
 
-Three real runs of the agent against the real model, with scripted applicants and invented names, printed as stored. Nothing was edited, and these are the only three I generated for this section, so none was picked out of several tries. A run on another day will word things differently; the outcomes come from code rules and do not change.
+Three real runs of the agent against the real model, with scripted applicants and invented names, printed as stored and not edited. They were regenerated after the wording change that stopped nearly every reply opening with "thanks". The third was run twice: the first time the agent asked a clarifying question my script had no answer for, so I added answers, and the transcript shown is the second run, where it went straight to a person. A run on another day will word things differently; the outcomes come from code rules and do not change.
 
 ### 1. Spanish, qualified
 
@@ -204,35 +204,35 @@ Madrid, full-time, two years on Glovo. The opening, the read-back and the close 
 
 **Applicant:** sí
 
-**Agent:** Gracias. Primera pregunta: ¿tienes carnet de conducir?
+**Agent:** Perfecto, empecemos. ¿Tienes carnet de conducir?
 
 **Applicant:** sí, tengo carnet
 
-**Agent:** Gracias. ¿En qué ciudad o zona vives?
+**Agent:** ¿En qué ciudad o zona vives?
 
 **Applicant:** vivo en Madrid
 
-**Agent:** Gracias. ¿Puedes trabajar a tiempo completo, a tiempo parcial o los fines de semana?
+**Agent:** Madrid, genial. ¿Puedes trabajar a tiempo completo, a tiempo parcial o los fines de semana?
 
 **Applicant:** tiempo completo
 
-**Agent:** Gracias. ¿Prefieres trabajar por la mañana, por la tarde o por la noche, o tienes flexibilidad?
+**Agent:** ¿Prefieres trabajar por la mañana, por la tarde o por la noche, o tienes un horario flexible?
 
 **Applicant:** por las mañanas
 
-**Agent:** Gracias. ¿Cuántos años de experiencia tienes haciendo repartos?
+**Agent:** Por las mañanas, bien. ¿Cuántos años de experiencia tienes como repartidor?
 
 **Applicant:** tengo 2 años
 
-**Agent:** Gracias. ¿En qué plataforma hiciste repartos, si usaste alguna?
+**Agent:** ¿En qué plataformas de reparto has trabajado, si has usado alguna?
 
 **Applicant:** con Glovo
 
-**Agent:** Gracias. ¿Cuándo podrías empezar?
+**Agent:** Ya conoces Glovo. ¿Cuándo podrías empezar?
 
 **Applicant:** puedo empezar el lunes que viene
 
-**Agent:** Gracias. ¿Cuál es tu nombre completo?
+**Agent:** ¿Cuál es tu nombre completo?
 
 **Applicant:** me llamo Lucía Navarro
 
@@ -250,7 +250,7 @@ The applicant has no licence. The code makes the decision, and the close is a fi
 
 **Applicant:** yes
 
-**Agent:** Thanks. First question: do you have a driver's licence?
+**Agent:** Great, let's start. Do you have a driver's licence?
 
 **Applicant:** Hi! No, I don't have a driver's licence yet
 
@@ -264,7 +264,7 @@ A licence that is still in process is not a no. The code sends the conversation 
 
 **Applicant:** sí, claro
 
-**Agent:** Gracias. Primera pregunta: ¿tienes licencia de manejar?
+**Agent:** Perfecto, empecemos. ¿Tienes licencia de manejar?
 
 **Applicant:** Tengo moto, pero no tengo carnet de coche, I'm still getting it
 
