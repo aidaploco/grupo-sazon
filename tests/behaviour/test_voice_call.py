@@ -205,3 +205,20 @@ def test_a_pending_city_confirmation_is_asked_again_with_its_country(store, post
     call.hear("Guadalajara")  # a city of the other market: asked to confirm
     assert call.pending_question("en") == "Do you mean Guadalajara, Mexico?"
     assert call.pending_question("es") == "¿Te refieres a Guadalajara, México?"
+
+
+def test_the_opening_is_not_stored_a_second_time_by_the_voice(store, postgres_url):
+    chat, call = new_call(store, postgres_url)
+    before = len(store.all_messages(chat.id))
+    call.record_spoken(chat.opening or "", "opening", "es")  # the page already stored it
+    assert len(store.all_messages(chat.id)) == before
+    call.record_spoken("¿Sigues ahí?", "still_there", "es")  # other lines are kept
+    assert len(store.all_messages(chat.id)) == before + 1
+
+
+def test_recognition_is_told_the_words_that_matter():
+    from sazon_screening.voice.terms import KEYTERMS
+
+    for word in ("Guadalajara", "Monterrey", "Madrid", "CDMX", "Glovo", "Uber Eats", "Rappi"):
+        assert word in KEYTERMS
+    assert len(KEYTERMS) <= 100  # Deepgram's limit

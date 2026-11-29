@@ -33,6 +33,7 @@ from sazon_screening.voice.call import (
     switch_request,
 )
 from sazon_screening.voice.spoken import CALL_LINES, HANDOFF
+from sazon_screening.voice.terms import KEYTERMS
 from sazon_screening.wiring import build_agent
 
 log = logging.getLogger("sazon.voice")
@@ -71,6 +72,7 @@ def speech_for(state: CallState, language: Lang) -> dict:
         "stt": deepgram.STT(
             model="nova-3",
             language=state.stt_language or _STT[(language, state.market)],
+            keyterms=KEYTERMS,
             api_key=state.key,
         ),
         "tts": deepgram.TTS(model=_TTS[language], api_key=state.key),
@@ -397,7 +399,13 @@ async def entry(ctx: JobContext) -> None:
 
     await session.start(agent=agent, room=ctx.room)
     await closed.wait()
-    ctx.shutdown(reason="the call ended")  # leave the room: the caller sees the agent go
+    # End the room, not only our side of it: a caller left alone in a room is still "on a call" to
+    # their browser, and had to hang up themselves after the closing line.
+    try:
+        await ctx.delete_room()
+    except Exception:  # noqa: BLE001
+        log.warning("could not delete the room; leaving it")
+    ctx.shutdown(reason="the call ended")
 
 
 def main() -> None:

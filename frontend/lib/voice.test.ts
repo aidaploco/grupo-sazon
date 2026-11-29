@@ -25,6 +25,7 @@ vi.mock('livekit-client', () => ({
     TrackSubscribed: 'trackSubscribed',
     TrackUnsubscribed: 'trackUnsubscribed',
     ParticipantConnected: 'participantConnected',
+    ParticipantDisconnected: 'participantDisconnected',
     Disconnected: 'disconnected',
   },
   ParticipantKind: { STANDARD: 0, AGENT: 4 },
@@ -109,5 +110,17 @@ describe('startCall', () => {
     fire('trackSubscribed', { kind: 'audio', attach: () => fresh, detach: () => [stale] })
     expect(document.body.contains(stale)).toBe(false)
     expect(document.body.contains(fresh)).toBe(true)
+  })
+
+  it('ends the call when the assistant leaves, so nobody has to hang up after the closing', async () => {
+    const onEnd = vi.fn()
+    await startCall(ID, onEnd)
+    fire('participantDisconnected', { kind: 0 }) // someone else: not the assistant
+    expect(room.disconnect).not.toHaveBeenCalled()
+    fire('participantDisconnected', { kind: 4 })
+    expect(room.disconnect).toHaveBeenCalled()
+    fire('disconnected', 1) // the room reports our own disconnect
+    expect(onEnd).toHaveBeenCalledTimes(1)
+    expect(onEnd).toHaveBeenCalledWith('agent')
   })
 })

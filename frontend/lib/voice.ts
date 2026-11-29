@@ -26,6 +26,7 @@ export async function startCall(
   const speakers: HTMLElement[] = []
   let ended = false
   let byUs = false
+  let agentLeft = false
 
   const finish = (reason: CallEnd) => {
     if (ended) return
@@ -48,8 +49,15 @@ export async function startCall(
   room.on(RoomEvent.ParticipantConnected, (participant) => {
     if (participant.kind === ParticipantKind.AGENT) onAgent()
   })
+  // The assistant leaving ends the call: after its closing line it hangs up, and a caller left
+  // alone in the room would otherwise still be "on a call" until they pressed Hang up themselves.
+  room.on(RoomEvent.ParticipantDisconnected, (participant) => {
+    if (participant.kind !== ParticipantKind.AGENT) return
+    agentLeft = true
+    void room.disconnect()
+  })
   room.on(RoomEvent.Disconnected, (reason) => {
-    finish(byUs ? 'self' : reason === DisconnectReason.CLIENT_INITIATED ? 'self' : 'agent')
+    finish(agentLeft ? 'agent' : byUs ? 'self' : reason === DisconnectReason.CLIENT_INITIATED ? 'self' : 'agent')
   })
 
   try {

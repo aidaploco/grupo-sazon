@@ -45,6 +45,8 @@ class Call:
         return said[-1] if said else None
 
     def record_spoken(self, text: str, line_id: str, language: Lang) -> None:
+        if line_id == "opening":
+            return  # the page's start already stored it: saving it again showed it twice
         self.store.record_spoken(self.conversation_id, text, line_id, language)
 
     def set_language(self, language: Lang) -> None:
