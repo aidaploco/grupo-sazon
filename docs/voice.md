@@ -157,13 +157,15 @@ for 28 s. If calls feel deaf or slow, check the load before the code.
 
 ## Not done
 
-- **No barge-in.** A caller who talks over the agent is not heard until it finishes.
+- **No barge-in.** A caller who talks over the agent does not interrupt it. What they said is kept and read with their next turn, but the turn it belonged to is answered late.
+- **A speech failure ends the call.** If Deepgram or the network fails for good (a DNS outage in the container was seen), the call ends, the page goes back to the text box and the reply that could not be spoken is in the transcript.
 - **A call cannot change language.** A caller who starts in English and speaks Spanish is not understood well; they need a new call in Spanish from the page.
 - **Not heard by a person in the tests above.** The scripted caller proves the connection, the turns
   and the hang-up; whether the voice and the spoken read-back *sound* right needs a person listening.
 - **Phone calls.** The clinic repo takes real phone calls through a SIP trunk; that needs a telephone
   provider account and is not built here.
 - **The spoken filler** ("one moment") for the 4 s turns.
-- **Calls are not part of the scripted suite or the simulation.** The suite exercises the same
-  `handle_turn` through text; the voice-specific code (the worker, the guards) is covered by unit tests
-  and the scripted caller.
+- **Real calls are not part of CI.** `scripts/voice_suite.py` runs six scripted spoken calls (English and
+  Spanish happy paths, no licence, a correction at the read-back, silence, an impatient caller) against
+  the dev stack and checks the ending, the closing, the room and the worker log. It needs keys and a Mac,
+  so a person runs it after any change to the voice code.
