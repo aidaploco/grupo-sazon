@@ -163,6 +163,12 @@ class Report:
     last_spoke_for: float = 0.0  # seconds of the agent's last stretch of speech (the closing)
     error: str = ""
 
+    @property
+    def gone(self) -> bool:
+        """The assistant is no longer there: it left, or the room was closed under the caller (the
+        room's other participants are not cleared from the client's list when that happens)."""
+        return self.agent_left or self.room_closed
+
 
 async def run_call(
     api: str,
@@ -210,10 +216,10 @@ async def run_call(
                         last = state
                     await asyncio.sleep(0.1)
                 lines = []
-            for line in lines:
+            for number, line in enumerate(lines):
                 if not room.isconnected():
                     break
-                if early is not None:
+                if early is not None and number > 0:  # the first answer follows the opening
                     await watch.until_speaking()
                     await asyncio.sleep(early)
                 audio = await synthesise(line, language)

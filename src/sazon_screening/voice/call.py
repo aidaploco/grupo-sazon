@@ -32,23 +32,27 @@ class Heard:
     done: bool = False  # the conversation has ended: say this, then hang up
 
 
-def text_since_last_reply(items: Iterable[Any]) -> str:
-    """Everything the caller said since the assistant last spoke, oldest first.
+def unhandled_text(items: Iterable[Any], handled: set[str]) -> tuple[str, list[str]]:
+    """What the caller said that no turn has answered yet, oldest first, and those messages' ids.
 
     A caller who answers over the end of the assistant's own sentence completes a turn while it is
-    still talking, and LiveKit skips the reply to that turn: the words stay in the history. Reading
-    only the newest message would lose them, so they are read here with the next one.
+    still talking, and LiveKit skips the reply to that turn but keeps the words. They are not
+    reliably next to the assistant's last message (its own message is added when it finishes
+    speaking, after the skipped words), so what has been answered is tracked by message id instead.
     """
     said: list[str] = []
-    for item in reversed(list(items)):
-        role = getattr(item, "role", None)
-        if role == "assistant":
-            break
-        if role == "user":
-            text = (getattr(item, "text_content", None) or "").strip()
-            if text:
-                said.append(text)
-    return " ".join(reversed(said))
+    ids: list[str] = []
+    for item in items:
+        if getattr(item, "role", None) != "user":
+            continue
+        item_id = str(getattr(item, "id", None) or id(item))
+        if item_id in handled:
+            continue
+        ids.append(item_id)
+        text = (getattr(item, "text_content", None) or "").strip()
+        if text:
+            said.append(text)
+    return " ".join(said), ids
 
 
 class Call:

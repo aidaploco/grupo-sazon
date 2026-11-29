@@ -2,7 +2,7 @@
 
 from sazon_screening.core.lines import LINES
 from sazon_screening.core.models import Field
-from sazon_screening.voice.call import Call, SilenceWatch, text_since_last_reply
+from sazon_screening.voice.call import Call, SilenceWatch, unhandled_text
 from tests.behaviour.chat import Chat
 from tests.fakes import update
 
@@ -145,29 +145,32 @@ def test_a_call_picked_up_at_the_read_back_hears_it_as_sentences(store, postgres
 
 
 class _Item:
-    def __init__(self, role, text):
-        self.role, self.text_content = role, text
+    def __init__(self, role, text, id):
+        self.role, self.text_content, self.id = role, text, id
 
 
-def test_what_was_said_over_the_end_of_the_assistants_sentence_is_picked_up_with_the_next_turn():
-    # LiveKit skips the reply to an answer that completes while the assistant is still talking,
-    # but keeps the words; without this the first answer was lost and only the second was heard.
+def test_what_was_said_over_the_assistants_sentence_is_read_with_the_next_turn():
+    # LiveKit skips the reply to an answer that completes while the assistant is still talking, but
+    # keeps the words; and the assistant's own message is added AFTER them, when it finishes. So the
+    # skipped words sit before an assistant message, and only message ids say they were never answered.
     items = [
-        _Item("assistant", "¿En qué ciudad vives?"),
-        _Item("user", "En Valencia."),
-        _Item("user", "Tiempo completo."),
+        _Item("assistant", "¿En qué ciudad vives?", "a1"),
+        _Item("user", "En Valencia.", "u1"),
+        _Item("user", "Tiempo completo.", "u2"),  # said over the end of the reply to u1
+        _Item("assistant", "Valencia, genial. ¿Qué disponibilidad tienes?", "a2"),
+        _Item("user", "Por la noche.", "u3"),
     ]
-    assert text_since_last_reply(items) == "En Valencia. Tiempo completo."
+    assert unhandled_text(items, {"u1"}) == ("Tiempo completo. Por la noche.", ["u2", "u3"])
 
 
-def test_only_what_came_after_the_last_reply_counts():
+def test_what_has_been_answered_is_not_read_again():
     items = [
-        _Item("user", "Sí."),
-        _Item("assistant", "¿En qué ciudad vives?"),
-        _Item("user", "En Valencia."),
-        _Item("assistant", "¿Qué disponibilidad tienes?"),
-        _Item("user", ""),
-        _Item("user", "No sé."),
+        _Item("user", "Sí.", "u1"),
+        _Item("assistant", "¿Ciudad?", "a1"),
+        _Item("user", "", "u2"),
+        _Item("user", "No sé.", "u3"),
     ]
-    assert text_since_last_reply(items) == "No sé."
-    assert text_since_last_reply([]) == ""
+    text, ids = unhandled_text(items, {"u1"})
+    assert text == "No sé." and ids == ["u2", "u3"]
+    assert unhandled_text([], set()) == ("", [])
+    assert unhandled_text(items, {"u1", "u2", "u3"}) == ("", [])

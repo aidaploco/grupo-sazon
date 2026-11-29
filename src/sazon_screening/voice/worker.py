@@ -24,7 +24,7 @@ from sazon_screening.adapters.store_pg import PgStore
 from sazon_screening.core.models import Lang, Market
 from sazon_screening.core.turn import Deps
 from sazon_screening.settings import Settings, get_settings
-from sazon_screening.voice.call import Call, SilenceWatch, text_since_last_reply
+from sazon_screening.voice.call import Call, SilenceWatch, unhandled_text
 from sazon_screening.voice.spoken import CALL_LINES
 from sazon_screening.voice.terms import KEYTERMS
 from sazon_screening.wiring import build_agent
@@ -108,16 +108,22 @@ class Screener(Agent):
         )
         self.call, self.opening = call, opening
         self._tasks: list[asyncio.Task[None]] = []
+        self._handled: set[str] = set()  # ids of what the caller said that has been answered
+
+    def has_unanswered(self) -> bool:
+        """The caller said something that no turn has answered (it was skipped: see llm_node)."""
+        return bool(unhandled_text(self.chat_ctx.items, self._handled)[0])
 
     async def on_enter(self) -> None:
         if self.opening:
             self.session.say(self.opening, allow_interruptions=False)
 
     async def llm_node(self, chat_ctx, tools, model_settings):
-        # Everything said since the assistant last spoke, not only the newest piece: an answer
-        # given over the end of the assistant's own sentence completes while it is still talking
-        # and is skipped by LiveKit, so it is picked up here with the next one.
-        text = text_since_last_reply(chat_ctx.items)
+        # Everything the caller said that has not been answered, not only the newest piece: an
+        # answer given over the end of the assistant's own sentence completes while it is still
+        # talking and is skipped by LiveKit, so it is picked up here with the next one.
+        text, ids = unhandled_text(chat_ctx.items, self._handled)
+        self._handled.update(ids)
         heard = await asyncio.to_thread(self.call.hear, text)
         if heard.text:
             if heard.done:
@@ -229,9 +235,24 @@ async def entry(ctx: JobContext) -> None:
             event.language,
         )
 
+    async def _answer_what_was_skipped() -> None:
+        # An answer given over the assistant's sentence is skipped and waits for the next turn. If
+        # it was the last thing the caller said, no next turn comes and nobody answers it. Once
+        # the assistant has finished and the caller is quiet, answer it.
+        await asyncio.sleep(0.8)
+        if (
+            session.agent_state == "listening"
+            and session.user_state != "speaking"
+            and agent.has_unanswered()
+        ):
+            log.info("answering what the caller said over the assistant")
+            session.generate_reply(allow_interruptions=False)
+
     @session.on("agent_state_changed")
-    def _log_agent_state(event) -> None:
+    def _agent_state(event) -> None:
         log.info("assistant %s -> %s", event.old_state, event.new_state)
+        if event.new_state == "listening":
+            tasks.append(asyncio.create_task(_answer_what_was_skipped()))
 
     async def _end_call() -> None:
         await session.aclose()
