@@ -4,6 +4,7 @@ import { ArrowUp } from 'lucide-react'
 import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
 import { ApiError, getChat, sendMessage } from '@/lib/api'
+import CallButton from './CallButton'
 import { messageText } from '@/lib/format'
 import { COPY, type Lang } from '@/lib/i18n'
 import { newId } from '@/lib/id'
@@ -18,6 +19,8 @@ interface Props {
 // How often an open chat asks the server for messages it did not send itself. The web has no push, so
 // this is how a nudge from the sweeper reaches someone who has left the tab open.
 const POLL_MS = 5000
+// During a call the transcript is the page's main view, so it is asked for often.
+const LIVE_POLL_MS = 1500
 
 interface Pending {
   text: string
@@ -30,6 +33,8 @@ export default function Chat({ conversationId, onTurn }: Props) {
   const [lang, setLang] = useState<Lang>('es') // the page's own words follow the conversation
   const t = COPY[lang]
   const [done, setDone] = useState(false)
+  const [voice, setVoice] = useState(false) // the server can take a call
+  const [live, setLive] = useState(false) // on a call right now
   const [gone, setGone] = useState(false) // the server no longer has this conversation (erased)
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
@@ -48,6 +53,7 @@ export default function Chat({ conversationId, onTurn }: Props) {
         setMessages(chat.messages)
         setLang(chat.language)
         setDone(chat.done)
+        setVoice(chat.voice)
         setLoaded(true)
       })
       .catch((err) => {
@@ -65,7 +71,7 @@ export default function Chat({ conversationId, onTurn }: Props) {
   useEffect(() => {
     if (!loaded || done || gone) return
     const timer = setInterval(() => {
-      if (busy.current || pending.current || document.hidden) return
+      if (busy.current || pending.current || (document.hidden && !live)) return
       getChat(conversationId)
         .then((chat) => {
           if (busy.current || pending.current) return // they started typing and sending meanwhile
@@ -77,9 +83,23 @@ export default function Chat({ conversationId, onTurn }: Props) {
           // A missed poll is not worth telling the applicant about, but a 404 means it is gone for good.
           if (err instanceof ApiError && err.status === 404) setGone(true)
         })
-    }, POLL_MS)
+    }, live ? LIVE_POLL_MS : POLL_MS)
     return () => clearInterval(timer)
-  }, [conversationId, loaded, done, gone])
+  }, [conversationId, loaded, done, gone, live])
+  const wasLive = useRef(false)
+  useEffect(() => {
+    // A call just ended (they hung up, or the agent did after its closing): show how it ended now,
+    // not at the next poll.
+    const justEnded = wasLive.current && !live
+    wasLive.current = live
+    if (!justEnded) return
+    getChat(conversationId)
+      .then((chat) => {
+        setMessages(chat.messages)
+        setDone(chat.done)
+      })
+      .catch(() => undefined)
+  }, [live, conversationId])
   useEffect(() => {
     // A block body, not `=> scrollIntoView(...)`: an effect must return nothing or a cleanup.
     bottom.current?.scrollIntoView({ block: 'end', behavior: 'smooth' })
@@ -173,7 +193,10 @@ export default function Chat({ conversationId, onTurn }: Props) {
           </Link>
         </div>
       ) : (
-        <form onSubmit={submit} className="flex gap-2 pb-1" autoComplete="off">
+        <div className="space-y-2 pb-1">
+        {voice && <CallButton conversationId={conversationId} copy={t.call} onLive={setLive} />}
+        {live && <p className="text-sm text-muted">{t.call.whileLive}</p>}
+        <form onSubmit={submit} className="flex gap-2" autoComplete="off">
           <input
             ref={input}
             value={draft}
@@ -181,18 +204,19 @@ export default function Chat({ conversationId, onTurn }: Props) {
             maxLength={2000}
             placeholder={t.placeholder}
             aria-label={t.yourMessage}
-            disabled={sending || !loaded}
+            disabled={sending || !loaded || live}
             className="min-w-0 flex-1 rounded-xl border border-line bg-card px-3.5 py-2.5 text-[15px] outline-none transition focus:border-accent disabled:opacity-60"
           />
           <button
             type="submit"
-            disabled={sending || !loaded || (!draft.trim() && !canRetry)}
+            disabled={sending || !loaded || live || (!draft.trim() && !canRetry)}
             aria-label={t.send}
             className="grid size-11 shrink-0 place-items-center rounded-xl bg-accent text-accent-ink transition hover:opacity-90 disabled:opacity-40"
           >
             <ArrowUp size={18} aria-hidden />
           </button>
         </form>
+        </div>
       )}
     </section>
   )

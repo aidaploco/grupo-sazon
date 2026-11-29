@@ -3,6 +3,7 @@
 import type {
   Analytics,
   ChatMessage,
+  CallToken,
   ChatState,
   ConversationList,
   Detail,
@@ -37,8 +38,16 @@ export function parseChat(v: unknown): ChatState {
     state: str(d.state),
     done: bool(d.done),
     language: d.language === 'en' ? 'en' : 'es',
+    voice: bool(d.voice),
     messages: arr(d.messages).map(message),
   }
+}
+
+export function parseCallToken(v: unknown): CallToken | null {
+  const d = rec(v)
+  const url = str(d.url)
+  const token = str(d.token)
+  return url && token ? { url, room: str(d.room), token } : null
 }
 
 export function parseReply(v: unknown): ReplyResult {

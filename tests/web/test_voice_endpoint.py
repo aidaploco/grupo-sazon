@@ -62,3 +62,10 @@ def test_without_voice_keys_the_server_says_so(store, missing):
     client = client_for(store, **missing)
     cid = start(client)
     assert client.post(f"/api/conversations/{cid}/voice").status_code == 503
+
+
+def test_the_chat_says_whether_a_call_is_on_offer(store):
+    on = client_for(store)
+    off = client_for(store, livekit_url=None)
+    assert on.get(f"/api/conversations/{start(on)}").json()["voice"] is True
+    assert off.get(f"/api/conversations/{start(off)}").json()["voice"] is False

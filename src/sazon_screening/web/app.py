@@ -32,8 +32,8 @@ from sazon_screening.core.states import TERMINAL, State
 from sazon_screening.core.summary import build_summary
 from sazon_screening.core.turn import MAX_INPUT_CHARS, Deps, begin, handle_turn
 from sazon_screening.core.validation import validate
-from sazon_screening.settings import Settings, get_settings
-from sazon_screening.voice.token import VoiceNotConfigured, mint_call_token
+from sazon_screening.settings import Settings
+from sazon_screening.voice.token import VoiceNotConfigured, mint_call_token, voice_configured
 
 CHANNEL = "web"
 MAX_MESSAGE_CHARS = MAX_INPUT_CHARS  # refused here first; the core caps it too
@@ -154,6 +154,8 @@ def create_app(deps: Deps, store: PgStore, settings: Settings | None = None) -> 
             "state": record.state.value,
             "done": record.state in TERMINAL,
             "language": record.language,
+            # Whether the page may offer a call: only where the keys are set.
+            "voice": settings is not None and voice_configured(settings),
             "messages": [_message(m) for m in store.all_messages(conversation_id)],
         }
 
@@ -168,7 +170,9 @@ def create_app(deps: Deps, store: PgStore, settings: Settings | None = None) -> 
         if record.state in TERMINAL:
             raise HTTPException(409, "the conversation has finished")
         try:
-            call = mint_call_token(settings or get_settings(), conversation_id)
+            if settings is None:
+                raise VoiceNotConfigured
+            call = mint_call_token(settings, conversation_id)
         except VoiceNotConfigured:
             raise HTTPException(503, "voice is not set up on this server") from None
         return {"url": call.url, "room": call.room, "token": call.token}

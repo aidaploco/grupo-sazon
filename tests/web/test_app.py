@@ -76,7 +76,7 @@ def test_a_chat_turn_returns_only_the_reply_state_and_done(site):
         "language": "es",
     }  # no stats, no trace, nothing about the model
     chat = site.client.get(f"/api/conversations/{cid}").json()
-    assert set(chat) == {"id", "state", "done", "language", "messages"}
+    assert set(chat) == {"id", "state", "done", "language", "voice", "messages"}
     assert all(set(m) == {"id", "role", "text", "at"} for m in chat["messages"])
 
 

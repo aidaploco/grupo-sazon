@@ -14,7 +14,7 @@ function mockFetch(handler: Handler) {
   return fn
 }
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
-const chatState = (messages = [opening], done = false, language = 'es') => json({ id: ID, state: 'in_progress', done, language, messages })
+const chatState = (messages = [opening], done = false, language = 'es', voice = false) => json({ id: ID, state: 'in_progress', done, language, voice, messages })
 
 beforeEach(() => vi.unstubAllGlobals())
 afterEach(() => vi.unstubAllGlobals())
@@ -206,5 +206,17 @@ describe('Chat', () => {
       })
       expect(fetchMock.mock.calls.length).toBe(calls)
     })
+  })
+
+  it('offers a call only where the server can take one', async () => {
+    mockFetch(() => chatState([opening], false, 'en', false))
+    const { unmount } = render(<Chat conversationId={ID} />)
+    await screen.findByText('Hola, soy el asistente.')
+    expect(screen.queryByRole('button', { name: 'Talk instead of typing' })).toBeNull()
+    unmount()
+
+    mockFetch(() => chatState([opening], false, 'en', true))
+    render(<Chat conversationId={ID} />)
+    expect(await screen.findByRole('button', { name: 'Talk instead of typing' })).toBeInTheDocument()
   })
 })

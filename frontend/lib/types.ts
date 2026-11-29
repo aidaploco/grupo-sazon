@@ -12,7 +12,16 @@ export interface ChatState {
   state: string
   done: boolean
   language: 'es' | 'en'
+  /** The server can take a call: the page offers one only then. */
+  voice: boolean
   messages: ChatMessage[]
+}
+
+/** What the browser needs to join one call. */
+export interface CallToken {
+  url: string
+  room: string
+  token: string
 }
 
 export interface ReplyResult {
