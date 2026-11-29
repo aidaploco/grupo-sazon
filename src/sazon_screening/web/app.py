@@ -32,6 +32,8 @@ from sazon_screening.core.states import TERMINAL, State
 from sazon_screening.core.summary import build_summary
 from sazon_screening.core.turn import MAX_INPUT_CHARS, Deps, begin, handle_turn
 from sazon_screening.core.validation import validate
+from sazon_screening.settings import Settings, get_settings
+from sazon_screening.voice.token import VoiceNotConfigured, mint_call_token
 
 CHANNEL = "web"
 MAX_MESSAGE_CHARS = MAX_INPUT_CHARS  # refused here first; the core caps it too
@@ -114,7 +116,7 @@ def _audit_text(event: dict[str, Any]) -> str:
     return f"{event['actor']} marked {detail.get('to')} (was {before})"
 
 
-def create_app(deps: Deps, store: PgStore) -> FastAPI:
+def create_app(deps: Deps, store: PgStore, settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="Grupo Sazón screening API", docs_url=None, redoc_url=None)
 
     @app.middleware("http")
@@ -158,6 +160,18 @@ def create_app(deps: Deps, store: PgStore) -> FastAPI:
     @app.get("/api/conversations/{conversation_id}")
     def chat(conversation_id: UUID) -> dict[str, Any]:
         return chat_state(conversation_id)
+
+    @app.post("/api/conversations/{conversation_id}/voice")
+    def voice(conversation_id: UUID) -> dict[str, str]:
+        """A token to join a call about this conversation. The worker is dispatched on joining."""
+        record = conversation_or_404(conversation_id)
+        if record.state in TERMINAL:
+            raise HTTPException(409, "the conversation has finished")
+        try:
+            call = mint_call_token(settings or get_settings(), conversation_id)
+        except VoiceNotConfigured:
+            raise HTTPException(503, "voice is not set up on this server") from None
+        return {"url": call.url, "room": call.room, "token": call.token}
 
     @app.post("/api/conversations/{conversation_id}/messages")
     def send_message(conversation_id: UUID, body: Incoming) -> Response:

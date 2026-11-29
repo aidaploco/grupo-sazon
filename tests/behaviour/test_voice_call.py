@@ -1,0 +1,48 @@
+"""One call without audio: `Call` runs the same turns as the chat, once per heard sentence."""
+
+from sazon_screening.core.lines import LINES
+from sazon_screening.core.models import Field
+from sazon_screening.voice.call import Call
+from tests.behaviour.chat import Chat
+from tests.fakes import update
+
+ES = LINES["es"]
+
+
+def new_call(store, postgres_url):
+    chat = Chat(store, postgres_url)
+    return chat, Call(chat.deps, chat.store, chat.id)
+
+
+def test_the_call_opens_with_what_the_chat_already_said(store, postgres_url):
+    chat, call = new_call(store, postgres_url)
+    assert call.opening() == chat.opening and not call.finished()
+
+
+def test_a_heard_sentence_is_one_turn_and_the_reply_is_what_the_chat_would_say(store, postgres_url):
+    chat, call = new_call(store, postgres_url)
+    heard = call.hear("sí")
+    assert heard.text == ES["ask_licence"] and not heard.done
+    assert call.opening() == ES["ask_licence"]  # a reconnect picks up at the last question
+
+
+def test_silence_is_not_a_turn(store, postgres_url):
+    chat, call = new_call(store, postgres_url)
+    assert call.hear("   ").text is None
+    assert [m.direction for m in store.all_messages(chat.id)] == ["out"]
+
+
+def test_the_turn_key_comes_from_the_database_so_a_new_worker_carries_on(store, postgres_url):
+    chat, call = new_call(store, postgres_url)
+    call.hear("sí")
+    chat.llm.updates.append(update((Field.LICENCE, "sí tengo carnet")))
+    again = Call(chat.deps, chat.store, chat.id)  # a restarted worker: no memory of the count
+    heard = again.hear("sí tengo carnet")
+    assert heard.text == ES["ask_city"]  # a collided key would have replayed the old reply
+
+
+def test_a_closing_ends_the_call_and_carries_the_line_id(store, postgres_url):
+    chat, call = new_call(store, postgres_url)
+    heard = call.hear("no")  # consent declined
+    assert heard.done and heard.text and call.finished()
+    assert heard.line_id is not None

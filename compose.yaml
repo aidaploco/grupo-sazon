@@ -56,6 +56,23 @@ services:
       api:
         condition: service_healthy
 
+  # The voice worker (docker compose --profile voice up): takes the calls the page starts. It needs
+  # the LiveKit and Deepgram keys in .env and talks to the same database as the API.
+  voice:
+    profiles: ["voice"]
+    build:
+      context: .
+      args:
+        EXTRAS: "--extra voice"
+    image: sazon-screening-voice:local
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://sazon:sazon@db:5432/sazon_prod
+    command: ["python", "-m", "sazon_screening.voice", "start"]
+    depends_on:
+      api:
+        condition: service_healthy
+
   web:
     build: ./frontend
     image: sazon-screening-web:local

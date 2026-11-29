@@ -1,0 +1,141 @@
+"""The voice worker: LiveKit takes the call, Deepgram hears and speaks, `handle_turn` decides.
+
+    docker compose --profile voice up         # with the stack
+    uv run --extra voice python -m sazon_screening.voice start      # natively
+
+The page creates the conversation and asks the API for a token; joining the room dispatches this
+worker with the conversation id. Each heard sentence goes through `Call.hear`, which is the same
+`handle_turn` the text chat uses. LiveKit's own model slot is never used: the reply is produced by
+overriding `llm_node`.
+"""
+
+import asyncio
+import json
+import logging
+import os
+from functools import lru_cache
+from uuid import UUID
+
+from livekit.agents import Agent, AgentServer, AgentSession, JobContext, JobProcess, cli, llm
+from livekit.plugins import deepgram, silero
+
+from sazon_screening.adapters.store_pg import PgStore
+from sazon_screening.core.turn import Deps
+from sazon_screening.settings import Settings, get_settings
+from sazon_screening.voice.call import Call
+from sazon_screening.wiring import build_agent
+
+log = logging.getLogger("sazon.voice")
+
+# nova-3 hears both languages. One voice per language, fixed for the call (docs/voice.md).
+_VOICES = {"en": "aura-2-thalia-en", "es": "aura-2-celeste-es"}
+_STT_LANGUAGE = {"en": "en-US", "es": "multi"}
+
+
+@lru_cache
+def _runtime() -> tuple[Settings, PgStore, Deps]:
+    # Voice always runs one-round: a plain answer is one model call, which is most of the wait the
+    # caller feels (docs/one-round.md). The text chat keeps whatever ONE_ROUND says.
+    settings = get_settings().model_copy(update={"one_round": True})
+    store = PgStore(settings.database_url, max_size=4)
+    return settings, store, build_agent(settings, store).deps
+
+
+class _NoModel(llm.LLM):
+    """LiveKit will not answer a caller without a model in the session, though `llm_node` below
+    produces every reply itself. This one is never asked anything."""
+
+    def chat(self, *args, **kwargs):  # pragma: no cover
+        raise RuntimeError("replies come from handle_turn, not from a LiveKit model")
+
+
+def _last_user_text(chat_ctx) -> str:
+    for item in reversed(chat_ctx.items):
+        if getattr(item, "role", None) == "user":
+            return item.text_content or ""
+    return ""
+
+
+class Screener(Agent):
+    def __init__(self, call: Call, opening: str | None) -> None:
+        super().__init__(instructions="unused: every reply comes from handle_turn")
+        self.call, self.opening = call, opening
+        self.ending = False  # the conversation closed: hang up once the closing is spoken
+
+    async def on_enter(self) -> None:
+        if self.opening:
+            self.session.say(self.opening, allow_interruptions=False)
+
+    async def llm_node(self, chat_ctx, tools, model_settings):
+        heard = await asyncio.to_thread(self.call.hear, _last_user_text(chat_ctx))
+        if heard.text:
+            self.ending = heard.done
+            yield heard.text
+
+
+server = AgentServer()
+
+
+def prewarm(proc: JobProcess) -> None:
+    proc.userdata["vad"] = silero.VAD.load()
+
+
+server.setup_fnc = prewarm
+
+
+@server.rtc_session(agent_name=os.environ.get("VOICE_AGENT_NAME", "sazon-voice"))
+async def entry(ctx: JobContext) -> None:
+    settings, store, deps = _runtime()
+    try:
+        conversation_id = UUID(json.loads(ctx.job.metadata or "{}")["conversation_id"])
+        record = store.get_conversation(conversation_id)
+    except (KeyError, ValueError, TypeError):
+        log.warning("a call came in without a known conversation: ignored")
+        return
+    call = Call(deps, store, conversation_id)
+    if call.finished() or settings.deepgram_api_key is None:
+        log.warning("not taking the call: finished conversation or no speech key")
+        return
+    key = settings.deepgram_api_key.get_secret_value()
+    await ctx.connect()
+    session = AgentSession(
+        vad=ctx.proc.userdata["vad"],
+        llm=_NoModel(),
+        stt=deepgram.STT(model="nova-3", language=_STT_LANGUAGE[record.language], api_key=key),
+        tts=deepgram.TTS(model=_VOICES[record.language], api_key=key),
+        turn_handling={
+            "endpointing": {"min_delay": 0.5, "max_delay": 1.2},
+            # Nothing is said over a caller who is thinking or being answered: handle_turn has
+            # already saved the state when the reply starts, so a cut-off question would be lost.
+            "interruption": {"enabled": False, "discard_audio_if_uninterruptible": False},
+            # A turn must not be committed on a partial transcript.
+            "preemptive_generation": {"enabled": False},
+        },
+    )
+    agent = Screener(call, call.opening())
+    closed = asyncio.Event()
+
+    @session.on("agent_state_changed")
+    def _hang_up_after_the_closing(event) -> None:
+        if agent.ending and event.new_state == "listening":
+            session.shutdown()
+
+    @session.on("close")
+    def _closed(_event) -> None:
+        closed.set()
+
+    await session.start(agent=agent, room=ctx.room)
+    await closed.wait()
+
+
+def main() -> None:
+    settings = get_settings()
+    # LiveKit's own command line reads these from the environment.
+    for name, value in (
+        ("LIVEKIT_URL", settings.livekit_url),
+        ("LIVEKIT_API_KEY", settings.livekit_api_key),
+        ("LIVEKIT_API_SECRET", settings.livekit_api_secret),
+    ):
+        if value is not None:
+            os.environ[name] = value if isinstance(value, str) else value.get_secret_value()
+    cli.run_app(server)

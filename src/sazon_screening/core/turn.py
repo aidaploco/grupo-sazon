@@ -84,6 +84,7 @@ class TurnResult:
     state: State
     duplicate: bool = False
     stats: dict[str, Any] | None = None  # how the turn ran: calls, tokens, reply source
+    line_id: str | None = None  # which fixed line the reply is ("readback"), or "model_reply"
 
 
 @dataclass
@@ -193,7 +194,8 @@ def handle_turn(
             break
         commit, reply, stats = commit_and_text
         if deps.store.commit_turn(commit).ok:
-            return TurnResult(reply, commit.new_state or record.state, stats=stats)
+            line_id = commit.outbound.line_id if commit.outbound else None
+            return TurnResult(reply, commit.new_state or record.state, stats=stats, line_id=line_id)
     record = deps.store.get_conversation(conversation_id)
     return TurnResult(line("fallback", record.language, market=record.market), record.state)
 

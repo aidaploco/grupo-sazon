@@ -24,7 +24,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     migrate(settings.database_url)
     store = PgStore(settings.database_url)
-    app = create_app(build_agent(settings, store).deps, store)
+    app = create_app(build_agent(settings, store).deps, store, settings)
     try:
         uvicorn.run(app, host=args.host, port=args.port, log_level=settings.log_level.lower())
     finally:

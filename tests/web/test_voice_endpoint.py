@@ -1,0 +1,64 @@
+"""POST /api/conversations/{id}/voice: a token for a call about an existing, unfinished chat."""
+
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+from livekit import api
+
+from sazon_screening.core.ports import LoopOptions
+from sazon_screening.core.turn import Deps
+from sazon_screening.settings import Settings
+from sazon_screening.web.app import create_app
+from tests.fakes import FakeClock, ScriptedLLM, ScriptedToolLoop
+
+KEY, SECRET = "APIkey123", "s3cret-value-that-must-stay-here-0123456789"
+
+
+def client_for(store, **overrides) -> TestClient:
+    values = {
+        "database_url": "postgresql://x/y",
+        "livekit_url": "wss://example.livekit.cloud",
+        "livekit_api_key": KEY,
+        "livekit_api_secret": SECRET,
+    }
+    settings = Settings(**(values | overrides))  # type: ignore[arg-type]
+    deps = Deps(
+        store, ScriptedLLM(), FakeClock(), tool_llm=ScriptedToolLoop(), loop_options=LoopOptions()
+    )
+    return TestClient(create_app(deps, store, settings))
+
+
+def start(client: TestClient) -> str:
+    return client.post("/api/conversations", json={"language": "en"}).json()["id"]
+
+
+def test_a_chat_gets_a_token_bound_to_it(store):
+    client = client_for(store)
+    cid = start(client)
+    res = client.post(f"/api/conversations/{cid}/voice")
+    assert res.status_code == 200
+    body = res.json()
+    assert set(body) == {"url", "room", "token"}
+    claims = api.TokenVerifier(KEY, SECRET).verify(body["token"])
+    assert claims.room_config is not None and cid in claims.room_config.agents[0].metadata
+    assert SECRET not in res.text and KEY not in res.text.replace(body["token"], "")
+
+
+def test_an_unknown_conversation_is_not_found(store):
+    assert client_for(store).post(f"/api/conversations/{uuid4()}/voice").status_code == 404
+
+
+def test_a_finished_conversation_cannot_start_a_call(store):
+    client = client_for(store)
+    cid = start(client)
+    client.post(f"/api/conversations/{cid}/messages", json={"text": "no", "client_id": uuid4().hex})
+    assert client.get(f"/api/conversations/{cid}").json()["done"]
+    assert client.post(f"/api/conversations/{cid}/voice").status_code == 409
+
+
+@pytest.mark.parametrize("missing", [{"livekit_url": None}, {"livekit_api_secret": None}])
+def test_without_voice_keys_the_server_says_so(store, missing):
+    client = client_for(store, **missing)
+    cid = start(client)
+    assert client.post(f"/api/conversations/{cid}/voice").status_code == 503

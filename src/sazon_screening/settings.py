@@ -37,6 +37,14 @@ class Settings(BaseSettings):
     # conversations we measured (docs/tool-loop-evaluation.md).
     # gpt-6.2-sol takes no "none", so "low" is also as light as it runs.
     agent_effort: str = "low"
+    # Voice (docs/voice.md). Off unless the LiveKit and Deepgram keys are set. One agent name per
+    # stack: a native dev worker and the Docker one under the same name would split calls.
+    livekit_url: str | None = None
+    livekit_api_key: SecretStr | None = None
+    livekit_api_secret: SecretStr | None = None
+    deepgram_api_key: SecretStr | None = None
+    voice_agent_name: str = "sazon-voice"
+    voice_token_ttl_s: int = 900  # the browser must join within this long of asking
     loop_deadline_s: float = 8.0  # longest a candidate waits before the fixed line goes out
     # One model round for a plain answer: the model saves it and adds a short reaction, and the
     # code attaches the next question. Off until measured against the full suite.

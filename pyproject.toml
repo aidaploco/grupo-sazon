@@ -13,7 +13,13 @@ dependencies = [
     "fastapi>=0.165.0",
     "uvicorn[standard]>=0.54.0",
     "openai>=3.59.0",
+    "livekit-api>=1.1",  # mints the call token; small, the voice worker is the heavy part
 ]
+
+[project.optional-dependencies]
+# The voice worker only: LiveKit Agents, Deepgram speech, and the local voice-activity detector.
+# The API, the sweeper and CI never install it.
+voice = ["livekit-agents[deepgram,silero]==1.8.12"]
 
 [build-system]
 requires = ["hatchling"]
