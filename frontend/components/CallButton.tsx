@@ -11,13 +11,16 @@ interface Props {
   copy: Copy['call']
   /** True from the moment the call is joined until it ends, so the chat can follow it closely. */
   onLive: (live: boolean) => void
+  /** The conversation is over. A call in progress is left to end by itself; none can start. */
+  finished?: boolean
 }
 
 type Phase = 'idle' | 'starting' | 'live'
 
-export default function CallButton({ conversationId, copy, onLive }: Props) {
+export default function CallButton({ conversationId, copy, onLive, finished = false }: Props) {
   const [phase, setPhase] = useState<Phase>('idle')
   const [error, setError] = useState<'failed' | 'micDenied' | 'busy' | 'limit' | null>(null)
+  const [agentHere, setAgentHere] = useState(false)
   const call = useRef<CallHandle | null>(null)
 
   useEffect(() => {
@@ -31,11 +34,16 @@ export default function CallButton({ conversationId, copy, onLive }: Props) {
     setError(null)
     setPhase('starting')
     try {
-      call.current = await startCall(conversationId, () => {
-        call.current = null
-        setPhase('idle')
-        onLive(false)
-      })
+      call.current = await startCall(
+        conversationId,
+        () => {
+          call.current = null
+          setAgentHere(false)
+          setPhase('idle')
+          onLive(false)
+        },
+        () => setAgentHere(true),
+      )
       setPhase('live')
       onLive(true)
     } catch (err) {
@@ -57,7 +65,7 @@ export default function CallButton({ conversationId, copy, onLive }: Props) {
       <div className="flex items-center justify-between gap-3 rounded-xl border border-accent bg-card px-3.5 py-2.5 text-sm">
         <span className="flex items-center gap-2 font-medium">
           <span className="size-2 animate-pulse rounded-full bg-accent" aria-hidden />
-          {copy.live}
+          {agentHere ? copy.live : copy.waiting}
         </span>
         <button
           type="button"
@@ -70,6 +78,7 @@ export default function CallButton({ conversationId, copy, onLive }: Props) {
       </div>
     )
   }
+  if (finished) return null // nothing to start, and a live call is never unmounted by this
   return (
     <div>
       <button

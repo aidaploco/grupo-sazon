@@ -49,6 +49,7 @@ class CallState:
     language: Lang
     market: Market
     key: str  # the speech key
+    switch: bool = False  # hand over to the other language's voice when asked
 
 
 def speech_for(state: CallState, language: Lang) -> dict:
@@ -134,7 +135,7 @@ class Screener(Agent):
 
     async def llm_node(self, chat_ctx, tools, model_settings):
         text = _last_user_text(chat_ctx)
-        wanted = switch_request(text, self.lang)
+        wanted = switch_request(text, self.lang) if self.state.switch else None
         if wanted is not None:
             # Not part of the screening: it never reaches handle_turn, where a "sí" would be saved
             # as an answer. The swap runs in its own task, after the current line is spoken.
@@ -177,7 +178,12 @@ async def entry(ctx: JobContext) -> None:
     if call.finished() or settings.deepgram_api_key is None:
         log.warning("not taking the call: finished conversation or no speech key")
         return
-    state = CallState(record.language, record.market, settings.deepgram_api_key.get_secret_value())
+    state = CallState(
+        record.language,
+        record.market,
+        settings.deepgram_api_key.get_secret_value(),
+        switch=settings.voice_language_switch,
+    )
     await ctx.connect()
     session = AgentSession(
         vad=ctx.proc.userdata["vad"],

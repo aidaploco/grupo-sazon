@@ -4,6 +4,12 @@ import { act } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Chat from './Chat'
 
+const startCall = vi.fn()
+vi.mock('@/lib/voice', async (original) => ({
+  ...(await original<typeof import('@/lib/voice')>()),
+  startCall: (...args: unknown[]) => startCall(...args),
+}))
+
 const ID = '11111111-1111-1111-1111-111111111111'
 const opening = { id: 'm0', role: 'agent', text: 'Hola, soy el asistente.', at: '' }
 
@@ -218,5 +224,20 @@ describe('Chat', () => {
     mockFetch(() => chatState([opening], false, 'en', true))
     render(<Chat conversationId={ID} />)
     expect(await screen.findByRole('button', { name: 'Talk instead of typing' })).toBeInTheDocument()
+  })
+
+  it('does not hang up a call when the conversation ends: the closing is still being spoken', async () => {
+    const hangUp = vi.fn(async () => undefined)
+    startCall.mockResolvedValue({ hangUp })
+    let finished = false
+    mockFetch(() => chatState([opening], finished, 'en', true))
+    render(<Chat conversationId={ID} />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Talk instead of typing' }))
+    await screen.findByText('Waiting for the assistant…')
+
+    finished = true // the server stored the closing reply; the next poll sees the conversation over
+    expect(await screen.findByText('The conversation has ended. Thank you!', {}, { timeout: 4000 })).toBeInTheDocument()
+    expect(hangUp).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Hang up' })).toBeInTheDocument()
   })
 })

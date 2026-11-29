@@ -14,7 +14,7 @@ export interface Copy {
   sendFailed: string
   refused: string
   gone: string
-  call: { start: string; starting: string; live: string; hangUp: string; failed: string; micDenied: string; whileLive: string; busy: string; limit: string }
+  call: { start: string; starting: string; live: string; hangUp: string; failed: string; micDenied: string; whileLive: string; busy: string; limit: string; waiting: string }
   start: { badge: string; title: string; lead: string; spain: string; mexico: string; cities: { es: string; mx: string }; demo: string; recruiter: string; failed: string; loading: string }
 }
 
@@ -41,6 +41,7 @@ export const COPY: Record<Lang, Copy> = {
       whileLive: 'Estás en una llamada: habla, o cuelga para escribir.',
       busy: 'Ya hay una llamada abierta para esta conversación. Ciérrala antes de empezar otra.',
       limit: 'Hoy ya se han hecho todas las llamadas disponibles. Puedes seguir escribiendo.',
+      waiting: 'Esperando al asistente…',
     },
     start: {
       badge: '45 locales · España y México',
@@ -77,6 +78,7 @@ export const COPY: Record<Lang, Copy> = {
       whileLive: 'You are on a call: speak, or hang up to type.',
       busy: 'A call is already open for this conversation. Close it before starting another.',
       limit: 'All of today\'s calls have been used. You can keep typing.',
+      waiting: 'Waiting for the assistant…',
     },
     start: {
       badge: '45 locations · Spain and Mexico',

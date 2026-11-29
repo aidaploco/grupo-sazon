@@ -15,9 +15,13 @@ export interface CallHandle {
 }
 
 /** Start a call about `conversationId`. `onEnd` runs once, whoever ends it. */
-export async function startCall(conversationId: string, onEnd: (reason: CallEnd) => void): Promise<CallHandle> {
+export async function startCall(
+  conversationId: string,
+  onEnd: (reason: CallEnd) => void,
+  onAgent: () => void = () => undefined,
+): Promise<CallHandle> {
   const call = await getCallToken(conversationId)
-  const { Room, RoomEvent, Track, DisconnectReason } = await import('livekit-client')
+  const { Room, RoomEvent, Track, DisconnectReason, ParticipantKind } = await import('livekit-client')
   const room = new Room()
   const speakers: HTMLElement[] = []
   let ended = false
@@ -32,9 +36,17 @@ export async function startCall(conversationId: string, onEnd: (reason: CallEnd)
 
   room.on(RoomEvent.TrackSubscribed, (track) => {
     if (track.kind !== Track.Kind.Audio) return
+    // One speaker per track: a track subscribed again after a network blip must not play twice.
+    for (const old of track.detach()) old.remove()
     const el = track.attach()
     document.body.appendChild(el) // a detached element does not play in every browser
     speakers.push(el)
+  })
+  room.on(RoomEvent.TrackUnsubscribed, (track) => {
+    for (const el of track.detach()) el.remove()
+  })
+  room.on(RoomEvent.ParticipantConnected, (participant) => {
+    if (participant.kind === ParticipantKind.AGENT) onAgent()
   })
   room.on(RoomEvent.Disconnected, (reason) => {
     finish(byUs ? 'self' : reason === DisconnectReason.CLIENT_INITIATED ? 'self' : 'agent')
@@ -44,6 +56,9 @@ export async function startCall(conversationId: string, onEnd: (reason: CallEnd)
     await room.connect(call.url, call.token)
     await room.startAudio() // the click that started the call allows playback
     await room.localParticipant.setMicrophoneEnabled(true)
+    for (const participant of room.remoteParticipants.values()) {
+      if (participant.kind === ParticipantKind.AGENT) onAgent() // it was there before we looked
+    }
   } catch (err) {
     byUs = true
     await room.disconnect().catch(() => undefined)

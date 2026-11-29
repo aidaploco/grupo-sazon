@@ -15,12 +15,19 @@ const room = {
   startAudio: vi.fn(async () => undefined),
   disconnect: vi.fn(async () => undefined),
   localParticipant: { setMicrophoneEnabled: vi.fn(async () => undefined) },
+  remoteParticipants: new Map<string, { kind: number }>(),
 }
 vi.mock('livekit-client', () => ({
   Room: vi.fn(function () {
     return room
   }),
-  RoomEvent: { TrackSubscribed: 'trackSubscribed', Disconnected: 'disconnected' },
+  RoomEvent: {
+    TrackSubscribed: 'trackSubscribed',
+    TrackUnsubscribed: 'trackUnsubscribed',
+    ParticipantConnected: 'participantConnected',
+    Disconnected: 'disconnected',
+  },
+  ParticipantKind: { STANDARD: 0, AGENT: 4 },
   Track: { Kind: { Audio: 'audio' } },
   DisconnectReason: { CLIENT_INITIATED: 1 },
 }))
@@ -29,6 +36,7 @@ const ID = '11111111-1111-1111-1111-111111111111'
 
 beforeEach(() => {
   vi.clearAllMocks()
+  room.remoteParticipants.clear()
   vi.stubGlobal(
     'fetch',
     vi.fn(async () => new Response(JSON.stringify({ url: 'wss://x.livekit.cloud', room: 'call-1', token: 'jwt' }), { status: 200 })),
@@ -48,7 +56,7 @@ describe('startCall', () => {
     const onEnd = vi.fn()
     await startCall(ID, onEnd)
     const el = document.createElement('audio')
-    fire('trackSubscribed', { kind: 'audio', attach: () => el })
+    fire('trackSubscribed', { kind: 'audio', attach: () => el, detach: () => [] })
     expect(document.body.contains(el)).toBe(true)
     fire('disconnected', undefined)
     expect(document.body.contains(el)).toBe(false)
@@ -75,5 +83,31 @@ describe('startCall', () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 503 })))
     await expect(startCall(ID, vi.fn())).rejects.toThrow()
     expect(room.connect).not.toHaveBeenCalled()
+  })
+
+  it('says when the assistant joins, whether it is already there or arrives after', async () => {
+    const early = vi.fn()
+    room.remoteParticipants.set('agent-1', { kind: 4 })
+    await startCall(ID, vi.fn(), early)
+    expect(early).toHaveBeenCalledTimes(1)
+
+    room.remoteParticipants.clear()
+    const late = vi.fn()
+    await startCall(ID, vi.fn(), late)
+    expect(late).not.toHaveBeenCalled()
+    fire('participantConnected', { kind: 0 }) // another person: not the assistant
+    expect(late).not.toHaveBeenCalled()
+    fire('participantConnected', { kind: 4 })
+    expect(late).toHaveBeenCalledTimes(1)
+  })
+
+  it('never plays one track twice', async () => {
+    await startCall(ID, vi.fn())
+    const stale = document.createElement('audio')
+    document.body.appendChild(stale)
+    const fresh = document.createElement('audio')
+    fire('trackSubscribed', { kind: 'audio', attach: () => fresh, detach: () => [stale] })
+    expect(document.body.contains(stale)).toBe(false)
+    expect(document.body.contains(fresh)).toBe(true)
   })
 })

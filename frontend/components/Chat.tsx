@@ -185,6 +185,9 @@ export default function Chat({ conversationId, onTurn }: Props) {
           {error === 'load' ? t.loadFailed : error === 'refused' ? t.refused : t.sendFailed}
         </p>
       )}
+      {/* Mounted for as long as the call lasts, even once the conversation is over: the closing line
+          is still being spoken then, and unmounting this hangs up. */}
+      {voice && <CallButton conversationId={conversationId} copy={t.call} onLive={setLive} finished={done || gone} />}
       {done || gone ? (
         <div className="rounded-xl border border-line bg-card p-4 text-center text-sm">
           <p className="font-medium">{gone ? t.gone : t.ended}</p>
@@ -194,7 +197,6 @@ export default function Chat({ conversationId, onTurn }: Props) {
         </div>
       ) : (
         <div className="space-y-2 pb-1">
-        {voice && <CallButton conversationId={conversationId} copy={t.call} onLive={setLive} />}
         {live && <p className="text-sm text-muted">{t.call.whileLive}</p>}
         <form onSubmit={submit} className="flex gap-2" autoComplete="off">
           <input
