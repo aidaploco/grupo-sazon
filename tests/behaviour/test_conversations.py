@@ -291,10 +291,12 @@ def _to_readback_until_start_date(chat: Chat) -> None:
     chat.say("Glovo", [(Field.EXPERIENCE_PLATFORM, "Glovo")])
 
 
-def test_a_correction_at_the_read_back_appends_history_and_reads_back_again(chat):
+def test_a_correction_at_the_read_back_appends_history_and_confirms_only_the_change(chat):
     _to_readback(chat)
     result = chat.say("no, mi ciudad es Valencia", [(Field.CITY, "Valencia")])
-    assert result.reply and "Valencia" in result.reply and "Repasemos" in result.reply
+    # Only what changed, then the rest: they heard the whole read-back a moment ago.
+    assert result.reply == "Vale, entonces vives en Valencia. ¿Todo lo demás está bien?"
+    assert result.line_id == "readback_changed"
     assert chat.values()[Field.CITY] == "Valencia"
     rows = chat.rows(
         "SELECT value, source FROM field_history WHERE conversation_id = %s AND field = 'city' ORDER BY id"
@@ -473,7 +475,8 @@ def test_a_restated_answer_with_a_real_change_is_still_a_correction(chat):
         [(Field.NAME, "Juan Pérez"), (Field.CITY, "Valencia")],
     )
     assert chat.values()[Field.CITY] == "Valencia"
-    assert result.state is State.IN_PROGRESS and "Repasemos" in (result.reply or "")
+    assert result.state is State.IN_PROGRESS
+    assert result.reply == "Vale, entonces vives en Valencia. ¿Todo lo demás está bien?"
 
 
 def test_a_duplicate_of_a_turn_that_is_still_running_does_nothing(chat):
@@ -520,3 +523,19 @@ def test_accepting_consent_keeps_what_they_wrote(chat):
     chat.say("claro")
     rows = chat.rows("SELECT body FROM messages WHERE conversation_id = %s AND direction = 'in'")
     assert [r[0] for r in rows] == ["claro"]
+
+
+def test_two_corrections_in_one_message_are_both_said_and_a_repeat_counts_once(chat):
+    _to_readback(chat)
+    result = chat.say(
+        "mi nombre es Ana Ruiz y vivo en Valencia",
+        [(Field.NAME, "Ana Ruiz"), (Field.CITY, "Valencia")],
+    )
+    assert result.reply and "vives en Valencia" in result.reply
+    assert "tu nombre completo es Ana Ruiz" in result.reply and " y " in result.reply
+    assert result.reply.endswith("¿Todo lo demás está bien?")
+
+
+def test_the_full_read_back_is_still_what_comes_first_and_what_a_silence_brings_back(chat):
+    _to_readback(chat)
+    assert "Repasemos" in chat.store.all_messages(chat.id)[-1].body  # the first time: everything

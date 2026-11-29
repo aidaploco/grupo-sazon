@@ -414,7 +414,7 @@ def _describe(run: _Run, outcome: Outcome | None = None) -> str:
         )
     if plan.reply_id in ("readback_correct", "readback_unclear"):
         return "not confirmed. Ask which answer is wrong and what it should be. Set asks_field to readback."
-    if plan.reply_id == "readback":
+    if plan.reply_id in ("readback", "readback_changed"):
         return (
             "accepted. All answers are collected. The system sends a fixed read-back for the "
             "candidate to confirm. Write one short neutral sentence."
@@ -783,7 +783,7 @@ def run_loop_turn(
         # The system will send a fixed line whatever the model writes: do not wait for it.
         return (
             plan.new_state is not None
-            or plan.reply_id == "readback"
+            or plan.reply_id in ("readback", "readback_changed")
             or (plan.pending_outcome or "").startswith("out_of_area:")
         )
 
@@ -897,7 +897,7 @@ def run_loop_turn(
     canonical_only = (
         plan.new_state is not None
         or (plan.pending_outcome or "").startswith("out_of_area:")
-        or plan.reply_id in ("already_closed", "readback")
+        or plan.reply_id in ("already_closed", "readback", "readback_changed")
         or (plan.reply_id or "").startswith("redirect_")
     )
     if dropped:

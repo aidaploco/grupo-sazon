@@ -20,7 +20,13 @@ from pydantic import JsonValue
 from sazon_screening.core.areas import LOOKUP
 from sazon_screening.core.confirm import judge, quick
 from sazon_screening.core.language import detect_language, resolve_language
-from sazon_screening.core.lines import ASK_LINE, confirm_summary, line, readback
+from sazon_screening.core.lines import (
+    ASK_LINE,
+    confirm_summary,
+    line,
+    readback,
+    readback_changed,
+)
 from sazon_screening.core.models import (
     FIELD_ORDER,
     READBACK,
@@ -328,6 +334,10 @@ def _compose(plan: _Plan, lang: Lang, market: Market) -> str:
         return f"{plan.ack} {line(reply_id, lang, market=market)}"
     if reply_id == "readback" and plan.readback_fields is not None:
         return readback(plan.readback_fields, lang, market)
+    if reply_id == "readback_changed" and plan.readback_fields is not None:
+        changed = [w for w in plan.writes if w.source == "correction"]
+        latest = {w.field: w.value for w in changed}  # a field changed twice counts once
+        return readback_changed(list(latest.items()), lang, market)
     variables = dict(plan.reply_vars)
     if "city" in variables and reply_id == "confirm_city":
         variables["city"] = city_label(str(variables["city"]), market, lang)
@@ -660,7 +670,10 @@ def _ask_next(plan: _Plan, fields: dict[Field, FieldValue]) -> None:
             plan.reply_id = ASK_LINE[current]
             return
     plan.pending_field = READBACK
-    plan.reply_id = "readback"
+    # Someone who corrected an answer at the read-back has just heard all of it: say only what
+    # changed. The full read-back is for the first time, and after a silence.
+    corrected = any(w.source == "correction" for w in plan.writes)
+    plan.reply_id = "readback_changed" if corrected else "readback"
     plan.readback_fields = dict(fields)
 
 

@@ -287,6 +287,93 @@ def readback(
     )
 
 
+# --- read-back after a correction ------------------------------------------
+
+# Said instead of the whole read-back when someone corrects one answer at the read-back: they have
+# just heard everything once, so repeating it all reads as a machine. Only what changed, then the
+# question about the rest.
+_CHANGED: dict[Lang, dict[str, str]] = {
+    "en": {
+        "frame": "Okay, so {changes}. Is everything else correct?",
+        "and": " and ",
+        "licence_yes": "you have a driver's licence",
+        "licence_no": "you don't have a driver's licence",
+        "city": "you live in {value}",
+        "availability": "you're available {value}",
+        "schedule": "you prefer {value}",
+        "years": "you have {value} of experience",
+        "platform": "you delivered for {value}",
+        "no_platform": "you haven't delivered for a platform",
+        "start": "you can start on {value}",
+        "name": "your full name is {value}",
+        "review": "your {label} is noted for the recruiter as {value}",
+        "full_time": "full-time", "part_time": "part-time", "weekends": "on weekends",
+        "morning": "mornings", "afternoon": "afternoons", "evening": "evenings",
+        "flexible": "flexible hours",
+        "year": "year", "years_word": "years",
+    },
+    "es": {
+        "frame": "Vale, entonces {changes}. ¿Todo lo demás está bien?",
+        "and": " y ",
+        "licence_yes": "tienes carnet de conducir",
+        "licence_no": "no tienes carnet de conducir",
+        "city": "vives en {value}",
+        "availability": "puedes trabajar {value}",
+        "schedule": "prefieres trabajar {value}",
+        "years": "tienes {value} de experiencia",
+        "platform": "repartiste con {value}",
+        "no_platform": "no has repartido con ninguna plataforma",
+        "start": "puedes empezar el {value}",
+        "name": "tu nombre completo es {value}",
+        "review": "tu {label} queda apuntado para el reclutador como {value}",
+        "full_time": "a tiempo completo", "part_time": "a medio tiempo",
+        "weekends": "los fines de semana",
+        "morning": "por la mañana", "afternoon": "por la tarde", "evening": "por la noche",
+        "flexible": "con horario flexible",
+        "year": "año", "years_word": "años",
+    },
+}  # fmt: skip
+
+
+def _change_phrase(field: Field, item: FieldValue, lang: Lang, market: Market | None) -> str:
+    t = {k: vocab(v, lang, market) for k, v in _CHANGED[lang].items()}
+    labels = _WORDS[lang]
+    value = item.value
+    if item.status is FieldStatus.NEEDS_REVIEW:
+        label = vocab(labels[_LABEL_KEY[field]], lang, market)
+        return t["review"].format(label=label, value=item.raw)
+    match field:
+        case Field.LICENCE:
+            return t["licence_yes"] if value else t["licence_no"]
+        case Field.CITY:
+            return t["city"].format(value=city_label(str(value), market, lang))
+        case Field.AVAILABILITY:
+            parts = [t.get(str(v), str(v)) for v in value] if isinstance(value, list) else []
+            return t["availability"].format(value=t["and"].join(parts))
+        case Field.SCHEDULE:
+            return t["schedule"].format(value=t.get(str(value), str(value)))
+        case Field.EXPERIENCE_YEARS:
+            word = t["year"] if value == 1 else t["years_word"]
+            return t["years"].format(value=f"{value} {word}")
+        case Field.EXPERIENCE_PLATFORM:
+            if value is None:
+                return t["no_platform"]
+            return t["platform"].format(value=value)
+        case Field.START_DATE:
+            return t["start"].format(value=_date(str(value), lang))
+        case Field.NAME:
+            return t["name"].format(value=value)
+
+
+def readback_changed(
+    changes: list[tuple[Field, FieldValue]], lang: Lang = "es", market: Market | None = None
+) -> str:
+    """What changed, in a sentence, and the question about everything else."""
+    phrases = [_change_phrase(f, v, lang, market) for f, v in changes]
+    joined = _CHANGED[lang]["and"].join(phrases)
+    return vocab(_CHANGED[lang]["frame"], lang, market).format(changes=joined)
+
+
 _LABEL_KEY = {
     Field.LICENCE: "licence",
     Field.CITY: "city",
