@@ -100,6 +100,7 @@ class _Plan:
     reply_id: str | None = None
     reply_vars: dict[str, str] = field(default_factory=dict)
     reply_text: str | None = None  # the model's own words, when its reply is allowed out
+    ack: str | None = None  # one-round mode: a short reaction put before a fixed question
     # What the read-back and the confirmation line are made from. They are worded last, once the
     # turn's language is settled, so they cannot come out in the wrong one.
     readback_fields: dict[Field, FieldValue] | None = None
@@ -300,6 +301,8 @@ def _compose(plan: _Plan, lang: Lang, market: Market) -> str:
     if plan.reply_text:
         return plan.reply_text
     reply_id = plan.reply_id or "fallback"
+    if plan.ack and reply_id.startswith("ask_"):
+        return f"{plan.ack} {line(reply_id, lang, market=market)}"
     if reply_id == "readback" and plan.readback_fields is not None:
         return readback(plan.readback_fields, lang, market)
     variables = dict(plan.reply_vars)

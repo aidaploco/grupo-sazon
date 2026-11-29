@@ -102,6 +102,14 @@ _LEAK = re.compile(
 _FORMAT = re.compile(r"(\n|\*|#|^- |https?://)")
 
 
+def _clean_ack(text: str) -> str | None:
+    """The model's short reaction, if it is fit to go out in front of a question we write."""
+    ack = text.strip()
+    if not ack or len(ack) > 40 or "?" in ack or "¿" in ack or check_reply(ack) is not None:
+        return None
+    return ack if ack[-1] in ".!" else ack + "."
+
+
 def check_reply(text: str) -> str | None:
     """Why a model reply may not be sent, or None if it may. Phase 1 §5 and §6 as code."""
     if not text.strip():
@@ -122,11 +130,16 @@ def check_reply(text: str) -> str | None:
 # --- what the model is told ------------------------------------------------
 
 
-def stable_prompt() -> str:
+ONE_ROUND_RULES = """
+Replying in one step: when the candidate's message only answers questions, do not write a reply. Call save_answer for each answer and the system writes the next question itself. In the `ack` argument of one of those calls put a reaction of two to four words in the candidate's own language ("Madrid, genial.", "Two years, good."), on about every other answer and empty on the rest. It is never a question, never "thanks"/"gracias", and never a promise; it is used only if every answer is accepted. If their message also asks you something (pay, the job, anything) or you need to check something with them (a vague date, an unclear answer), set reply_needed to true on that call and write the whole reply yourself as described below.
+"""
+
+
+def stable_prompt(one_round: bool = False) -> str:
     """Everything that is the same every turn, so it can be cached."""
     order = ", ".join(f.value for f in FIELD_ORDER)
     return f"""{VOICE}
-
+{ONE_ROUND_RULES if one_round else ""}
 Your job is to collect these answers, one question at a time, in this order: {order}.
 Answers the candidate volunteers early count; do not ask for them again.
 
@@ -206,14 +219,30 @@ def _field_hint(field: str | None) -> str:
         return field
 
 
-def build_tools(record: ConversationRecord, *, always_all: bool = False) -> list[ToolSpec]:
+_ONE_ROUND_ARGS = ("ack", "reply_needed")
+
+
+def _save_schema(one_round: bool) -> dict[str, Any]:
+    """save_answer's schema. The one-round arguments are offered only when that mode is on, so
+    the default tool (and its cached prefix) is exactly what it was before."""
+    schema = strict_json_schema(SaveAnswerArgs)
+    if not one_round:
+        for name in _ONE_ROUND_ARGS:
+            schema["properties"].pop(name, None)
+        schema["required"] = [n for n in schema.get("required", []) if n not in _ONE_ROUND_ARGS]
+    return schema
+
+
+def build_tools(
+    record: ConversationRecord, *, always_all: bool = False, one_round: bool = False
+) -> list[ToolSpec]:
     """The tools the model may call. Each one's schema is derived from its argument model."""
     tools = [
         ToolSpec(
             "save_answer",
             "Save the candidate's answer to one screening question. Call it once per answered "
             "field. Returns what happened and what to ask next.",
-            strict_json_schema(SaveAnswerArgs),
+            _save_schema(one_round),
         ),
         ToolSpec(
             "flag_for_recruiter",
@@ -262,6 +291,11 @@ class _Run:
     # Readings the model was unsure of: held back until the candidate confirms them together.
     staged: list[tuple[Field, Any, str]] = field(default_factory=list)
     readback_counted: bool = False  # a failed read-back counts once per message, however many calls
+    # One-round mode: what the model's save calls said about the reply, and what they returned.
+    ack: str = ""  # the first non-empty short reaction
+    reply_needed: bool = False  # the model wants to write the whole reply
+    outputs: list[str] = field(default_factory=list)  # every tool result this message
+    one_round_stopped: bool = False  # the loop ended after the first round, by this rule
 
 
 def _reset_reply(plan: _Plan) -> None:
@@ -382,6 +416,8 @@ def _save_answer(run: _Run, args: SaveAnswerArgs) -> str:
     if plan.new_state is not None:
         return _describe(run)
     current, said = args.field, args.said
+    run.ack = run.ack or args.ack.strip()
+    run.reply_needed = run.reply_needed or args.reply_needed
     if not _grounded(said, run.text):
         # The model invented a value to move the conversation along (seen: a name saved as
         # "placeholder"). Only what the candidate actually wrote can be saved.
@@ -644,7 +680,7 @@ def _drop_turn(run: _Run, record: ConversationRecord, label: GuardLabel) -> None
     plan.new_state = plan.reason = None
     plan.pending_field, plan.pending_outcome = record.pending_field, record.pending_outcome
     plan.reasks, plan.notes = dict(record.reask_counts), list(record.notes)
-    plan.reply_text, plan.reply_vars = None, {}
+    plan.reply_text, plan.reply_vars, plan.ack = None, {}, None
     plan.readback_fields = plan.confirm_items = None
     plan.reply_id = f"redirect_{label}"
     plan.flagged = True
@@ -681,12 +717,16 @@ def run_loop_turn(
         try:
             parsed = model.model_validate(args)  # a tool call is model output: parse it
         except ValidationError as exc:
+            run.outputs.append("error: invalid arguments")
             return describe_invalid(exc)
-        return handler(run, parsed)
+        output = handler(run, parsed)
+        run.outputs.append(output)
+        return output
 
     options = deps.loop_options
     if options.cache_friendly:
-        system, volatile = stable_prompt(), volatile_prompt(plan, fields, run.today)
+        system = stable_prompt(options.one_round)
+        volatile = volatile_prompt(plan, fields, run.today)
     else:
         system, volatile = system_prompt(record, plan, fields, run.today), ""
 
@@ -716,17 +756,40 @@ def run_loop_turn(
             or (plan.pending_outcome or "").startswith("out_of_area:")
         )
 
+    def plain_answers_only() -> bool:
+        """One-round mode: every call so far was a save the code accepted with a plain next
+        question, the model did not ask to write the reply, and nothing is waiting on the
+        candidate. Anything else gets the second round exactly as before."""
+        if not options.one_round or run.reply_needed or not run.outputs:
+            return False
+        if not all(o.startswith("accepted. Next question to ask") for o in run.outputs):
+            return False
+        decided = (
+            plan.new_state is None
+            and not run.staged
+            and not plan.flagged
+            and plan.pending_outcome is None
+            and (plan.reply_id or "").startswith("ask_")
+        )
+        run.one_round_stopped = decided
+        return decided
+
+    def should_stop() -> bool:
+        return (options.early_stop and fixed_message_decided()) or plain_answers_only()
+
     try:
         reply, stats = deps.tool_llm.run_tools(
             system=system,
             volatile=volatile,
             messages=messages,
-            tools=build_tools(record, always_all=options.cache_friendly),
+            tools=build_tools(
+                record, always_all=options.cache_friendly, one_round=options.one_round
+            ),
             execute=execute,
             max_rounds=MAX_ROUNDS,
             deadline_s=options.deadline_s,
             stats=stats,
-            should_stop=fixed_message_decided if options.early_stop else None,
+            should_stop=should_stop if (options.early_stop or options.one_round) else None,
         )
     except Exception as exc:  # noqa: BLE001 - any vendor or loop failure: keep progress, send a canonical line
         failure = f"{type(exc).__name__}:{str(exc)[:24]}"
@@ -812,6 +875,10 @@ def run_loop_turn(
         source = "canonical:no_reply"
     elif canonical_only:
         source = "canonical:fixed_message"
+    elif run.one_round_stopped and not reply.reply:
+        source = "one_round"
+        plan.stats["canonical_id"] = plan.reply_id
+        plan.ack = _clean_ack(run.ack)
     elif (why := check_reply(reply.reply)) is not None:
         source = f"canonical:gate:{why}"
     elif reply.asks_field != plan.pending_field:

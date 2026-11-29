@@ -125,6 +125,9 @@ class LoopOptions:
     early_stop: bool = (
         False  # stop as soon as the outcome is a fixed message the model cannot change
     )
+    # A plain accepted answer ends the loop after the first round: the model's short reaction
+    # (an argument of save_answer) and the code's next question are the reply.
+    one_round: bool = False
 
 
 @dataclass

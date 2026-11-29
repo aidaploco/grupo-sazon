@@ -386,7 +386,7 @@ def report(rows: list[ConversationRow]) -> str:
         normal = [r for r in mine if r.kind == "normal"]
         end = [v for r in normal for v in r.fields_end.values()]
         allowed = [t for t in turns if t.source and not str(t.source).endswith("fixed_message")]
-        replaced = [t for t in allowed if t.source != "model"]
+        replaced = [t for t in allowed if t.source not in ("model", "one_round")]
         deadline = [t for t in turns if "deadline" in str(t.source)]
         used = defaultdict(int)
         for r in mine:

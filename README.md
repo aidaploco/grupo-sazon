@@ -130,6 +130,7 @@ Set in `.env` (see `.env.example`). The defaults are what the evaluation chose.
 | `AGENT_PROVIDER` / `AGENT_MODEL` / `AGENT_EFFORT` | `openai` / `gpt-6.2-sol` / `low` | Runs the conversation. `anthropic` / `claude-sonnet-5-5` is one setting away |
 | `SMALL_PROVIDER` / `SMALL_MODEL` / `SMALL_EFFORT` | `openai` / `gpt-6-luna` / `none` | Consent judge, the safety-net read and the input guard. `anthropic` / `claude-haiku-5-5` (effort unset) is one setting away |
 | `LOOP_DEADLINE_S` | `8` | Longest an applicant waits before a fixed line goes out |
+| `ONE_ROUND` | `false` | Experimental: a plain answer takes one model call, with the next question written by code. See `docs/one-round.md` |
 | `STALL_AFTER_MINUTES` / `NUDGE_AFTER_HOURS` / `ABANDON_AFTER_HOURS` | `10` / `[4, 24]` / `72` | When a silent applicant is stalled, nudged and abandoned. Fractions are allowed, so a demo can use seconds. `QUIET_HOURS_START` / `QUIET_HOURS_END` (`21` / `8`) are the local hours with no nudges |
 | `RETENTION_DAYS` / `RETENTION_EVERY_S` | `180` / `3600` | How long after a candidate's last activity everything about them is erased, and how often the worker looks. The period is an assumption: the brief gives none |
 | `API_BASE_URL` | `http://127.0.0.1:8000` | Read by the web app at request time: where its `/api/*` calls go. Compose sets it to `http://api:8000` |

@@ -68,12 +68,21 @@ def test_a_reply_that_matches_the_schema_validates_and_one_that_does_not_is_refu
 
 def test_save_answer_tool_schema_matches_its_argument_model():
     schema = strict_json_schema(SaveAnswerArgs)
-    assert schema["required"] == ["field", "said", "value", "certainty"]
+    assert schema["required"] == ["field", "said", "value", "certainty", "ack", "reply_needed"]
     assert schema["properties"]["field"]["enum"] == [f.value for f in FIELD_ORDER]
     assert schema["properties"]["certainty"]["enum"] == ["clear", "unsure", "approximate"]
     kinds = [option.get("type") for option in schema["properties"]["value"]["anyOf"]]
     assert kinds == ["string", "integer", "array", "null"]
     assert "copied" in schema["properties"]["said"]["description"]
+
+
+def test_the_one_round_arguments_are_offered_only_in_that_mode():
+    from sazon_screening.core.loop import _save_schema  # pyright: ignore[reportPrivateUsage]
+
+    default, one_round = _save_schema(False), _save_schema(True)
+    assert default["required"] == ["field", "said", "value", "certainty"]
+    assert set(default["properties"]) == {"field", "said", "value", "certainty"}
+    assert "ack" in one_round["properties"] and "reply_needed" in one_round["properties"]
 
 
 def test_the_other_two_tool_schemas():
