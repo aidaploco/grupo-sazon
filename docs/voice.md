@@ -35,7 +35,7 @@ overriding `llm_node`. Without a placeholder LiveKit never answers, which cost a
 | 0.5 to 1.2 s of quiet ends a turn | The clinic repo's setting; shorter cut people off, longer added to every wait |
 | The conversation is created by the page, not the worker | The page knows the language and market; the worker only checks the conversation is unfinished |
 | The read-back is spoken as sentences | Read aloud, "driver's licence: yes; city: Madrid; ..." sounds like a form. `voice/spoken.py` says the same answers as a few sentences. The page keeps the written recap |
-| One voice per language, fixed for the call | The language chosen on the page sets the speech model and the voice. Replies still follow the caller's language in text, but the voice does not switch mid-call |
+| Voice and recognition follow the language and market, fixed for the call | English: Thalia. Spanish: Carina (Peninsular) for Spain, Estrella (Mexican) for Mexico, and recognition pinned to `es` or `es-419`. All feminine, so it is one person in every language. Replies still follow the caller's language in text, but the voice and the recognition do not switch mid-call |
 | Transcripts only | No recording. Deepgram's own retention is theirs to state; nothing is kept here |
 | LiveKit and Deepgram in an optional extra | The API, the sweeper and CI never install the heavy parts (ML voice-activity detection). `livekit-api`, which only mints tokens, is a normal dependency |
 
@@ -77,8 +77,9 @@ the time from the end of the caller's sentence to the first word of the answer.
 |---|---|---|---|
 | First full call (stack, `sazon_prod`) | 10 | 2.9 s | 5.4 s (a date to confirm) |
 | Second full call (dev, after the fixes) | 11 | 2.4 s | 4.1 s (the date check) |
+| Spanish call, Mexico market (dev) | 11 | 2.7 s | 5.6 s (a platform to confirm) |
 
-The consent turn is answered in code and takes under a second. Plain answers take 2.3 to 2.9 s. The
+The Spanish call ended `qualified` and the agent hung up after the closing; it was run after the recognition fix below. The consent turn is answered in code and takes under a second. Plain answers take 2.3 to 2.9 s. The
 spike before this (two model calls a turn) measured about 4.2 s. The slowest turns are the ones that
 need a model's own words (a date to check, a recap). Only a few calls were made, so the figures are
 indicative, not a distribution.
@@ -90,13 +91,24 @@ indicative, not a distribution.
   also happens between two sentences of one reply: it said "All set," and hung up. It now waits for the
   speech to start, finish and stay quiet for 0.6 s. A one-sentence call to the decline line showed the
   whole line spoken (5 s of speech).
+- **A hang-up that did not hang up.** `session.shutdown()` drains first and never finished here, so the
+  agent stayed in the room after its goodbye. It was found by a silent call, not by the decline call:
+  I had read that call's end as a hang-up, but it ended because the script stopped. The worker now
+  closes the session with `aclose()` and leaves the room, and the caller script reports whether the
+  agent really left. Checked on the silent call (the agent left about 4 s after its goodbye) and on the
+  full Spanish call (it left after the closing).
+- **Speech recognition in multilingual mode.** A scripted Spanish call heard "por la noche" as
+  "per la notte" (Italian). Recognition is now pinned to the call's language. Brand names are still
+  heard loosely ("Glovo" as "Globo" from the Mac voice, which the agent handled by asking to confirm).
+- **The silence guard, timed.** With the default 20 s: "Are you still there?" at 19 s, the goodbye at
+  42 s. The hang-up timing was checked with a 5 s setting.
 - **Test calls in the real database.** The first scripted calls went through the stack's API and left
   test candidates in `sazon_prod`. They were erased, and the caller now defaults to a dev stack.
 
 ## Not done
 
 - **No barge-in.** A caller who talks over the agent is not heard until it finishes.
-- **No mid-call language switch** of the voice.
+- **No mid-call language switch** of the voice or the recognition: a caller who changes language is heard badly.
 - **Not heard by a person in the tests above.** The scripted caller proves the connection, the turns
   and the hang-up; whether the voice and the spoken read-back *sound* right needs a person listening.
 - **Phone calls.** The clinic repo takes real phone calls through a SIP trunk; that needs a telephone

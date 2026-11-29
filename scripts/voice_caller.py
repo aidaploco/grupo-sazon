@@ -37,7 +37,7 @@ DEFAULT_LINES = {
     "en": [
         "Yes, go ahead.",
         "Yes, I do.",
-        "I live in Madrid.",
+        "I live in {city}.",
         "Full time.",
         "Evenings.",
         "About two years.",
@@ -50,7 +50,7 @@ DEFAULT_LINES = {
     "es": [
         "Sí, adelante.",
         "Sí, tengo carnet.",
-        "Vivo en Madrid.",
+        "Vivo en {city}.",
         "Tiempo completo.",
         "Por la noche.",
         "Unos dos años.",
@@ -127,7 +127,8 @@ class AgentWatch:
 
 
 async def main(args: argparse.Namespace) -> int:
-    lines = args.lines or DEFAULT_LINES[args.language]
+    city = {"es": "Madrid", "mx": "Guadalajara"}[args.market]  # a city of the chat's own market
+    lines = args.lines or [line.format(city=city) for line in DEFAULT_LINES[args.language]]
     async with aiohttp.ClientSession() as http:
         async with http.post(
             f"{args.api}/api/conversations",
@@ -153,6 +154,18 @@ async def main(args: argparse.Namespace) -> int:
         watch, waits = AgentWatch(room), []
         try:
             await watch.next_turn()  # the opening
+            if args.silent:
+                # Say nothing: what does the agent do about a caller who has gone quiet?
+                began, last = time.monotonic(), None
+                while time.monotonic() - began < args.silent and room.isconnected():
+                    state = watch.state()
+                    if state != last:
+                        print(f"  [{time.monotonic() - began:5.1f}s] agent {state}", flush=True)
+                        last = state
+                    await asyncio.sleep(0.1)
+                print("the agent hung up" if watch.state() is None else "the agent is still there")
+                args.lines = []
+                lines = []
             for line in lines:
                 if not room.isconnected():
                     break
@@ -162,6 +175,12 @@ async def main(args: argparse.Namespace) -> int:
                 wait = await watch.next_turn()
                 if wait is not None:
                     waits.append(round(wait, 2))
+            # After the last line: does the agent hang up by itself once the conversation closed?
+            for _ in range(200):
+                if watch.state() is None or not room.isconnected():
+                    break
+                await asyncio.sleep(0.1)
+            left = watch.state() is None
         finally:
             mic.cancel()
             if room.isconnected():
@@ -170,6 +189,12 @@ async def main(args: argparse.Namespace) -> int:
         print("reply waits (s):", json.dumps(waits))
         async with http.get(f"{args.api}/api/conversations/{conversation}") as response:
             state = await response.json()
+    if state["done"]:
+        print(
+            "the agent hung up after the closing"
+            if left
+            else "the agent did NOT hang up after the closing"
+        )
     print(f"conversation {state['id']}: {state['state']}")
     for message in state["messages"]:
         print(f"  {'AGENT' if message['role'] == 'agent' else 'CALLER'}: {message['text'][:160]}")
@@ -179,6 +204,7 @@ async def main(args: argparse.Namespace) -> int:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("lines", nargs="*", help="what the caller says, in order")
+    parser.add_argument("--silent", type=float, default=0, help="say nothing for this many seconds")
     parser.add_argument("--language", choices=["en", "es"], default="en")
     parser.add_argument("--market", choices=["es", "mx"], default="es")
     parser.add_argument(

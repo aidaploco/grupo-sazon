@@ -28,9 +28,23 @@ from sazon_screening.wiring import build_agent
 
 log = logging.getLogger("sazon.voice")
 
-# nova-3 hears both languages. One voice per language, fixed for the call (docs/voice.md).
-_VOICES = {"en": "aura-2-thalia-en", "es": "aura-2-celeste-es"}
-_STT_LANGUAGE = {"en": "en-US", "es": "multi"}
+# The voice follows the market's accent: Peninsular for Spain, Mexican for Mexico (Deepgram's own
+# labels for Aura-2). All three are feminine, so the assistant sounds like one person in every
+# language. Carina is one of Deepgram's English-and-Spanish voices; Estrella is not.
+_VOICES = {
+    ("en", "es"): "aura-2-thalia-en",
+    ("en", "mx"): "aura-2-thalia-en",
+    ("es", "es"): "aura-2-carina-es",
+    ("es", "mx"): "aura-2-estrella-es",
+}
+# Pinned, not "multi": multilingual mode heard "por la noche" as Italian ("per la notte") in a
+# scripted Spanish call. The price is that a caller who switches language mid-call is heard badly.
+_STT_LANGUAGE = {
+    ("en", "es"): "en-US",
+    ("en", "mx"): "en-US",
+    ("es", "es"): "es",
+    ("es", "mx"): "es-419",
+}
 
 
 @lru_cache
@@ -79,7 +93,10 @@ async def hang_up_after_speech(session: AgentSession) -> None:
                 await asyncio.sleep(0.05)
     except TimeoutError:
         log.warning("the speech never finished playing: hanging up anyway")
-    session.shutdown()
+    log.info("hanging up")
+    # Not shutdown(): it drains first, and nothing here ever finished draining, so the caller was
+    # left in the room with the session half closed. Everything has been spoken by now anyway.
+    await session.aclose()
 
 
 class Screener(Agent):
@@ -128,8 +145,10 @@ async def entry(ctx: JobContext) -> None:
     session = AgentSession(
         vad=ctx.proc.userdata["vad"],
         llm=_NoModel(),
-        stt=deepgram.STT(model="nova-3", language=_STT_LANGUAGE[record.language], api_key=key),
-        tts=deepgram.TTS(model=_VOICES[record.language], api_key=key),
+        stt=deepgram.STT(
+            model="nova-3", language=_STT_LANGUAGE[(record.language, record.market)], api_key=key
+        ),
+        tts=deepgram.TTS(model=_VOICES[(record.language, record.market)], api_key=key),
         turn_handling={
             "endpointing": {"min_delay": 0.5, "max_delay": 1.2},
             # Nothing is said over a caller who is thinking or being answered: handle_turn has
@@ -149,6 +168,7 @@ async def entry(ctx: JobContext) -> None:
     def say_and_hang_up(text: str) -> None:
         if ending:
             return
+        log.info("saying goodbye, then hanging up")
         session.say(text, allow_interruptions=False)
         ending.append(asyncio.create_task(hang_up_after_speech(session)))
 
@@ -184,6 +204,7 @@ async def entry(ctx: JobContext) -> None:
 
     await session.start(agent=agent, room=ctx.room)
     await closed.wait()
+    ctx.shutdown(reason="the call ended")  # leave the room: the caller sees the agent go
 
 
 def main() -> None:
