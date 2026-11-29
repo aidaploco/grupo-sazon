@@ -18,22 +18,26 @@ Everything else takes the second round as before: a refused or unsure answer, a 
 
 ## What was measured
 
+Two simulated-applicant runs of the same 15 personas (the default arm `sol` against `sol_one`), plus the scenario suite and one spoken call. The first run was 45 conversations per arm; the second was meant to be 150 per arm but was stopped when the last conversations hung on a vendor call, so it has 111 and 121. Both arms are real conversations with the real models; the applicants are simulated and sometimes contradict their own profile.
+
 | | default | one round |
 |---|---|---|
-| Scripted scenarios, 15 x 5 runs (gate) | pass, 75/75 | pass, 75/75 |
-| Simulated applicants, 45 conversations each: right final state | 100% | 100% |
+| Scenario suite, 15 x 5 runs (gate) | pass, 75/75 | pass, 75/75 |
+| Right final state, run 2 | 100% (111/111) | 99.2% (120/121) |
 | Replies in the wrong language | 0 | 0 |
-| Per-message facts not stored right | 1.0% (5/520) | 2.0% (11/540) |
-| Facts wrong in the final record | 1 of 336 | 4 of 336 |
-| Model turn latency, median / p95 | 3.0 s / 4.0 s | **1.6 s** / 3.9 s |
-| Agent cost per conversation | $0.0127 | $0.0104 |
-| Spoken test call (one, 10 turns, English, Mac voice), wait as the caller felt it, median | 4.3 s | **3.5 s** |
+| Per-message facts not stored right, run 2 | 3.0% (36/1209; 2.2 to 4.1) | 2.5% (34/1339; 1.8 to 3.5) |
+| Facts wrong in the final record, run 2 | 7 of 736 | 3 of 808 |
+| Model turn latency, median / p95, run 2 | 3.0 s / 4.2 s | **1.7 s** / 4.1 s |
+| Replies replaced by a fixed line, run 2 | 6.7% (36/541) | 9.4% (57/605) |
+| Agent cost per conversation, run 2 | $0.0116 | $0.0095 |
+| Spoken test call (one call, English, Mac voice), wait as the caller felt it, median | 4.3 s | 3.5 s |
 
-Read with care: the applicants are simulated and sometimes contradict their own profile; 45 conversations per arm is small; the accuracy intervals overlap (1.0% is 0.4 to 2.2%; 2.0% is 1.1 to 3.6%); the spoken figures are one call per arm.
-
-- **The median halves, the tail does not.** p95 is unchanged because the slow turns are the ones that still need a second round, a confirmation or the safety net.
-- **Possible accuracy cost.** The three extra wrong readings in the final record were availability answers with two parts ("part-time and weekends"). With two rounds, the model sometimes worded a clarifying question there; with one it does not. It may be noise, and it is the first thing to look at with a larger sample.
-- **Spoken, the gain is smaller than the text gain** (about 0.8 s, not 1.8 s), because listening (about 0.6 s waiting to be sure the applicant finished, 0.3 s for the transcript) and speaking add a fixed share. The code-side turn is 1.7 to 2.4 s here, more than the 1.6 s in text, partly vendor variation on single calls.
+- **The median is nearly halved; the tail is not.** The slow turns are the ones that still need a second round, a confirmation or the safety net.
+- **No accuracy difference** at this sample size. The first run's higher rate for one round (2.0% against 1.0%) did not hold up in the larger one (2.5% against 3.0%).
+- **A real cost: more fixed lines.** In the second run, one round replaced the model's reply with a fixed line more often (9.4% against 6.7%). The extra cases were turns that still needed the second round, where the model, told not to write a reply, wrote nothing or a malformed one (15 in 927 turns; the default had none). Telling it to write the reply in full when a result is not a plain accept cut that to 5 in 547 turns in a third run (75 conversations, one round only). It did not remove it, and the fixed-line share in that run was still 9.7%. A fixed line is safe but flat.
+- **The safety net recovered more answers** with one round (28 against 7 in run 2), so it is doing more of the work.
+- **One conversation ended in `needs_review`** where the default qualified: a simulated applicant who changed their availability answer three times. It is the cautious outcome, not an unsafe one.
+- **Spoken, the gain is smaller than the text gain** (about 0.8 s, not 1.3 s), because listening (about 0.6 s waiting to be sure the applicant finished, 0.3 s for the transcript) and speaking add a fixed share. One call per arm only.
 
 ## Mutation check
 
@@ -41,4 +45,4 @@ Seven deliberate breaks of the new rules: three are caught by the tests; four ar
 
 ## Not decided
 
-Whether to make it the default. What is missing: a larger sample for the accuracy question, and a spoken run with more than one call per arm. The reaction wording is the model's and is blind to the question that follows; "El uno, bien." was one odd result.
+Whether to make it the default. What is missing: a cure for the extra fixed lines, and a spoken run with more than one call per arm. Meanwhile it is a good fit for the voice channel, where the pause matters most, and a poorer one for text, where the cost is flatter wording. The reaction wording is the model's and is blind to the question that follows; "El uno, bien." was one odd result.

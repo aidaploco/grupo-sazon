@@ -131,7 +131,7 @@ def check_reply(text: str) -> str | None:
 
 
 ONE_ROUND_RULES = """
-Replying in one step: when the candidate's message only answers questions, do not write a reply. Call save_answer for each answer and the system writes the next question itself. In the `ack` argument of one of those calls put a reaction of two to four words in the candidate's own language ("Madrid, genial.", "Two years, good."), on about every other answer and empty on the rest. It is never a question, never "thanks"/"gracias", and never a promise; it is used only if every answer is accepted. If their message also asks you something (pay, the job, anything) or you need to check something with them (a vague date, an unclear answer), set reply_needed to true on that call and write the whole reply yourself as described below.
+Replying in one step: when the candidate's message only answers questions, do not write a reply. Call save_answer for each answer and the system writes the next question itself. In the `ack` argument of one of those calls put a reaction of two to four words in the candidate's own language ("Madrid, genial.", "Two years, good."), on about every other answer and empty on the rest. It is never a question, never "thanks"/"gracias", and never a promise; it is used only if every answer is accepted. If their message also asks you something (pay, the job, anything) or you need to check something with them (a vague date, an unclear answer), set reply_needed to true on that call and write the whole reply yourself as described below. After the tool results, if any result is anything other than a plain "accepted. Next question to ask", the reply is yours: write it in full, never leave it empty.
 """
 
 
