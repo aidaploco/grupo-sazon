@@ -139,6 +139,32 @@ def test_a_near_miss_city_is_confirmed_before_it_is_stored(chat):
     assert chat.values()[Field.CITY] == "Madrid"
 
 
+def test_a_city_of_the_other_market_is_confirmed_with_its_country_and_noted(chat):
+    chat.say("sí")
+    chat.say("sí", [(Field.LICENCE, "sí")])
+    first = chat.say("Guadalajara", [(Field.CITY, "Guadalajara")])
+    assert first.reply == "¿Te refieres a Guadalajara, México?"
+    assert Field.CITY not in chat.record.fields
+    assert chat.say("sí").reply == ES["ask_availability"]
+    city = chat.record.fields[Field.CITY]
+    assert city.value == "Guadalajara" and "the chat was for Spain" in (city.note or "")
+
+
+def test_saying_no_to_the_other_countrys_city_goes_back_to_the_city_question(chat):
+    chat.say("sí")
+    chat.say("sí", [(Field.LICENCE, "sí")])
+    chat.say("Guadalajara", [(Field.CITY, "Guadalajara")])
+    assert chat.say("no").reply == ES["reask_city"]
+    assert Field.CITY not in chat.record.fields
+
+
+def test_naming_the_chats_own_country_for_a_city_we_serve_elsewhere_is_out_of_area(chat):
+    chat.say("sí")
+    chat.say("sí", [(Field.LICENCE, "sí")])
+    reply = chat.say("Guadalajara, España", [(Field.CITY, "Guadalajara, España")]).reply
+    assert reply == ES["confirm_out_of_area"].format(city="Guadalajara, Spain")
+
+
 def test_an_ambiguous_licence_gets_two_questions_then_goes_to_a_human(chat):
     chat.say("sí")
     for _ in range(2):

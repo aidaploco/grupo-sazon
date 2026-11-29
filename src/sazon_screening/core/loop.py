@@ -31,6 +31,7 @@ from sazon_screening.core.models import (
     FieldValue,
     HistoryItem,
     InboundResult,
+    Market,
 )
 from sazon_screening.core.outcomes import Outcome
 from sazon_screening.core.persona import FAQ, VOICE
@@ -60,7 +61,13 @@ from sazon_screening.core.turn import (
     _today,  # pyright: ignore[reportPrivateUsage]
 )
 from sazon_screening.core.typed import typed
-from sazon_screening.core.validation import licence, normalise, says_none, validate
+from sazon_screening.core.validation import (
+    city_label,
+    licence,
+    normalise,
+    says_none,
+    validate,
+)
 
 MAX_ROUNDS = 4
 PENDING_CONFIRM = "confirm"  # pending_field while the candidate confirms staged values
@@ -170,7 +177,7 @@ FAQ:
 {FAQ}"""
 
 
-def _pending_note(outcome: str | None) -> str:
+def _pending_note(outcome: str | None, market: Market | None = None) -> str:
     """When a yes or no is waiting on the candidate, say so plainly.
 
     Found by the model comparison: told only "pending question = city", every model read the
@@ -180,7 +187,9 @@ def _pending_note(outcome: str | None) -> str:
     """
     kind, _, value = (outcome or "").partition(":")
     asked = {
-        "confirm_city": f"We asked the candidate whether they mean {value}.",
+        "confirm_city": (
+            f"We asked the candidate whether they mean {city_label(value, market, 'en')}."
+        ),
         "out_of_area": (
             f"We told the candidate we do not deliver in {value} and asked whether that is "
             "where they live."
@@ -196,11 +205,13 @@ def _pending_note(outcome: str | None) -> str:
     )
 
 
-def volatile_prompt(plan: _Plan, fields: dict[Field, FieldValue], today: date) -> str:
+def volatile_prompt(
+    plan: _Plan, fields: dict[Field, FieldValue], today: date, market: Market | None = None
+) -> str:
     """What changes every turn: the date, where we are, and what is saved."""
     held = "\n".join(f"- {f.value}: {v.raw}" for f, v in fields.items()) or "(nothing yet)"
     return f"""Today is {today:%A %Y-%m-%d}.
-Where we are: pending question = {plan.pending_field or "(none)"}.{_pending_note(plan.pending_outcome)}
+Where we are: pending question = {plan.pending_field or "(none)"}.{_pending_note(plan.pending_outcome, market)}
 Answers saved so far:
 {held}"""
 
@@ -208,7 +219,7 @@ Answers saved so far:
 def system_prompt(
     record: ConversationRecord, plan: _Plan, fields: dict[Field, FieldValue], today: date
 ) -> str:
-    return f"{stable_prompt()}\n\n{volatile_prompt(plan, fields, today)}"
+    return f"{stable_prompt()}\n\n{volatile_prompt(plan, fields, today, record.market)}"
 
 
 def _field_hint(field: str | None) -> str:
@@ -306,7 +317,7 @@ def _reset_reply(plan: _Plan) -> None:
 def _staged_items(run: _Run) -> list[tuple[Field, FieldValue]]:
     items: list[tuple[Field, FieldValue]] = []
     for f, value, said in run.staged:
-        result = typed(f, value, today=run.today)
+        result = typed(f, value, today=run.today, market=run.record.market, said=said)
         shown = result.value if result.value is not None else said
         items.append((f, FieldValue(value=shown, status=FieldStatus.VALID, raw=said)))
     return items
@@ -373,7 +384,7 @@ def _describe(run: _Run, outcome: Outcome | None = None) -> str:
             "confirm, and when they answer call resolve_confirmation."
         )
     if plan.pending_outcome and plan.pending_outcome.startswith("confirm_city:"):
-        city = plan.pending_outcome.partition(":")[2]
+        city = city_label(plan.pending_outcome.partition(":")[2], run.record.market, "en")
         return (
             f"needs confirmation: it looks like they mean {city}. Ask whether they mean {city}, "
             "then call resolve_confirmation with their answer."
@@ -452,7 +463,7 @@ def _save_answer(run: _Run, args: SaveAnswerArgs) -> str:
         return "error: first call resolve_confirmation with the candidate's yes or no."
     run.saved.add(current)
     _reset_reply(plan)
-    result = typed(current, args.value, today=run.today)
+    result = typed(current, args.value, today=run.today, market=run.record.market, said=said)
     plan.pending_outcome = None
     certainty = args.certainty
     if certainty == "approximate":
@@ -594,7 +605,7 @@ def _resolve(run: _Run, args: ResolveArgs) -> str:
         items = [(r.field, r.value, r.said) for r in load_staged(value)]
         if verdict == "yes":
             for f, v, said in items:
-                if not _apply_one(plan, fields, f, said, typed(f, v, today=run.today)):
+                if not _apply_one(plan, fields, f, said, typed(f, v, today=run.today, said=said)):
                     break  # the conversation ended on one of them
         else:
             names = ", ".join(f.value for f, _, _ in items)
@@ -606,7 +617,7 @@ def _resolve(run: _Run, args: ResolveArgs) -> str:
                 "answer, call save_answer again."
             )
     else:
-        _resolve_confirmation(plan, fields, kind, value, verdict)
+        _resolve_confirmation(plan, fields, kind, value, verdict, run.record.market)
     _finalize(run)
     return _describe(run)
 
@@ -735,7 +746,7 @@ def run_loop_turn(
     options = deps.loop_options
     if options.cache_friendly:
         system = stable_prompt(options.one_round)
-        volatile = volatile_prompt(plan, fields, run.today)
+        volatile = volatile_prompt(plan, fields, run.today, record.market)
     else:
         system, volatile = system_prompt(record, plan, fields, run.today), ""
 
@@ -823,7 +834,9 @@ def run_loop_turn(
             for proposal in update.proposed:
                 if proposal.field in fields or proposal.field in run.saved:
                     continue
-                result = validate(proposal.field, proposal.raw, today=run.today)
+                result = validate(
+                    proposal.field, proposal.raw, today=run.today, market=run.record.market
+                )
                 if result.outcome in (Outcome.OK, Outcome.DATE_FAR_OUT):
                     _apply_one(plan, fields, proposal.field, proposal.raw, result)
                     rescued.append(proposal.field.value)

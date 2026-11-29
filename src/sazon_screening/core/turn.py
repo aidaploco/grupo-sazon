@@ -41,7 +41,7 @@ from sazon_screening.core.models import (
 from sazon_screening.core.outcomes import RULES, Next, Outcome, decide
 from sazon_screening.core.ports import LLM, Clock, InputGuard, LoopOptions, Store, ToolLoop
 from sazon_screening.core.states import TERMINAL, Reason, State
-from sazon_screening.core.validation import Result, validate
+from sazon_screening.core.validation import Result, city_label, city_note, validate
 
 MAX_INPUT_CHARS = (
     2000  # a longer message is not read: a person answering these questions never needs it
@@ -306,6 +306,8 @@ def _compose(plan: _Plan, lang: Lang, market: Market) -> str:
     if reply_id == "readback" and plan.readback_fields is not None:
         return readback(plan.readback_fields, lang, market)
     variables = dict(plan.reply_vars)
+    if "city" in variables and reply_id == "confirm_city":
+        variables["city"] = city_label(str(variables["city"]), market, lang)
     if reply_id == "confirm_values" and plan.confirm_items is not None:
         variables["summary"] = confirm_summary(plan.confirm_items, lang, market)
     return line(reply_id, lang, market=market, **variables)
@@ -414,7 +416,9 @@ def _decide(
     # out-of-area confirmation, and the read-back.
     pending_kind, _, pending_value = (record.pending_outcome or "").partition(":")
     if pending_kind in ("confirm_city", "out_of_area"):
-        _resolve_confirmation(plan, fields, pending_kind, pending_value, judge(deps.llm, text))
+        _resolve_confirmation(
+            plan, fields, pending_kind, pending_value, judge(deps.llm, text), record.market
+        )
         return
 
     if record.pending_field == READBACK:
@@ -427,7 +431,7 @@ def _decide(
         if update is None:
             _could_not_read(record, plan)
             return
-        if not _changes_anything(update, fields, today):
+        if not _changes_anything(update, fields, today, record.market):
             verdict = judge(deps.llm, text)
             if verdict == "yes":
                 _finish(record, plan, fields)
@@ -449,11 +453,13 @@ def _decide(
     _apply(record, update, plan, fields, today)
 
 
-def _changes_anything(update: TurnUpdate, fields: dict[Field, FieldValue], today: date) -> bool:
+def _changes_anything(
+    update: TurnUpdate, fields: dict[Field, FieldValue], today: date, market: Market
+) -> bool:
     """Does this message change what we hold? "Sí, todo bien: soy Marta, vivo en Madrid..."
     restates answers without changing them, and must still count as a confirmation."""
     for proposal in update.proposed:
-        result = validate(proposal.field, proposal.raw, today=today)
+        result = validate(proposal.field, proposal.raw, today=today, market=market)
         held = fields.get(proposal.field)
         if decide(result.outcome, 0) in (Next.DISQUALIFY, Next.HAND_OFF, Next.CONFIRM):
             return True  # a retraction, or a city we would have to confirm
@@ -470,10 +476,11 @@ def _resolve_confirmation(
     kind: str,
     value: str,
     verdict: str,
+    market: Market | None = None,
 ) -> None:
     """A yes/no we asked for: the near-miss city, or the out-of-area confirmation."""
     if kind == "confirm_city" and verdict == "yes":
-        _store(plan, fields, Field.CITY, value, value, "ok")
+        _store(plan, fields, Field.CITY, value, value, "ok", note=city_note(value, market))
         _ask_next(plan, fields)
     elif kind == "out_of_area" and verdict == "yes":
         _close_out_of_area(plan, fields, value)
@@ -502,6 +509,7 @@ def _apply(
             proposal.raw,
             today=today,
             confident=proposal.confidence != "low" and not proposal.ambiguous,
+            market=record.market,
         )
         if not _apply_one(plan, fields, current, proposal.raw, result):
             return  # the conversation ended, or a reply is waiting on a confirmation
