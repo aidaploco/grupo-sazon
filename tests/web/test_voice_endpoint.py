@@ -1,6 +1,6 @@
 """POST /api/conversations/{id}/voice: a token for a call about an existing, unfinished chat."""
 
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -69,3 +69,13 @@ def test_the_chat_says_whether_a_call_is_on_offer(store):
     off = client_for(store, livekit_url=None)
     assert on.get(f"/api/conversations/{start(on)}").json()["voice"] is True
     assert off.get(f"/api/conversations/{start(off)}").json()["voice"] is False
+
+
+def test_the_recruiter_list_says_which_conversations_were_spoken(store):
+    client = client_for(store)
+    typed, called = start(client), start(client)
+    store.record_inbound(UUID(called), "voice", "k1", "yes")  # something heard on a call
+    items = {i["id"]: i for i in client.get("/api/recruiter/conversations").json()["items"]}
+    assert items[typed]["voice"] is False and items[called]["voice"] is True
+    detail = client.get(f"/api/recruiter/conversations/{called}").json()
+    assert detail["conversation"]["voice"] is True

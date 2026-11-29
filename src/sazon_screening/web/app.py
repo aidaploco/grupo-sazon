@@ -89,7 +89,7 @@ def _message(m: MessageRecord) -> dict[str, Any]:
     }
 
 
-def _headline(record: ConversationRecord) -> dict[str, Any]:
+def _headline(record: ConversationRecord, *, voice: bool) -> dict[str, Any]:
     fields = {f.value: v for f, v in record.fields.items()}
     return {
         "id": str(record.id),
@@ -100,6 +100,7 @@ def _headline(record: ConversationRecord) -> dict[str, Any]:
         "flagged": record.flagged,
         "market": record.market,
         "channel": record.channel,
+        "voice": voice,  # anything was said on a call; otherwise it was typed
         "language": record.language,
         "name": fields["name"].raw if "name" in fields else None,
         "city": fields["city"].value if "city" in fields else None,
@@ -212,9 +213,11 @@ def create_app(deps: Deps, store: PgStore, settings: Settings | None = None) -> 
     def recruiter_list(state: str | None = None) -> dict[str, Any]:
         if state is not None and state not in _STATES:
             raise HTTPException(400, "unknown state")
+        records = store.list_conversations(state)
+        spoken = store.spoken([r.id for r in records])
         return {
             "counts": store.state_counts(),
-            "items": [_headline(r) for r in store.list_conversations(state)],
+            "items": [_headline(r, voice=r.id in spoken) for r in records],
         }
 
     @app.get("/api/recruiter/analytics")
@@ -265,7 +268,7 @@ def create_app(deps: Deps, store: PgStore, settings: Settings | None = None) -> 
         timeline.sort(key=lambda e: e["at"])
         return {
             "candidate_id": str(record.candidate_id),
-            "conversation": _headline(record),
+            "conversation": _headline(record, voice=bool(store.spoken([record.id]))),
             "summary": {
                 "state": summary.state.value,
                 "reason": summary.reason,
@@ -351,7 +354,7 @@ def create_app(deps: Deps, store: PgStore, settings: Settings | None = None) -> 
                 }
             )
         return {
-            "conversation": _headline(record),
+            "conversation": _headline(record, voice=bool(store.spoken([record.id]))),
             "pending_field": record.pending_field,
             "pending_outcome": record.pending_outcome,
             "turns": turns,

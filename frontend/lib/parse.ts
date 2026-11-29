@@ -66,6 +66,7 @@ function headline(v: unknown): Headline {
     flagged: bool(d.flagged),
     market: str(d.market),
     channel: str(d.channel),
+    voice: bool(d.voice),
     language: str(d.language),
     name: strOrNull(d.name),
     city: strOrNull(d.city),

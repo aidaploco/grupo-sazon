@@ -60,7 +60,7 @@ class Screener(Agent):
     def __init__(self, call: Call, opening: str | None) -> None:
         super().__init__(instructions="unused: every reply comes from handle_turn")
         self.call, self.opening = call, opening
-        self.ending = False  # the conversation closed: hang up once the closing is spoken
+        self._closing: asyncio.Task[None] | None = None
 
     async def on_enter(self) -> None:
         if self.opening:
@@ -69,8 +69,34 @@ class Screener(Agent):
     async def llm_node(self, chat_ctx, tools, model_settings):
         heard = await asyncio.to_thread(self.call.hear, _last_user_text(chat_ctx))
         if heard.text:
-            self.ending = heard.done
+            if heard.done:
+                self._closing = asyncio.create_task(self._hang_up_after_closing())
             yield heard.text
+
+    async def _hang_up_after_closing(self) -> None:
+        """Hang up once the closing has been spoken, all of it.
+
+        The first version hung up at the first moment the agent looked idle, which is also between
+        two sentences of the same reply: "All set," was said and the rest never was. Now it waits
+        for the closing to start, for its playout to finish, and for half a second of quiet.
+        """
+        session = self.session
+        try:
+            async with asyncio.timeout(60):
+                for _ in range(300):  # up to 15 s for the closing to start
+                    if session.agent_state == "speaking":
+                        break
+                    await asyncio.sleep(0.05)
+                quiet = 0
+                while quiet < 12:  # 0.6 s in a row of not speaking
+                    speech = session.current_speech
+                    if speech is not None and not speech.done():
+                        await speech.wait_for_playout()
+                    quiet = quiet + 1 if session.agent_state != "speaking" else 0
+                    await asyncio.sleep(0.05)
+        except TimeoutError:
+            log.warning("the closing never finished playing: hanging up anyway")
+        session.shutdown()
 
 
 server = AgentServer()
@@ -114,11 +140,6 @@ async def entry(ctx: JobContext) -> None:
     )
     agent = Screener(call, call.opening())
     closed = asyncio.Event()
-
-    @session.on("agent_state_changed")
-    def _hang_up_after_the_closing(event) -> None:
-        if agent.ending and event.new_state == "listening":
-            session.shutdown()
 
     @session.on("close")
     def _closed(_event) -> None:

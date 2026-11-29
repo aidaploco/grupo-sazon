@@ -574,6 +574,19 @@ class PgStore:
             ).fetchall()
         return [ConversationRecord.model_validate(r) for r in rows]
 
+    def spoken(self, conversation_ids: list[UUID]) -> set[UUID]:
+        """Which of these conversations had anything said on a call. A chat that went on by voice
+        for a while counts: the recruiter wants to know a person was heard, not only read."""
+        if not conversation_ids:
+            return set()
+        with self._pool.connection() as conn:
+            rows = conn.execute(
+                "SELECT DISTINCT conversation_id FROM messages "
+                "WHERE channel = 'voice' AND conversation_id = ANY(%s)",
+                (conversation_ids,),
+            ).fetchall()
+        return {r["conversation_id"] for r in rows}
+
     def analytics(
         self, start: datetime | None = None, end: datetime | None = None
     ) -> dict[str, Any]:

@@ -46,3 +46,28 @@ def test_a_closing_ends_the_call_and_carries_the_line_id(store, postgres_url):
     heard = call.hear("no")  # consent declined
     assert heard.done and heard.text and call.finished()
     assert heard.line_id is not None
+
+
+def test_the_read_back_is_spoken_as_sentences_while_the_page_keeps_the_written_one(
+    store, postgres_url
+):
+    chat, call = new_call(store, postgres_url)
+    call.hear("sí")
+    spoken = None
+    for field, said in (
+        (Field.LICENCE, "sí tengo carnet"),
+        (Field.CITY, "Madrid"),
+        (Field.AVAILABILITY, "tiempo completo"),
+        (Field.SCHEDULE, "por la mañana"),
+        (Field.EXPERIENCE_YEARS, "2 años"),
+        (Field.EXPERIENCE_PLATFORM, "Glovo"),
+        (Field.START_DATE, "el lunes"),
+        (Field.NAME, "Juan Pérez"),
+    ):
+        chat.llm.updates.append(update((field, said)))
+        spoken = call.hear(said)
+    assert spoken is not None and spoken.line_id == "readback" and not spoken.done
+    assert spoken.text and spoken.text.startswith("A ver si lo tengo todo bien.")
+    assert "Juan Pérez" in spoken.text and "Glovo" in spoken.text and ";" not in spoken.text
+    written = [m.body for m in store.all_messages(chat.id) if m.direction == "out"][-1]
+    assert "Repasemos" in written  # what the page shows is unchanged

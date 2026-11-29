@@ -11,6 +11,7 @@ from uuid import UUID
 from sazon_screening.adapters.store_pg import PgStore
 from sazon_screening.core.states import TERMINAL
 from sazon_screening.core.turn import Deps, handle_turn
+from sazon_screening.voice.spoken import spoken_readback
 
 CHANNEL = "voice"
 
@@ -52,4 +53,9 @@ class Call:
         )
         if result.reply is None:
             return Heard(None)
-        return Heard(result.reply, result.line_id, result.state in TERMINAL)
+        reply = result.reply
+        if result.line_id == "readback":
+            # The page keeps the written read-back; the caller hears it as sentences.
+            record = self.store.get_conversation(self.conversation_id)
+            reply = spoken_readback(record.fields, record.language, record.market)
+        return Heard(reply, result.line_id, result.state in TERMINAL)

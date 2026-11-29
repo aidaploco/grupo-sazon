@@ -40,6 +40,8 @@ export interface Headline {
   flagged: boolean
   market: string
   channel: string
+  /** Anything was said on a call; otherwise the conversation was typed. */
+  voice: boolean
   language: string
   name: string | null
   city: string | null

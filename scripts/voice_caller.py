@@ -4,7 +4,7 @@ It does what the page's "Start a call" button does: creates a conversation throu
 for a token, joins the room and speaks. The lines are synthesised with macOS `say`, so the caller's
 side is free; a run costs what the agent's side costs (Deepgram speech and the models).
 
-    docker compose --profile voice up -d                          # the stack, with the worker
+    scripts/voice_dev.sh start                                    # a dev API and worker (sazon_dev)
     uv run --extra voice python scripts/voice_caller.py           # the default happy path
     uv run --extra voice python scripts/voice_caller.py --language es "sí" "sí tengo carnet" ...
 
@@ -181,5 +181,5 @@ if __name__ == "__main__":
     parser.add_argument("lines", nargs="*", help="what the caller says, in order")
     parser.add_argument("--language", choices=["en", "es"], default="en")
     parser.add_argument("--market", choices=["es", "mx"], default="es")
-    parser.add_argument("--api", default="http://127.0.0.1:8000")
+    parser.add_argument("--api", default="http://127.0.0.1:8001", help="the dev API; 8000 is the stack's (sazon_prod)")
     sys.exit(asyncio.run(main(parser.parse_args())))
