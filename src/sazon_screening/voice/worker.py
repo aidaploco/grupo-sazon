@@ -13,6 +13,7 @@ import asyncio
 import json
 import logging
 import os
+from dataclasses import dataclass
 from functools import lru_cache
 from uuid import UUID
 
@@ -20,31 +21,44 @@ from livekit.agents import Agent, AgentServer, AgentSession, JobContext, JobProc
 from livekit.plugins import deepgram, silero
 
 from sazon_screening.adapters.store_pg import PgStore
+from sazon_screening.core.models import Lang, Market
 from sazon_screening.core.turn import Deps
 from sazon_screening.settings import Settings, get_settings
-from sazon_screening.voice.call import Call, SilenceWatch
-from sazon_screening.voice.spoken import CALL_LINES
+from sazon_screening.voice.call import Call, SilenceWatch, switch_request
+from sazon_screening.voice.spoken import CALL_LINES, HANDOFF
 from sazon_screening.wiring import build_agent
 
 log = logging.getLogger("sazon.voice")
 
-# The voice follows the market's accent: Peninsular for Spain, Mexican for Mexico (Deepgram's own
-# labels for Aura-2). All three are feminine, so the assistant sounds like one person in every
-# language. Carina is one of Deepgram's English-and-Spanish voices; Estrella is not.
-_VOICES = {
-    ("en", "es"): "aura-2-thalia-en",
-    ("en", "mx"): "aura-2-thalia-en",
-    ("es", "es"): "aura-2-carina-es",
-    ("es", "mx"): "aura-2-estrella-es",
-}
-# Pinned, not "multi": multilingual mode heard "por la noche" as Italian ("per la notte") in a
-# scripted Spanish call. The price is that a caller who switches language mid-call is heard badly.
-_STT_LANGUAGE = {
+# One voice per language, the same for both Spanish markets (Javier, a Mexican voice that also
+# speaks English, chosen by ear). Recognition is pinned to the language, and to the market's variety
+# for Spanish; "multi" heard "por la noche" as Italian in a scripted call.
+_TTS = {"en": "aura-2-thalia-en", "es": "aura-2-javier-es"}
+_STT = {
     ("en", "es"): "en-US",
     ("en", "mx"): "en-US",
     ("es", "es"): "es",
     ("es", "mx"): "es-419",
 }
+
+
+@dataclass
+class CallState:
+    """What the steps of one call share: which language is being spoken now."""
+
+    language: Lang
+    market: Market
+    key: str  # the speech key
+
+
+def speech_for(state: CallState, language: Lang) -> dict:
+    """The recognition and the voice for a language: they belong to the step, not to the call."""
+    return {
+        "stt": deepgram.STT(
+            model="nova-3", language=_STT[(language, state.market)], api_key=state.key
+        ),
+        "tts": deepgram.TTS(model=_TTS[language], api_key=state.key),
+    }
 
 
 @lru_cache
@@ -100,21 +114,44 @@ async def hang_up_after_speech(session: AgentSession) -> None:
 
 
 class Screener(Agent):
-    def __init__(self, call: Call, opening: str | None) -> None:
-        super().__init__(instructions="unused: every reply comes from handle_turn")
-        self.call, self.opening = call, opening
-        self._closing: asyncio.Task[None] | None = None
+    """One language's step of a call. Changing language is a handoff to another one of these:
+    the speech services differ per step, as in the clinic repo (ADR-0011)."""
+
+    def __init__(
+        self, call: Call, state: CallState, language: Lang, line: str | None = None
+    ) -> None:
+        super().__init__(
+            instructions="unused: every reply comes from handle_turn", **speech_for(state, language)
+        )
+        self.call, self.state, self.line = call, state, line
+        self.lang: Lang = language
+        self._tasks: list[asyncio.Task[None]] = []
 
     async def on_enter(self) -> None:
-        if self.opening:
-            self.session.say(self.opening, allow_interruptions=False)
+        self.state.language = self.lang
+        if self.line:
+            self.session.say(self.line, allow_interruptions=False)
 
     async def llm_node(self, chat_ctx, tools, model_settings):
-        heard = await asyncio.to_thread(self.call.hear, _last_user_text(chat_ctx))
+        text = _last_user_text(chat_ctx)
+        wanted = switch_request(text, self.lang)
+        if wanted is not None:
+            # Not part of the screening: it never reaches handle_turn, where a "sí" would be saved
+            # as an answer. The swap runs in its own task, after the current line is spoken.
+            self._tasks.append(asyncio.create_task(self._hand_over(wanted)))
+            return
+        heard = await asyncio.to_thread(self.call.hear, text)
         if heard.text:
             if heard.done:
-                self._closing = asyncio.create_task(hang_up_after_speech(self.session))
+                self._tasks.append(asyncio.create_task(hang_up_after_speech(self.session)))
             yield heard.text
+
+    async def _hand_over(self, target: Lang) -> None:
+        session = self.session
+        log.info("handing over from %s to %s", self.lang, target)
+        out = session.say(HANDOFF[self.lang]["out"], allow_interruptions=False)
+        await out.wait_for_playout()
+        session.update_agent(Screener(self.call, self.state, target, line=HANDOFF[target]["in"]))
 
 
 server = AgentServer()
@@ -140,15 +177,11 @@ async def entry(ctx: JobContext) -> None:
     if call.finished() or settings.deepgram_api_key is None:
         log.warning("not taking the call: finished conversation or no speech key")
         return
-    key = settings.deepgram_api_key.get_secret_value()
+    state = CallState(record.language, record.market, settings.deepgram_api_key.get_secret_value())
     await ctx.connect()
     session = AgentSession(
         vad=ctx.proc.userdata["vad"],
         llm=_NoModel(),
-        stt=deepgram.STT(
-            model="nova-3", language=_STT_LANGUAGE[(record.language, record.market)], api_key=key
-        ),
-        tts=deepgram.TTS(model=_VOICES[(record.language, record.market)], api_key=key),
         turn_handling={
             "endpointing": {"min_delay": 0.5, "max_delay": 1.2},
             # Nothing is said over a caller who is thinking or being answered: handle_turn has
@@ -159,9 +192,8 @@ async def entry(ctx: JobContext) -> None:
         },
         user_away_timeout=settings.voice_silence_s,
     )
-    agent = Screener(call, call.opening())
+    agent = Screener(call, state, record.language, line=call.opening())
     closed = asyncio.Event()
-    lines = CALL_LINES[record.language]
     silence = SilenceWatch()
     ending: list[asyncio.Task[None]] = []  # kept: a task nobody holds can be collected mid-way
 
@@ -176,7 +208,7 @@ async def entry(ctx: JobContext) -> None:
         # LiveKit reports "away" once, not again while they stay quiet, so the second look is ours.
         await asyncio.sleep(settings.voice_silence_s + 3)  # +3: the question itself takes a moment
         if session.user_state == "away" and silence.quiet() == "hang_up":
-            say_and_hang_up(lines["silent_goodbye"])
+            say_and_hang_up(CALL_LINES[state.language]["silent_goodbye"])
 
     rechecks: list[asyncio.Task[None]] = []
 
@@ -184,16 +216,16 @@ async def entry(ctx: JobContext) -> None:
     def _quiet_or_back(event) -> None:
         if event.new_state == "away":
             if silence.quiet() == "ask":
-                session.say(lines["still_there"], allow_interruptions=False)
+                session.say(CALL_LINES[state.language]["still_there"], allow_interruptions=False)
                 rechecks.append(asyncio.create_task(_second_chance()))
             else:
-                say_and_hang_up(lines["silent_goodbye"])
+                say_and_hang_up(CALL_LINES[state.language]["silent_goodbye"])
         elif event.new_state == "speaking":
             silence.spoke()
 
     async def _time_limit() -> None:
         await asyncio.sleep(settings.voice_max_call_s)
-        say_and_hang_up(lines["time_limit"])
+        say_and_hang_up(CALL_LINES[state.language]["time_limit"])
 
     limit = asyncio.create_task(_time_limit())
 

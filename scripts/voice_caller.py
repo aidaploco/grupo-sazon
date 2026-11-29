@@ -65,6 +65,10 @@ SAY_VOICE = {"en": "Samantha", "es": "Paulina"}
 
 
 async def synthesise(text: str, language: str) -> bytes:
+    # A line can start with "es:" or "en:" to be spoken in that language whatever the call is in,
+    # which is how a caller who changes language mid-call is played.
+    if text[:3] in ("es:", "en:"):
+        language, text = text[:2], text[3:].lstrip()
     if sys.platform != "darwin" or not shutil.which("say"):
         raise SystemExit("this caller speaks with macOS `say`; run it on a Mac")
     with tempfile.TemporaryDirectory() as folder:

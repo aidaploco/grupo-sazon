@@ -192,3 +192,17 @@ CALL_LINES: dict[Lang, dict[str, str]] = {
         "time_limit": "Hemos llegado al tiempo máximo de una llamada. Puedes seguir por escrito en esta página, justo donde lo dejamos.",
     },
 }  # fmt: skip
+
+
+# A change of language is a handoff. The current voice says "out" in its own language; the new
+# voice says "in" in the new one, which doubles as the question whether to carry on in it.
+HANDOFF: dict[Lang, dict[str, str]] = {
+    "en": {
+        "out": "Sure. Let me pass you to my English-speaking colleague.",
+        "in": "Hi, I'm Grupo Sazón's automated assistant. Shall we continue in English?",
+    },
+    "es": {
+        "out": "Claro. Te paso con mi colega que habla español.",
+        "in": "Hola, soy el asistente automático de Grupo Sazón. ¿Seguimos en español?",
+    },
+}

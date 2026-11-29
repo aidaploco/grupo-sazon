@@ -2,7 +2,7 @@
 
 from sazon_screening.core.lines import LINES
 from sazon_screening.core.models import Field
-from sazon_screening.voice.call import Call, SilenceWatch
+from sazon_screening.voice.call import Call, SilenceWatch, switch_request
 from tests.behaviour.chat import Chat
 from tests.fakes import update
 
@@ -83,3 +83,38 @@ def test_speaking_again_starts_the_silence_over():
     assert watch.quiet() == "ask"
     watch.spoke()
     assert watch.quiet() == "ask"  # not one step from a hang-up
+
+
+def test_asking_for_the_other_language_is_a_switch_request():
+    asks_spanish = [
+        "Spanish please",
+        "Can we do this in Spanish, please?",
+        "Could we continue in Spanish?",
+        "En español",
+        "Do you speak Spanish?",
+    ]
+    for text in asks_spanish:
+        assert switch_request(text, "en") == "es", text
+    for text in [
+        "English, please",
+        "Puedo hablar en inglés?",
+        "En inglés por favor",
+        "Prefiero seguir en inglés",
+    ]:
+        assert switch_request(text, "es") == "en", text
+
+
+def test_mentioning_a_language_in_an_answer_is_not_a_switch_request():
+    assert (
+        switch_request("I speak Spanish at home and I have two years of experience", "en") is None
+    )
+    assert (
+        switch_request("Trabajé con una empresa inglesa durante varios años en Madrid", "es")
+        is None
+    )
+    assert switch_request("Yes, I live in Madrid", "en") is None
+
+
+def test_asking_for_the_language_already_being_spoken_is_nothing():
+    assert switch_request("Spanish please", "es") is None
+    assert switch_request("English please", "en") is None
