@@ -20,7 +20,7 @@ what was measured, and what is not done.
    `handle_turn` once under a key taken from the database (the count of messages already stored), so a
    restarted worker cannot commit the same turn twice. The reply is spoken by Deepgram.
 6. Everything lands in the same message table, so the recruiter sees one transcript, and a **Channel**
-   column says Voice or Text (Voice if anything was said on a call). No audio is stored, only text.
+   column says Voice or Text (Voice if anything was said on a call). No audio is stored by us, only text; see "What is kept" below.
 
 LiveKit's own model slot is unused: the session gets a placeholder model and the reply is produced by
 overriding `llm_node`. Without a placeholder LiveKit never answers, which cost a failed first run.
@@ -36,59 +36,30 @@ overriding `llm_node`. Without a placeholder LiveKit never answers, which cost a
 | The conversation is created by the page, not the worker | The page knows the language and market; the worker only checks the conversation is unfinished |
 | The read-back is spoken as sentences | Read aloud, "driver's licence: yes; city: Madrid; ..." sounds like a form. `voice/spoken.py` says the same answers as a few sentences. The page keeps the written recap |
 | One voice per language, handed over when the language changes | English: Thalia. Spanish: Javier, for both markets (a Mexican voice that also speaks English, picked by ear; the Peninsular and other Mexican voices were tried and did not sound right). Recognition is pinned to `en-US`, `es` or `es-419`. A caller who changes language is handed to the other language's step, which has its own recognition and voice (below) |
-| Transcripts only | No recording. Deepgram's own retention is theirs to state; nothing is kept here |
+| Transcripts only | The transcript is the only record we keep. The worker turns LiveKit's recording off explicitly and opts out of Deepgram's model improvement (see "What is kept") |
 | LiveKit and Deepgram in an optional extra | The API, the sweeper and CI never install the heavy parts (ML voice-activity detection). `livekit-api`, which only mints tokens, is a normal dependency |
 
-## Changing language during a call (built, switched off)
+## Changing language during a call (tried, removed)
 
-**Status: off by default (`VOICE_LANGUAGE_SWITCH=false`).** It worked in scripted calls with synthetic voices,
-but in real use it made the agent slower and harder to talk to, and a caller who asks for the other
-language in the wrong language ("podemos continuar en español" to an English call) is not heard by the
-recognizer in the first place. A call keeps the language chosen on the page. What follows is what was
-built and measured, kept for whoever picks it up.
+A call keeps the language chosen on the page, with one voice for it (Thalia for English, Javier for
+Spanish) and recognition pinned to it. A hand-over to the other language's voice was built, tested with
+scripted calls and then **removed**: in real use it made the agent slower and harder to talk to, it needed
+the caller to be understood before it could notice they were not, and the detection kept changing with
+every measurement. It is in git history (the commits named "language hand-over").
 
-English-only voices read Spanish badly and Spanish voices read English badly, and recognition is pinned
-to one language, so a call cannot simply follow the words. A change is a **hand-over** to a second step
-of the call with the other language's recognition and voice, as the clinic repo does (ADR-0011). It is
-decided in code, and a call keeps its language otherwise: a stray "Hello?" in a Spanish call used to flip
-the conversation to English, which Javier then read badly.
+What was learned, for whoever returns to it:
 
-Three things start a hand-over:
-
-1. **They ask for it:** a short phrase naming the language ("Spanish please", "en inglés"). A long answer
-   that mentions a language is an answer, not a request.
-2. **They speak English in a Spanish call:** three or more English words and no Spanish ones. (Spanish
-   recognition transcribes English well enough to see this: 8 of 10 lines came back intact.)
-3. **They speak Spanish in an English call and are not heard:** two stretches of speech in a row with no
-   words back. English recognition returned nothing for half of the Spanish lines in the measurement
-   below; the call logs "speech was heard but no words came back" for each.
-
-The old voice says one line in its own language ("Sure. Let me pass you to my Spanish-speaking
-colleague."), then the new voice asks "¿Seguimos en español?". The answer is read in code and never
-reaches the screening (a "sí" there would be saved as an answer). Yes saves the new language on the
-conversation and asks the pending question again from the fixed lines, in the new language (a city
-confirmation, the read-back, or whichever question was open). No hands back and does not offer again
-unasked. A real answer instead of a yes ("tengo carnet") means they are already speaking it and is
-processed as the answer. Turn it off with `VOICE_LANGUAGE_SWITCH=false`.
-
-**Measurement** (20 spoken lines, clean synthetic voices, Deepgram's prerecorded API, about $0.02):
-
-| Spoken | Recognizer | Result |
-|---|---|---|
-| English | English | mean confidence 0.96, none empty |
-| English | Spanish | mean 0.78, 2 of 10 empty, the rest mostly understood |
-| Spanish | Spanish | mean 0.99 |
-| Spanish | English | mean 0.40, **5 of 10 empty**, the rest garbled |
-
-Confidence does not tell a wrong-language transcript from a right one ("miyamo marta hill" scored 0.94),
-so only an empty result is used as a signal. The half that comes back garbled is not caught: the agent
-answers it as nonsense and the caller repeats until a stretch comes back empty. The multilingual mode
-transcribed all 20 lines correctly on clean files and heard Italian in a live call, so it is not used.
-
-**Tried by scripted calls** (Mac voices, about $0.15): an English call that asks for Spanish; a Spanish
-call where the caller speaks English; an English call where the caller only speaks Spanish. All three
-handed over and carried on in the new language. The conversation transcript does not show the
-hand-over lines or the "sí": they are spoken but not stored as messages.
+- English-only voices read Spanish badly and Spanish voices read English badly. Switching voice during a
+  call means a new step with its own recognition and voice, which LiveKit supports (`update_agent`), as
+  the clinic repo does.
+- Measured on 20 clean synthetic lines, Spanish spoken to an English recognizer came back empty half the
+  time and garbled the rest, with confidence that does not tell right from wrong ("miyamo marta hill" at
+  0.94). English spoken to a Spanish recognizer was mostly understood (8 of 10).
+- Deepgram's multilingual mode tags the language of each transcript. Live, English lines were all tagged
+  English with the right words, and Spanish lines came back as Spanish (5 of 9), as Italian (3 of 9, for
+  short phrases such as "tiempo completo" and "me llamo") or empty. Anything tagged other than English was
+  Spanish, so it identifies the language but is not accurate enough to screen on.
+- Keyterm prompting did help what was actually going wrong in real calls: see "Recognition" below.
 
 ## Limits on a call
 
@@ -156,6 +127,26 @@ indicative, not a distribution.
 - **Test calls in the real database.** The first scripted calls went through the stack's API and left
   test candidates in `sazon_prod`. They were erased, and the caller now defaults to a dev stack.
 
+## Recognition
+
+Place and platform names are given to recognition as keyterms (`voice/terms.py`). Measured on spoken
+lines, Spanish place names said inside an English sentence by a Spanish-voice speaker (the realistic
+Mexican applicant) were heard right 3 times in 10 without keyterms and 8 in 10 with them. "Glovo" stopped
+coming back as "Globo" or "Gluvo", in English and in Spanish. Synthetic voices, small sample.
+
+## What is kept
+
+- **Our database:** the transcript only, as messages. The call's own lines ("are you still there?", the
+  goodbye) are in it too.
+- **LiveKit Cloud:** until this was fixed, nothing set `record`, so the session followed the project's
+  setting, and the job requests said `enable_recording: true`: LiveKit was recording audio, transcripts,
+  traces and logs for every call. The worker now passes `record=False`. Checked in the code, not on the
+  LiveKit side: look at the project's settings if this matters.
+- **Deepgram:** the worker opts out of Deepgram's model improvement program (`mip_opt_out`). Deepgram's
+  own retention of what it processed is theirs to state.
+- **Logs:** the worker logs when speech was heard and whether words came back, with lengths and never
+  the words.
+
 ## The machine matters
 
 On the machine this was built on, a voice call is easily starved of CPU: Docker's VM, other containers
@@ -167,8 +158,7 @@ for 28 s. If calls feel deaf or slow, check the load before the code.
 ## Not done
 
 - **No barge-in.** A caller who talks over the agent is not heard until it finishes.
-- **A Spanish speaker in an English call whose words come back garbled, not empty,** is not offered Spanish.
-- **The hand-over lines are not in the transcript.**
+- **A call cannot change language.** A caller who starts in English and speaks Spanish is not understood well; they need a new call in Spanish from the page.
 - **Not heard by a person in the tests above.** The scripted caller proves the connection, the turns
   and the hang-up; whether the voice and the spoken read-back *sound* right needs a person listening.
 - **Phone calls.** The clinic repo takes real phone calls through a SIP trunk; that needs a telephone

@@ -20,6 +20,7 @@ import sys
 import tempfile
 import time
 import wave
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import aiohttp
@@ -98,6 +99,7 @@ class AgentWatch:
 
     def __init__(self, room: rtc.Room) -> None:
         self.room = room
+        self.last_spoke_for = 0.0  # seconds the agent spoke in the last turn
 
     def state(self) -> str | None:
         for participant in self.room.remote_participants.values():
@@ -105,42 +107,82 @@ class AgentWatch:
                 return participant.attributes.get("lk.agent.state")
         return None
 
+    async def until_speaking(self, timeout: float = 40.0) -> None:
+        """Wait for the agent to begin a new stretch of speech."""
+        began = time.monotonic()
+        while self.state() == "speaking" and time.monotonic() - began < timeout:
+            await asyncio.sleep(0.05)  # still on the last one
+        while self.state() != "speaking" and time.monotonic() - began < timeout:
+            await asyncio.sleep(0.05)
+
     async def next_turn(self, timeout: float = 40.0) -> float | None:
         """Wait for the agent to speak and go quiet. Seconds until it began, None if it left."""
         began = time.monotonic()
-        started_after = quiet_since = None
+        started_after = quiet_since = speaking_since = None
+        spoke = 0.0
         last = None
         while time.monotonic() - began < timeout:
             if not self.room.isconnected():
+                self.last_spoke_for = spoke
                 return started_after
             state = self.state()
             if TRACE and state != last:
                 print(f"  [{time.monotonic() - began:5.1f}s] agent {state}", flush=True)
                 last = state
             if state is None and started_after is not None:
+                self.last_spoke_for = spoke
                 return started_after  # the agent hung up after its closing
             if state == "speaking":
                 started_after = started_after or time.monotonic() - began
+                speaking_since = speaking_since or time.monotonic()
                 quiet_since = None
-            elif started_after is not None and state == "listening":
-                quiet_since = quiet_since or time.monotonic()
-                if time.monotonic() - quiet_since > 1.0:
-                    return started_after
+            else:
+                if speaking_since is not None:
+                    spoke += time.monotonic() - speaking_since
+                    speaking_since = None
+                if started_after is not None and state == "listening":
+                    quiet_since = quiet_since or time.monotonic()
+                    if time.monotonic() - quiet_since > 1.0:
+                        self.last_spoke_for = spoke
+                        return started_after
             await asyncio.sleep(0.05)
         raise TimeoutError(f"the agent did not finish a turn within {timeout:.0f}s")
 
 
-async def main(args: argparse.Namespace) -> int:
-    city = {"es": "Madrid", "mx": "Guadalajara"}[args.market]  # a city of the chat's own market
-    lines = args.lines or [line.format(city=city) for line in DEFAULT_LINES[args.language]]
+@dataclass
+class Report:
+    """What one scripted call came to, for a person to read or a suite to check."""
+
+    conversation: str = ""
+    state: str = ""
+    done: bool = False
+    messages: list[dict] = field(default_factory=list)
+    waits: list[float] = field(default_factory=list)
+    agent_left: bool = False  # the assistant left the room by itself
+    room_closed: bool = False  # the room was closed under the caller, as the page needs
+    last_spoke_for: float = 0.0  # seconds of the agent's last stretch of speech (the closing)
+    error: str = ""
+
+
+async def run_call(
+    api: str,
+    language: str,
+    market: str,
+    lines: list[str],
+    *,
+    silent: float = 0,
+    early: float | None = None,
+) -> Report:
+    """Make one call. `early`: start each answer this many seconds after the assistant begins its
+    reply, so the caller talks over the end of its sentence, as an impatient person does."""
+    report = Report()
     async with aiohttp.ClientSession() as http:
         async with http.post(
-            f"{args.api}/api/conversations",
-            json={"market": args.market, "language": args.language},
+            f"{api}/api/conversations", json={"market": market, "language": language}
         ) as response:
             response.raise_for_status()
-            conversation = (await response.json())["id"]
-        async with http.post(f"{args.api}/api/conversations/{conversation}/voice") as response:
+            report.conversation = (await response.json())["id"]
+        async with http.post(f"{api}/api/conversations/{report.conversation}/voice") as response:
             if response.status == 503:
                 raise SystemExit("voice is not set up on the server (LiveKit keys in .env?)")
             response.raise_for_status()
@@ -155,60 +197,95 @@ async def main(args: argparse.Namespace) -> int:
         )
         speech: asyncio.Queue[bytes] = asyncio.Queue()
         mic = asyncio.create_task(microphone(source, speech))
-        watch, waits = AgentWatch(room), []
+        watch = AgentWatch(room)
         try:
             await watch.next_turn()  # the opening
-            if args.silent:
+            if silent:
                 # Say nothing: what does the agent do about a caller who has gone quiet?
                 began, last = time.monotonic(), None
-                while time.monotonic() - began < args.silent and room.isconnected():
+                while time.monotonic() - began < silent and room.isconnected():
                     state = watch.state()
                     if state != last:
                         print(f"  [{time.monotonic() - began:5.1f}s] agent {state}", flush=True)
                         last = state
                     await asyncio.sleep(0.1)
-                print("the agent hung up" if watch.state() is None else "the agent is still there")
-                args.lines = []
                 lines = []
             for line in lines:
                 if not room.isconnected():
                     break
-                audio = await synthesise(line, args.language)
+                if early is not None:
+                    await watch.until_speaking()
+                    await asyncio.sleep(early)
+                audio = await synthesise(line, language)
                 speech.put_nowait(audio)
                 await asyncio.sleep(len(audio) / (2 * SAMPLE_RATE))  # while it is spoken
+                if early is not None:
+                    continue  # the next reply is waited for at the top of the loop
                 wait = await watch.next_turn()
                 if wait is not None:
-                    waits.append(round(wait, 2))
-            # After the last line: does the agent hang up by itself once the conversation closed?
-            for _ in range(200):
+                    report.waits.append(round(wait, 2))
+            if early is not None:
+                await watch.next_turn()
+            # After the last line: does the assistant leave, and does the room close, by itself?
+            for _ in range(300):
                 if watch.state() is None or not room.isconnected():
                     break
                 await asyncio.sleep(0.1)
-            left = watch.state() is None
+            report.agent_left = watch.state() is None
+            for _ in range(50):
+                if not room.isconnected():
+                    break
+                await asyncio.sleep(0.1)
+            report.room_closed = not room.isconnected()
+            report.last_spoke_for = round(watch.last_spoke_for, 1)
+        except TimeoutError as exc:
+            report.error = str(exc)
         finally:
             mic.cancel()
             if room.isconnected():
                 await room.disconnect()
+        async with http.get(f"{api}/api/conversations/{report.conversation}") as response:
+            chat = await response.json()
+    report.state, report.done, report.messages = chat["state"], chat["done"], chat["messages"]
+    return report
 
-        print("reply waits (s):", json.dumps(waits))
-        async with http.get(f"{args.api}/api/conversations/{conversation}") as response:
-            state = await response.json()
-    if state["done"]:
+
+async def main(args: argparse.Namespace) -> int:
+    city = {"es": "Madrid", "mx": "Guadalajara"}[args.market]  # a city of the chat's own market
+    lines = args.lines or [line.format(city=city) for line in DEFAULT_LINES[args.language]]
+    report = await run_call(
+        args.api, args.language, args.market, lines, silent=args.silent, early=args.early
+    )
+    print("reply waits (s):", json.dumps(report.waits))
+    if report.done:
         print(
-            "the agent hung up after the closing"
-            if left
-            else "the agent did NOT hang up after the closing"
+            "the assistant left by itself after the closing"
+            if report.agent_left
+            else "the assistant did NOT leave after the closing"
         )
-    print(f"conversation {state['id']}: {state['state']}")
-    for message in state["messages"]:
+        print(
+            f"the room was closed under the caller ({report.last_spoke_for}s of closing speech)"
+            if report.room_closed
+            else "the room was NOT closed"
+        )
+    if report.error:
+        print("error:", report.error)
+    print(f"conversation {report.conversation}: {report.state}")
+    for message in report.messages:
         print(f"  {'AGENT' if message['role'] == 'agent' else 'CALLER'}: {message['text'][:160]}")
-    return 0 if state["done"] else 1
+    return 0 if report.done and not report.error else 1
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("lines", nargs="*", help="what the caller says, in order")
     parser.add_argument("--silent", type=float, default=0, help="say nothing for this many seconds")
+    parser.add_argument(
+        "--early",
+        type=float,
+        default=None,
+        help="answer this many seconds after the assistant starts to reply (talking over it)",
+    )
     parser.add_argument("--language", choices=["en", "es"], default="en")
     parser.add_argument("--market", choices=["es", "mx"], default="es")
     parser.add_argument(

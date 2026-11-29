@@ -128,21 +128,3 @@ def test_the_call_lines_exist_in_both_languages_and_say_where_to_carry_on():
         "writing" in CALL_LINES["en"]["time_limit"]
         and "por escrito" in CALL_LINES["es"]["time_limit"]
     )
-
-
-def test_every_hand_over_line_names_the_right_language():
-    """The wrong sentence ("my English-speaking colleague" said by the English voice, to a caller
-    being sent to Spanish) was in the table for weeks, because nothing checked what was said."""
-    from sazon_screening.voice.spoken import HANDOFF
-
-    en, es = HANDOFF["en"], HANDOFF["es"]
-    # said by the voice handing over: it names the OTHER language, in its own words
-    assert "Spanish" in en["out"] and "English" not in en["out"]
-    assert "Spanish" in en["trouble"] and "English" not in en["trouble"]
-    assert "inglés" in es["out"] and "español" not in es["out"]
-    assert "inglés" in es["trouble"] and "español" not in es["trouble"]
-    # said by the new voice when the caller refuses: it names the language going back
-    assert "Spanish" in en["decline"] and "inglés" in es["decline"]
-    # said by the new voice as its first words: its own language
-    assert "English" in en["in"] and "español" in es["in"]
-    assert len(en["in"].split()) <= 8 and len(es["in"].split()) <= 8  # the old voice explained

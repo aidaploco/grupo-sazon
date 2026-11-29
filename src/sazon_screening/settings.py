@@ -49,15 +49,6 @@ class Settings(BaseSettings):
     voice_max_call_s: int = 600  # one call lasts at most this long; the chat carries on in writing
     voice_silence_s: float = 20  # this much quiet gets "are you still there?", twice gets a goodbye
     voice_daily_cap: int = 50  # calls started per day across the site
-    # A caller who asks for the other language, or plainly speaks it, is handed to that language's
-    # voice (docs/voice.md). Off: in real calls it made the agent slower and harder to talk to, and
-    # it does not hear a switch asked for in the wrong language. A call keeps the language chosen
-    # on the page.
-    voice_language_switch: bool = False
-    # Diagnostics for trying recognition modes. Never on in a real deployment: the first sets the
-    # recognition language of every step (for example "multi"), the second logs what was heard.
-    voice_stt_language: str | None = None
-    voice_log_transcripts: bool = False
     loop_deadline_s: float = 8.0  # longest a candidate waits before the fixed line goes out
     # One model round for a plain answer: the model saves it and adds a short reaction, and the
     # code attaches the next question. Off until measured against the full suite.

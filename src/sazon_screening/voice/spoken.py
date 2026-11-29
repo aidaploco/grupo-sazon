@@ -192,26 +192,3 @@ CALL_LINES: dict[Lang, dict[str, str]] = {
         "time_limit": "Hemos llegado al tiempo máximo de una llamada. Puedes seguir por escrito en esta página, justo donde lo dejamos.",
     },
 }  # fmt: skip
-
-
-# A change of language is a handoff. Each line is said in the language of its key:
-#   out, trouble  said by the voice that is handing over; they name the OTHER language
-#   decline       said by the new voice when the caller refuses; it names the language going back
-#   in, back      said by the new voice, in its own language, as the first words after the swap
-# The new voice only asks, in a few words: the old voice has already explained.
-HANDOFF: dict[Lang, dict[str, str]] = {
-    "en": {
-        "out": "Sure. Let me pass you to my Spanish-speaking colleague.",
-        "trouble": "I'm sorry, I'm having trouble understanding you. Let me pass you to my Spanish-speaking colleague.",
-        "in": "Hi, shall we continue in English?",
-        "decline": "No problem, let's carry on in Spanish.",
-        "back": "Sorry for the mix-up.",
-    },
-    "es": {
-        "out": "Claro. Te paso con mi colega que habla inglés.",
-        "trouble": "Perdona, no te estoy entendiendo bien. Te paso con mi colega que habla inglés.",
-        "in": "Hola, ¿seguimos en español?",
-        "decline": "Sin problema, seguimos en inglés.",
-        "back": "Perdona la confusión.",
-    },
-}

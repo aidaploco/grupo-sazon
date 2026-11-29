@@ -103,3 +103,21 @@ def test_a_server_without_voice_does_not_even_ask_livekit(store):
     client = client_for(store, call_open=lambda *a: asked.append(a) or False, livekit_url=None)
     cid = start(client)
     assert client.post(f"/api/conversations/{cid}/voice").status_code == 503 and asked == []
+
+
+def test_the_recruiter_pages_cope_with_lines_the_voice_said_on_its_own(store):
+    client = client_for(store)
+    cid = start(client)
+    store.record_spoken(UUID(cid), "Are you still there?", "still_there", "en")
+    store.record_spoken(
+        UUID(cid), "I can't hear you, so I'll end the call here.", "silent_goodbye", "en"
+    )
+    detail = client.get(f"/api/recruiter/conversations/{cid}")
+    assert detail.status_code == 200
+    bodies = [m["text"] for m in detail.json()["messages"]]
+    assert (
+        "Are you still there?" in bodies
+        and "I can't hear you, so I'll end the call here." in bodies
+    )
+    assert client.get(f"/api/recruiter/conversations/{cid}/trace").status_code == 200
+    assert client.get(f"/api/conversations/{cid}").status_code == 200

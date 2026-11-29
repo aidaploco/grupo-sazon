@@ -2,14 +2,7 @@
 
 from sazon_screening.core.lines import LINES
 from sazon_screening.core.models import Field
-from sazon_screening.voice.call import (
-    Call,
-    MissWatch,
-    SilenceWatch,
-    answer_to_switch,
-    english_evidence,
-    switch_request,
-)
+from sazon_screening.voice.call import Call, SilenceWatch, text_since_last_reply
 from tests.behaviour.chat import Chat
 from tests.fakes import update
 
@@ -92,41 +85,6 @@ def test_speaking_again_starts_the_silence_over():
     assert watch.quiet() == "ask"  # not one step from a hang-up
 
 
-def test_asking_for_the_other_language_is_a_switch_request():
-    asks_spanish = [
-        "Spanish please",
-        "Can we do this in Spanish, please?",
-        "Could we continue in Spanish?",
-        "En español",
-        "Do you speak Spanish?",
-    ]
-    for text in asks_spanish:
-        assert switch_request(text, "en") == "es", text
-    for text in [
-        "English, please",
-        "Puedo hablar en inglés?",
-        "En inglés por favor",
-        "Prefiero seguir en inglés",
-    ]:
-        assert switch_request(text, "es") == "en", text
-
-
-def test_mentioning_a_language_in_an_answer_is_not_a_switch_request():
-    assert (
-        switch_request("I speak Spanish at home and I have two years of experience", "en") is None
-    )
-    assert (
-        switch_request("Trabajé con una empresa inglesa durante varios años en Madrid", "es")
-        is None
-    )
-    assert switch_request("Yes, I live in Madrid", "en") is None
-
-
-def test_asking_for_the_language_already_being_spoken_is_nothing():
-    assert switch_request("Spanish please", "es") is None
-    assert switch_request("English please", "en") is None
-
-
 def test_a_stray_english_word_does_not_turn_a_spanish_call_into_english(store, postgres_url):
     from dataclasses import replace
 
@@ -149,76 +107,67 @@ def test_without_the_pin_the_same_word_does_flip_the_language(store, postgres_ur
     )  # the text chat keeps following the words
 
 
-def test_two_misses_in_a_row_are_worth_an_offer_and_a_heard_word_starts_over():
-    watch = MissWatch()
-    assert [watch.missed(), watch.missed()] == [False, True]
-    watch.heard()
-    assert watch.missed() is False
-
-
-def test_the_answer_to_shall_we_continue_in_spanish():
-    for yes in ["sí", "Sí, claro", "vale", "yes", "yeah sure", "sí, en español", "español"]:
-        assert answer_to_switch(yes, "es") == "yes", yes
-    for no in ["no", "no, gracias", "English please", "inglés", "mejor en inglés"]:
-        assert answer_to_switch(no, "es") == "no", no
-    # a real answer to the screening question means they are already speaking it
-    for other in [
-        "tengo carnet de conducir",
-        "vivo en Madrid",
-        "tiempo completo",
-        "no tengo carnet",
-    ]:
-        assert answer_to_switch(other, "es") == "other", other
-    assert answer_to_switch("", "es") == "other"
-
-
-def test_the_answer_to_shall_we_continue_in_english():
-    assert answer_to_switch("yes please", "en") == "yes"
-    assert answer_to_switch("no, Spanish", "en") == "no"
-    assert answer_to_switch("sí", "en") == "yes"  # agreeing, whatever the language
-    assert answer_to_switch("I live in Madrid", "en") == "other"
-
-
-def test_only_clear_english_counts_as_english_in_a_spanish_call():
-    assert english_evidence("Yes, I have a driver's licence and I live in Madrid")
-    assert not english_evidence("Hello?")  # one word is nothing
-    assert not english_evidence("full time")  # what a Spanish speaker says anyway
-    assert not english_evidence("Tengo licence y vivo en Madrid")  # Spanish words in it
-
-
-def test_the_pending_question_is_asked_again_in_the_new_language(store, postgres_url):
-    chat, call = new_call(store, postgres_url)
-    call.hear("sí")  # consent: the licence question is now waiting
-    assert call.pending_question("es") == ES["ask_licence"]
-    assert call.pending_question("en") == LINES["en"]["ask_licence"]
-    call.set_language("en")
-    assert chat.record.language == "en"
-    assert call.pending_question("en") == LINES["en"]["ask_licence"]
-
-
-def test_a_pending_city_confirmation_is_asked_again_with_its_country(store, postgres_url):
-    chat, call = new_call(store, postgres_url)
-    call.hear("sí")
-    chat.llm.updates.append(update((Field.LICENCE, "sí tengo carnet")))
-    call.hear("sí tengo carnet")
-    chat.llm.updates.append(update((Field.CITY, "Guadalajara")))
-    call.hear("Guadalajara")  # a city of the other market: asked to confirm
-    assert call.pending_question("en") == "Do you mean Guadalajara, Mexico?"
-    assert call.pending_question("es") == "¿Te refieres a Guadalajara, México?"
-
-
-def test_the_opening_is_not_stored_a_second_time_by_the_voice(store, postgres_url):
-    chat, call = new_call(store, postgres_url)
-    before = len(store.all_messages(chat.id))
-    call.record_spoken(chat.opening or "", "opening", "es")  # the page already stored it
-    assert len(store.all_messages(chat.id)) == before
-    call.record_spoken("¿Sigues ahí?", "still_there", "es")  # other lines are kept
-    assert len(store.all_messages(chat.id)) == before + 1
-
-
 def test_recognition_is_told_the_words_that_matter():
     from sazon_screening.voice.terms import KEYTERMS
 
     for word in ("Guadalajara", "Monterrey", "Madrid", "CDMX", "Glovo", "Uber Eats", "Rappi"):
         assert word in KEYTERMS
     assert len(KEYTERMS) <= 100  # Deepgram's limit
+
+
+def test_a_call_picked_up_again_opens_with_the_last_question_not_with_a_call_line(
+    store, postgres_url
+):
+    chat, call = new_call(store, postgres_url)
+    call.hear("sí")  # the licence question is now the last thing the application said
+    call.record_spoken("¿Sigues ahí?", "still_there", "es")
+    call.record_spoken("No te oigo, así que termino la llamada aquí.", "silent_goodbye", "es")
+    assert call.opening() == ES["ask_licence"]
+
+
+def test_a_call_picked_up_at_the_read_back_hears_it_as_sentences(store, postgres_url):
+    chat, call = new_call(store, postgres_url)
+    call.hear("sí")
+    for field, said in (
+        (Field.LICENCE, "sí tengo carnet"),
+        (Field.CITY, "Madrid"),
+        (Field.AVAILABILITY, "tiempo completo"),
+        (Field.SCHEDULE, "por la mañana"),
+        (Field.EXPERIENCE_YEARS, "2 años"),
+        (Field.EXPERIENCE_PLATFORM, "Glovo"),
+        (Field.START_DATE, "el lunes"),
+        (Field.NAME, "Juan Pérez"),
+    ):
+        chat.llm.updates.append(update((field, said)))
+        call.hear(said)
+    opening = call.opening()
+    assert opening and opening.startswith("A ver si lo tengo todo bien.") and ";" not in opening
+
+
+class _Item:
+    def __init__(self, role, text):
+        self.role, self.text_content = role, text
+
+
+def test_what_was_said_over_the_end_of_the_assistants_sentence_is_picked_up_with_the_next_turn():
+    # LiveKit skips the reply to an answer that completes while the assistant is still talking,
+    # but keeps the words; without this the first answer was lost and only the second was heard.
+    items = [
+        _Item("assistant", "¿En qué ciudad vives?"),
+        _Item("user", "En Valencia."),
+        _Item("user", "Tiempo completo."),
+    ]
+    assert text_since_last_reply(items) == "En Valencia. Tiempo completo."
+
+
+def test_only_what_came_after_the_last_reply_counts():
+    items = [
+        _Item("user", "Sí."),
+        _Item("assistant", "¿En qué ciudad vives?"),
+        _Item("user", "En Valencia."),
+        _Item("assistant", "¿Qué disponibilidad tienes?"),
+        _Item("user", ""),
+        _Item("user", "No sé."),
+    ]
+    assert text_since_last_reply(items) == "No sé."
+    assert text_since_last_reply([]) == ""
