@@ -37,9 +37,6 @@ _ES: dict[str, str] = {
     "ask_experience_platform": "¿En qué plataforma repartías? Por ejemplo Glovo o Uber Eats.",
     "ask_start_date": "¿Cuándo podrías empezar?",
     "ask_name": "Por último, ¿cuál es tu nombre completo?",
-    "ask_name_out_of_area": (
-        "Antes de despedirnos, ¿me dices tu nombre para guardar tus datos por si abrimos en tu zona?"
-    ),
     # Re-asks: rephrased, with an example (Phase 1 §3).
     "reask_licence": "No te entendí bien. ¿Tienes carnet de conducir? Responde sí o no.",
     "reask_licence_vehicle": "Para aclararlo: ¿tienes carnet de conducir vigente, ya sea de moto o de coche?",
@@ -63,11 +60,8 @@ _ES: dict[str, str] = {
         "pero puedes volver a postularte cuando lo tengas."
     ),
     "close_out_of_area": (
-        "Gracias, {name}. Por ahora no tenemos vacantes en tu zona. "
-        "Guardamos tus datos por si eso cambia."
-    ),
-    "close_out_of_area_no_name": (
-        "Gracias. Por ahora no tenemos vacantes en tu zona. Guardamos lo que nos dijiste por si eso cambia."
+        "Gracias por tu interés. Por ahora no tenemos vacantes en tu zona, así que no podemos "
+        "continuar. Si eso cambia, puedes volver a postularte."
     ),
     "close_needs_review": "Gracias. Una persona del equipo revisará tu caso y te contactará.",
     "already_closed": "Tu solicitud ya está con el equipo. Si necesitan algo más, un reclutador te escribirá.",
@@ -97,10 +91,6 @@ _EN: dict[str, str] = {
     "ask_experience_platform": "Which platform did you deliver for? For example Glovo or Uber Eats.",
     "ask_start_date": "When could you start?",
     "ask_name": "Last one: what's your full name?",
-    "ask_name_out_of_area": (
-        "Before we say goodbye, could you tell me your name so we can keep your details "
-        "in case we open in your area?"
-    ),
     # Re-asks: rephrased, with an example (Phase 1 §3).
     "reask_licence": "I didn't quite get that. Do you have a driver's licence? Please answer yes or no.",
     "reask_licence_vehicle": "To clarify: do you have a valid driver's licence, either for a motorbike or a car?",
@@ -124,11 +114,8 @@ _EN: dict[str, str] = {
         "but you're welcome to apply again once you have one."
     ),
     "close_out_of_area": (
-        "Thanks, {name}. We have no openings in your area for now. "
-        "We'll keep your details in case that changes."
-    ),
-    "close_out_of_area_no_name": (
-        "Thanks. We have no openings in your area for now. We'll keep what you told us in case that changes."
+        "Thanks for your interest. We have no openings in your area for now, so we can't "
+        "continue. If that changes, you're welcome to apply again."
     ),
     "close_needs_review": "Thanks. Someone on the team will review your case and contact you.",
     "already_closed": "Your application is already with the team. If they need anything else, a recruiter will message you.",

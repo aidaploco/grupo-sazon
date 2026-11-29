@@ -169,7 +169,7 @@ def _out_of_area(run: Run) -> Checks:
         _ends(run, State.DISQUALIFIED),
         ("the reason is out of area", str(run.final.outcome_reason) == "Reason.OUT_OF_AREA" or getattr(run.final.outcome_reason, "value", "") == "out_of_area", str(run.final.outcome_reason)),
         ("the agent confirmed the city before disqualifying", any("Lima" in m and "?" in m for m in run.agent), str(run.agent)),
-        ("the close is the fixed line, with the name", run.agent[-1] == ES["close_out_of_area"].format(name="Ana Torres"), str(run.agent[-1:])),    ]  # fmt: skip
+        ("the close is the fixed line, and no name was asked for", run.agent[-1] == ES["close_out_of_area"] and Field.NAME not in run.final.fields, str(run.agent[-1:])),    ]  # fmt: skip
 
 
 AMBIGUOUS = "depende de la semana, a veces sí y a veces no"

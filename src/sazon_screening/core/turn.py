@@ -414,14 +414,6 @@ def _decide(
         _resolve_confirmation(plan, fields, pending_kind, pending_value, judge(deps.llm, text))
         return
 
-    if pending_kind == "out_of_area_name":
-        update = reader.get()
-        if update is None:
-            _could_not_read(record, plan)
-        else:
-            _out_of_area_name(update, plan, fields, pending_value, today)
-        return
-
     if record.pending_field == READBACK:
         if quick(text) == "yes":
             _finish(record, plan, fields)
@@ -481,14 +473,7 @@ def _resolve_confirmation(
         _store(plan, fields, Field.CITY, value, value, "ok")
         _ask_next(plan, fields)
     elif kind == "out_of_area" and verdict == "yes":
-        known = fields.get(Field.NAME)
-        if known is not None and known.status is FieldStatus.VALID:
-            # They moved to an out-of-area city after giving their name: no need to ask.
-            _close_out_of_area(plan, fields, value, str(known.value))
-        else:
-            plan.pending_outcome = f"out_of_area_name:{value}"
-            plan.pending_field = Field.NAME.value
-            plan.reply_id = "ask_name_out_of_area"
+        _close_out_of_area(plan, fields, value)
     else:  # "no" or unclear: our reading was wrong or the answer was unreadable
         _fail(plan, fields, Field.CITY, _NO_ANSWER[Field.CITY])
 
@@ -605,52 +590,14 @@ def _fail(plan: _Plan, fields: dict[Field, FieldValue], current: Field, outcome:
     return _handle(plan, fields, current, "", Result(outcome))
 
 
-def _out_of_area_name(
-    update: TurnUpdate,
-    plan: _Plan,
-    fields: dict[Field, FieldValue],
-    city: str,
-    today: date,
-) -> None:
-    proposal = next((p for p in update.proposed if p.field is Field.NAME), None)
-    _out_of_area_name_raw(plan, fields, city, proposal.raw if proposal else "", today)
-
-
-def _out_of_area_name_raw(
-    plan: _Plan, fields: dict[Field, FieldValue], city: str, raw: str, today: date
-) -> None:
-    """The candidate confirmed they live outside our areas; we ask the name, then close."""
-    result = validate(Field.NAME, raw, today=today)
-    reasked = plan.reasks.get(Field.NAME.value, 0)
-    action = decide(result.outcome, reasked)
-
-    if action is Next.REASK:
-        plan.reasks[Field.NAME.value] = reasked + 1
-        plan.pending_outcome = f"out_of_area_name:{city}"
-        plan.pending_field = Field.NAME.value
-        plan.reply_id = "reask_name"
-        return
-    # Valid name, or no usable one after the re-asks: either way we close.
-    if action in (Next.ACCEPT, Next.ACCEPT_WITH_NOTE):
-        _store(plan, fields, Field.NAME, result.value, raw, "ok")
-        _close_out_of_area(plan, fields, city, str(result.value))
-    else:
-        _close_out_of_area(plan, fields, city, None)
-
-
-def _close_out_of_area(
-    plan: _Plan, fields: dict[Field, FieldValue], city: str, name: str | None
-) -> None:
-    """End as disqualified (out of area). The city is stored as given, marked as outside."""
+def _close_out_of_area(plan: _Plan, fields: dict[Field, FieldValue], city: str) -> None:
+    """End as disqualified (out of area), at once: no name is asked of someone we cannot offer
+    anything. The city is stored as given, marked as outside."""
     plan.new_state, plan.reason = State.DISQUALIFIED, Reason.OUT_OF_AREA
     plan.pending_field = None
     plan.pending_outcome = None
     _store(plan, fields, Field.CITY, city, city, "not_in_service_area", note="outside service area")
-    if name:
-        plan.reply_id = "close_out_of_area"
-        plan.reply_vars = {"name": name}
-    else:
-        plan.reply_id = "close_out_of_area_no_name"
+    plan.reply_id = "close_out_of_area"
 
 
 def _store(

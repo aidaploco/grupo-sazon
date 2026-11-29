@@ -296,14 +296,14 @@ def test_a_value_in_the_wrong_shape_is_rejected_and_nothing_is_saved(chat):
     assert Field.AVAILABILITY not in chat.record.fields
 
 
-def test_out_of_area_uses_the_fixed_confirmation_then_asks_the_name_and_closes(chat):
+def test_out_of_area_uses_the_fixed_confirmation_then_closes_without_asking_the_name(chat):
     chat.say("sí", [save(Field.LICENCE, "sí")], reply("¿Dónde vives?", "city"))
     first = chat.say("Lima", [save(Field.CITY, "Lima")], reply("Ah, Lima, qué lejos.", "city"))
     assert first.reply == "Ahora mismo no tenemos reparto en Lima. ¿Es ahí donde vives?"
-    chat.say("sí", [("resolve_confirmation", {"answer": "yes"})], reply("Vale.", "name"))
-    last = chat.say("Ana López", [save(Field.NAME, "Ana López")], reply("Gracias.", None))
-    assert last.state is State.DISQUALIFIED and last.reply and "Ana López" in last.reply
+    last = chat.say("sí", [("resolve_confirmation", {"answer": "yes"})], reply("Vale.", "name"))
+    assert last.state is State.DISQUALIFIED and last.reply == ES["close_out_of_area"]
     assert chat.record.outcome_reason.value == "out_of_area"
+    assert Field.NAME not in chat.record.fields
 
 
 def test_a_saved_answer_cannot_skip_a_pending_confirmation(chat):
@@ -375,18 +375,11 @@ def test_after_a_resolved_confirmation_a_stray_city_save_cannot_restart_it(chat)
                 {"field": "city", "said": "Lima", "value": "Lima", "certainty": "clear"},
             ),  # refused: resolve first
             ("resolve_confirmation", {"answer": "yes"}),
-            (
-                "save_answer",
-                {"field": "city", "said": "Lima", "value": "Lima", "certainty": "clear"},
-            ),  # refused: only the name now
         ],
-        reply("¿Me dices tu nombre?", "name"),
+        reply("Vale.", None),
     )
     assert chat.loop.results[-1][0].startswith("error: first call resolve_confirmation")
-    assert chat.loop.results[-1][2].startswith("error: the only thing needed now is their name")
-    assert chat.record.pending_outcome == "out_of_area_name:Lima"
-    last = chat.say("Ana López", [save(Field.NAME, "Ana López")], reply("Gracias.", None))
-    assert last.state is State.DISQUALIFIED
+    assert chat.record.state is State.DISQUALIFIED
 
 
 def test_the_cache_friendly_option_offers_every_tool_always_and_passes_the_deadline(store):
@@ -785,26 +778,10 @@ def test_an_unsettled_out_of_area_confirmation_is_asked_again_not_replaced_by_th
     assert chat.record.state is State.IN_PROGRESS
 
 
-def test_a_reply_that_does_not_give_the_name_after_an_out_of_area_city_asks_for_the_name_again(
-    chat,
-):
-    """Reported live: "why?" at the name question sent the applicant back to the city question."""
-    _out_of_area(chat)
-    chat.say("sí", [("resolve_confirmation", {"answer": "yes"})], reply("Vale.", "name"))
-    assert chat.record.pending_outcome == "out_of_area_name:Lima"
-    result = chat.say("¿por qué?", [], reply("Es para guardar tus datos.", "name"))
-    assert result.reply != ES["ask_city"]
-    assert chat.record.pending_outcome == "out_of_area_name:Lima"
-    assert chat.record.pending_field == Field.NAME.value
-    last = chat.say("Ana López", [save(Field.NAME, "Ana López")], reply("Gracias.", None))
-    assert last.state is State.DISQUALIFIED and chat.record.outcome_reason.value == "out_of_area"
-
-
 def test_the_confirmation_can_still_be_settled_on_the_next_try(chat):
     _out_of_area(chat)
     chat.say("Sí, ahí vivo, en Lima", [save(Field.CITY, "Lima")], reply("Entiendo.", "city"))
-    chat.say("sí", [("resolve_confirmation", {"answer": "yes"})], reply("Vale.", "name"))
-    last = chat.say("Ana López", [save(Field.NAME, "Ana López")], reply("Gracias.", None))
+    last = chat.say("sí", [("resolve_confirmation", {"answer": "yes"})], reply("Vale.", None))
     assert last.state is State.DISQUALIFIED and chat.record.outcome_reason.value == "out_of_area"
 
 

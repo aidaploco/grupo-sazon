@@ -53,7 +53,6 @@ from sazon_screening.core.turn import (
     _apply_one,  # pyright: ignore[reportPrivateUsage]
     _ask_next,  # pyright: ignore[reportPrivateUsage]
     _finish,  # pyright: ignore[reportPrivateUsage]
-    _out_of_area_name_raw,  # pyright: ignore[reportPrivateUsage]
     _Plan,  # pyright: ignore[reportPrivateUsage]
     _Reader,  # pyright: ignore[reportPrivateUsage]
     _resolve_confirmation,  # pyright: ignore[reportPrivateUsage]
@@ -314,11 +313,6 @@ def _repeat_pending_confirmation(run: _Run) -> bool:
         plan.reply_id, plan.reply_vars = "confirm_city", {"city": value}
     elif kind == "out_of_area":
         plan.reply_id, plan.reply_vars = "confirm_out_of_area", {"city": value}
-    elif kind == "out_of_area_name":
-        # They confirmed a city outside our areas and we are waiting for their name. A message that
-        # did not give it ("why?") must not send them back to the city question.
-        plan.pending_field = Field.NAME.value
-        plan.reply_id = "ask_name_out_of_area"
     elif kind == "confirm_values":
         items = [(r.field, r.value, r.said) for r in load_staged(value)]
         run.staged = items
@@ -411,14 +405,8 @@ def _save_answer(run: _Run, args: SaveAnswerArgs) -> str:
         return "error: you already saved that field in this message. Do not call it again."
     if kind in ("confirm_city", "out_of_area"):
         return "error: first call resolve_confirmation with the candidate's yes or no."
-    if kind == "out_of_area_name" and current is not Field.NAME:
-        return "error: the only thing needed now is their name. Ask for it."
     run.saved.add(current)
     _reset_reply(plan)
-    if kind == "out_of_area_name":
-        plan.pending_outcome = None
-        _out_of_area_name_raw(plan, fields, value, said, run.today)
-        return _describe(run)
     result = typed(current, args.value, today=run.today)
     plan.pending_outcome = None
     certainty = args.certainty

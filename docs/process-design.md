@@ -10,7 +10,7 @@ One question per message. Facts volunteered early are kept and not asked again.
 
 1. **Opening.** Says it is an automated assistant, gives a one-line privacy notice and asks to continue. Declined, or unreadable twice: close politely, `abandoned (consent_declined)`, nothing kept.
 2. **Driver's licence**, first because it is the cheapest disqualifier. No: `disqualified`. In process or foreign: `needs_review`. Vehicle unclear: ask once, `needs_review` if still unclear.
-3. **City.** Matched to the service areas (ASSUMED: five in Spain, four in Mexico). A near match is confirmed; a clear city outside them, confirmed once, ends as `disqualified (out_of_area)` after asking the name.
+3. **City.** Matched to the service areas (ASSUMED: five in Spain, four in Mexico). A near match is confirmed; a clear city outside them, confirmed once, ends at once as `disqualified (out_of_area)`; no name is asked of someone we cannot offer anything.
 4. **Availability**, 5. **preferred schedule**, 6. **experience** (years, then platform; "none" skips the platform), 7. **start date**, 8. **name**, asked last so rejected people share as little as possible, though it is taken whenever volunteered.
 9. **Read-back** of every answer in one message. A correction goes back to that field, then to the read-back.
 10. **Close**, worded for the outcome, and the summary for the recruiter.
@@ -67,7 +67,7 @@ This is messaging, not email: one or two short sentences (about 220 characters a
 |---|---|---|
 | `qualified` | a recruiter will be in touch | recruiter queue, with the summary |
 | `disqualified`, no licence | polite and final; they can reapply with a licence | closed with the reason |
-| `disqualified`, out of area | honestly: no openings there yet; details kept in case that changes | recorded as `out_of_area` |
+| `disqualified`, out of area | honestly: no openings there yet, and they can apply again if that changes; no name was asked | recorded as `out_of_area` |
 | `needs_review` | a person will follow up | the summary, with the open point highlighted |
 | `abandoned` | they can come back any time | answers kept until retention; none if consent was declined |
 
@@ -75,4 +75,4 @@ A recruiter can advance or reject a finished conversation and correct an answer 
 
 ## 7. Open questions
 
-The real service-area list, ideally by zone; whether licence class (moto or car) matters; whether age and work-permit checks stay with recruiters; whether out-of-area applicants are kept for later or closed.
+The real service-area list, ideally by zone; whether licence class (moto or car) matters; whether age and work-permit checks stay with recruiters; whether the client wants a waitlist for out-of-area applicants (today they are closed, nothing extra collected; a waitlist would be an opt-in offer to leave a name).

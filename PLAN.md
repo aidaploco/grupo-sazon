@@ -311,5 +311,5 @@ Carried from P1 §8; they do not block the build because each has an ASSUMED def
 - Real service-area list, ideally by zone.
 - Does licence class (moto vs. car) matter, and does it vary by location?
 - Minimum age and work-permit checks are assumed to stay with recruiters.
-- Waitlist out-of-area candidates, or simply close them?
+- Waitlist out-of-area candidates? Decided after M10: no, they are closed at once and no name is asked. A waitlist would be an opt-in offer, added only if the client wants one.
 - Does a person review screening outcomes, and when does a recruiter step in?

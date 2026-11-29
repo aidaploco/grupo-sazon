@@ -107,17 +107,17 @@ def test_no_licence_disqualifies_at_once_and_keeps_the_answer(chat):
     assert chat.values() == {Field.LICENCE: False}
 
 
-def test_out_of_area_is_confirmed_then_the_name_is_asked_then_it_closes(chat):
+def test_out_of_area_is_confirmed_then_it_closes_at_once_without_asking_for_a_name(chat):
     chat.say("sí")
     chat.say("sí", [(Field.LICENCE, "sí")])
     assert (
         chat.say("Lima", [(Field.CITY, "Lima")]).reply
         == "Ahora mismo no tenemos reparto en Lima. ¿Es ahí donde vives?"
     )
-    assert chat.say("sí").reply == ES["ask_name_out_of_area"]
-    result = chat.say("Ana López", [(Field.NAME, "Ana López")])
+    result = chat.say("sí")
     assert result.state is State.DISQUALIFIED
-    assert result.reply and "Ana López" in result.reply
+    assert result.reply == ES["close_out_of_area"]
+    assert Field.NAME not in chat.values()
     assert chat.record.outcome_reason.value == "out_of_area"
     assert chat.values()[Field.CITY] == "Lima"
 
@@ -342,13 +342,13 @@ def test_retracting_the_licence_at_the_read_back_disqualifies(chat):
     assert rows == [(True, "candidate"), (False, "correction")]
 
 
-def test_moving_to_an_out_of_area_city_at_the_read_back_closes_without_asking_the_name_again(chat):
+def test_moving_to_an_out_of_area_city_at_the_read_back_closes_the_same_way(chat):
     _to_readback(chat)
     asked = chat.say("en realidad vivo en Lima", [(Field.CITY, "Lima")])
     assert asked.reply == "Ahora mismo no tenemos reparto en Lima. ¿Es ahí donde vives?"
     result = chat.say("sí")
     assert result.state is State.DISQUALIFIED
-    assert result.reply and "Juan Pérez" in result.reply
+    assert result.reply == ES["close_out_of_area"]
     assert chat.record.outcome_reason.value == "out_of_area"
     assert chat.values()[Field.CITY] == "Lima"
 
