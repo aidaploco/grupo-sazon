@@ -354,7 +354,8 @@ def _finalize(run: _Run) -> None:
     if plan.reply_id is None:
         if _repeat_pending_confirmation(run):
             return
-        _ask_next(plan, run.fields)
+        at_readback = run.record.pending_field == READBACK and not plan.resumed
+        _ask_next(plan, run.fields, reminder=at_readback)
 
 
 def _repeat_pending_confirmation(run: _Run) -> bool:
@@ -414,7 +415,7 @@ def _describe(run: _Run, outcome: Outcome | None = None) -> str:
         )
     if plan.reply_id in ("readback_correct", "readback_unclear"):
         return "not confirmed. Ask which answer is wrong and what it should be. Set asks_field to readback."
-    if plan.reply_id in ("readback", "readback_changed"):
+    if plan.reply_id in ("readback", "readback_changed", "readback_remind"):
         return (
             "accepted. All answers are collected. The system sends a fixed read-back for the "
             "candidate to confirm. Write one short neutral sentence."
@@ -783,7 +784,7 @@ def run_loop_turn(
         # The system will send a fixed line whatever the model writes: do not wait for it.
         return (
             plan.new_state is not None
-            or plan.reply_id in ("readback", "readback_changed")
+            or plan.reply_id in ("readback", "readback_changed", "readback_remind")
             or (plan.pending_outcome or "").startswith("out_of_area:")
         )
 
@@ -897,7 +898,7 @@ def run_loop_turn(
     canonical_only = (
         plan.new_state is not None
         or (plan.pending_outcome or "").startswith("out_of_area:")
-        or plan.reply_id in ("already_closed", "readback", "readback_changed")
+        or plan.reply_id in ("already_closed", "readback", "readback_changed", "readback_remind")
         or (plan.reply_id or "").startswith("redirect_")
     )
     if dropped:

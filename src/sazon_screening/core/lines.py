@@ -53,6 +53,7 @@ _ES: dict[str, str] = {
     "confirm_out_of_area": "Ahora mismo no tenemos reparto en {city}. ¿Es ahí donde vives?",
     "confirm_values": "Solo para confirmar: {summary}. ¿Es correcto?",
     "readback_unclear": "¿Está todo correcto? Responde sí, o dime qué quieres cambiar.",
+    "readback_remind": "¿Está todo correcto? Responde sí, o dime qué quieres cambiar.",
     "readback_correct": "Claro, ¿qué quieres corregir?",
     # Closes.
     "close_qualified": "Listo, {name}. Un reclutador te contactará para los siguientes pasos. ¡Gracias!",
@@ -107,6 +108,7 @@ _EN: dict[str, str] = {
     "confirm_out_of_area": "We don't deliver in {city} right now. Is that where you live?",
     "confirm_values": "Just to confirm: {summary}. Is that right?",
     "readback_unclear": "Is everything correct? Answer yes, or tell me what you'd like to change.",
+    "readback_remind": "Is everything correct? Answer yes, or tell me what you'd like to change.",
     "readback_correct": "Sure, what would you like to correct?",
     # Closes.
     "close_qualified": "All set, {name}. A recruiter will contact you about the next steps. Thank you!",

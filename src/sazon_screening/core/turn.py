@@ -662,7 +662,7 @@ def _store(
     plan.reasks.pop(current.value, None)
 
 
-def _ask_next(plan: _Plan, fields: dict[Field, FieldValue]) -> None:
+def _ask_next(plan: _Plan, fields: dict[Field, FieldValue], *, reminder: bool = False) -> None:
     """Ask the first field we do not hold yet; when none is left, read everything back."""
     for current in FIELD_ORDER:
         if current not in fields:
@@ -673,7 +673,11 @@ def _ask_next(plan: _Plan, fields: dict[Field, FieldValue]) -> None:
     # Someone who corrected an answer at the read-back has just heard all of it: say only what
     # changed. The full read-back is for the first time, and after a silence.
     corrected = any(w.source == "correction" for w in plan.writes)
-    plan.reply_id = "readback_changed" if corrected else "readback"
+    # Already at the read-back and nothing in this message settled it (a fragment, a hesitation):
+    # a short reminder of the question, not the whole read-back again.
+    plan.reply_id = (
+        "readback_changed" if corrected else "readback_remind" if reminder else "readback"
+    )
     plan.readback_fields = dict(fields)
 
 
