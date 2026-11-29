@@ -107,6 +107,14 @@ MUTATIONS = [
     M("action: the audit row records the new value", "adapters/store_pg.py", "            detail: dict[str, Any] = dict(wanted)\n", "            detail: dict[str, Any] = dict(wanted)\n            if value is not None:\n                detail['value'] = value.value\n"),
     M("web: an invalid override value is accepted", "web/app.py", "if result.outcome not in _OVERRIDABLE or nothing:", "if False:"),
     M("web: a refused action is a server error", "web/app.py", "        except ActionRefused as refused:\n            raise HTTPException(409, _REFUSALS[refused.code]) from None\n", "        except ActionRefused:\n            raise\n"),
+    # one-round turns
+    M("one round: a refused save still ends the round", "core/loop.py", '        if not all(o.startswith("accepted. Next question to ask") for o in run.outputs):\n            return False\n', "        pass\n"),
+    M("one round: the model cannot ask to write the reply", "core/loop.py", "if not options.one_round or run.reply_needed or not run.outputs:", "if not options.one_round or not run.outputs:"),
+    M("one round: a pending confirmation does not block it", "core/loop.py", "            and plan.pending_outcome is None\n", "", equivalent="a second guard: a pending confirmation makes the save's result not a plain accept"),
+    M("one round: a flag does not block it", "core/loop.py", "            and not plan.flagged\n", "", equivalent="a second guard: the flag call's own result is not a plain accept"),
+    M("one round: an unsure reading does not block it", "core/loop.py", "            and not run.staged\n", "", equivalent="a second guard: an unsure reading returns 'not saved yet', not a plain accept"),
+    M("one round: a reaction that asks something is sent", "core/loop.py", 'or "?" in ack or "¿" in ack or check_reply(ack) is not None', "or check_reply(ack) is not None"),
+    M("one round: the guard leaves the reaction in", "core/loop.py", "    plan.reply_text, plan.reply_vars, plan.ack = None, {}, None\n", "    plan.reply_text, plan.reply_vars = None, {}\n", equivalent="a second guard: the reaction is only attached to an ask line, and a drop sends a redirect"),
     # analytics
     M("analytics: an abandoned conversation counts as completed", "adapters/store_pg.py", "COMPLETED = (State.QUALIFIED, State.DISQUALIFIED, State.NEEDS_REVIEW)", "COMPLETED = (State.QUALIFIED, State.DISQUALIFIED, State.NEEDS_REVIEW, State.ABANDONED)"),
     M("analytics: needs_review does not count as completed", "adapters/store_pg.py", "COMPLETED = (State.QUALIFIED, State.DISQUALIFIED, State.NEEDS_REVIEW)", "COMPLETED = (State.QUALIFIED, State.DISQUALIFIED)"),
