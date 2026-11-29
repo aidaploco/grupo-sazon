@@ -150,6 +150,30 @@ def test_a_city_of_the_other_market_is_confirmed_with_its_country_and_noted(chat
     assert city.value == "Guadalajara" and "the chat was for Spain" in (city.note or "")
 
 
+def test_the_market_follows_the_city_they_live_in(chat):
+    assert chat.record.market == "es"
+    chat.say("sí")
+    chat.say("sí", [(Field.LICENCE, "sí")])
+    chat.say("Guadalajara", [(Field.CITY, "Guadalajara")])
+    assert chat.record.market == "es"  # asked, not yet confirmed
+    chat.say("sí")
+    assert chat.record.market == "mx"
+
+
+def test_a_city_that_names_its_country_moves_the_market_at_once(chat):
+    chat.say("sí")
+    chat.say("sí", [(Field.LICENCE, "sí")])
+    chat.say("Guadalajara, México", [(Field.CITY, "Guadalajara, México")])
+    assert chat.record.market == "mx" and chat.values()[Field.CITY] == "Guadalajara"
+
+
+def test_a_city_of_the_chats_own_market_leaves_it_alone(chat):
+    chat.say("sí")
+    chat.say("sí", [(Field.LICENCE, "sí")])
+    chat.say("Madrid", [(Field.CITY, "Madrid")])
+    assert chat.record.market == "es"
+
+
 def test_saying_no_to_the_other_countrys_city_goes_back_to_the_city_question(chat):
     chat.say("sí")
     chat.say("sí", [(Field.LICENCE, "sí")])

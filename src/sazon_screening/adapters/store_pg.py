@@ -238,7 +238,7 @@ class PgStore:
                 "  pending_since = CASE WHEN %s THEN NULL WHEN %s THEN now() "
                 "                       ELSE pending_since END, "
                 "  nudges_sent = 0, "
-                "  language = %s, reask_counts = %s, notes = %s, "
+                "  language = %s, market = COALESCE(%s, market), reask_counts = %s, notes = %s, "
                 "  flagged = flagged OR %s, "
                 "  fields = fields || %s, "
                 "  ended_at = CASE WHEN %s THEN now() ELSE ended_at END, "
@@ -254,6 +254,7 @@ class PgStore:
                     new_state in TERMINAL,
                     commit.outbound is not None,
                     commit.language,
+                    commit.market,
                     _json(commit.reask_counts),
                     _json(commit.notes),
                     commit.flagged,

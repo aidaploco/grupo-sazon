@@ -173,6 +173,7 @@ class TurnCommit(_Strict):
     pending_field: str | None = None
     pending_outcome: str | None = None
     language: Lang
+    market: Market | None = None  # set when the city they live in belongs to the other market
     reask_counts: dict[str, int]
     notes: list[str] = []
     flagged: bool = False

@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import JsonValue
 
+from sazon_screening.core.areas import LOOKUP
 from sazon_screening.core.confirm import judge, quick
 from sazon_screening.core.language import detect_language, resolve_language
 from sazon_screening.core.lines import ASK_LINE, confirm_summary, line, readback
@@ -41,7 +42,7 @@ from sazon_screening.core.models import (
 from sazon_screening.core.outcomes import RULES, Next, Outcome, decide
 from sazon_screening.core.ports import LLM, Clock, InputGuard, LoopOptions, Store, ToolLoop
 from sazon_screening.core.states import TERMINAL, Reason, State
-from sazon_screening.core.validation import Result, city_label, city_note, validate
+from sazon_screening.core.validation import Result, city_label, city_note, normalise, validate
 
 MAX_INPUT_CHARS = (
     2000  # a longer message is not read: a person answering these questions never needs it
@@ -267,7 +268,8 @@ def _run_turn(
         # A message with no language in it (a name, a city, "why?") says nothing about language:
         # the model's read of "Marco Diaz" or "new york" flipped an English chat to Spanish.
         language = record.language
-    reply = _compose(plan, language, record.market)
+    market = _market_after(record, plan)
+    reply = _compose(plan, language, market)
     commit = TurnCommit(
         conversation_id=record.id,
         expected_state=record.state,
@@ -279,6 +281,7 @@ def _run_turn(
         pending_field=plan.pending_field,
         pending_outcome=plan.pending_outcome,
         language=language,
+        market=market if market != record.market else None,
         reask_counts=plan.reasks,
         notes=plan.notes,
         flagged=plan.flagged,
@@ -294,6 +297,19 @@ def _run_turn(
         trace=_trace(record, plan, reply, time.monotonic() - started),
     )
     return commit, reply, plan.stats
+
+
+def _market_after(record: ConversationRecord, plan: _Plan) -> Market:
+    """Where they live decides the market, whatever page they started on: a Mexican city they
+    gave or confirmed in a Spain chat moves the conversation to Mexico (wording, time zone)."""
+    market = record.market
+    for write in plan.writes:
+        value = write.value.value
+        if write.field is Field.CITY and isinstance(value, str):
+            area = LOOKUP.get(normalise(value))
+            if area is not None and write.value.status is FieldStatus.VALID:
+                market = area.market
+    return market
 
 
 def _compose(plan: _Plan, lang: Lang, market: Market) -> str:
