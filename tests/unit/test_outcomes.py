@@ -59,7 +59,6 @@ def test_unreadable_licence_or_city_hands_off_after_the_reask_limit(outcome):
     "outcome",
     [
         Outcome.INVALID_NAME,
-        Outcome.AMBIGUOUS_AVAILABILITY,
         Outcome.AMBIGUOUS_SCHEDULE,
         Outcome.INVALID_EXPERIENCE,
         Outcome.INVALID_START_DATE,
@@ -69,6 +68,15 @@ def test_unreadable_licence_or_city_hands_off_after_the_reask_limit(outcome):
 def test_other_fields_are_marked_and_the_flow_continues(outcome):
     assert [decide(outcome, n) for n in range(MAX_REASKS + 1)] == [
         *[Next.REASK] * MAX_REASKS,
+        Next.MARK_AND_CONTINUE,
+    ]
+
+
+def test_availability_gets_two_reasks_then_the_flow_continues():
+    # "just a one-time gig" fits no option: asking a fifth time would not change that.
+    assert [decide(Outcome.AMBIGUOUS_AVAILABILITY, n) for n in range(3)] == [
+        Next.REASK,
+        Next.REASK,
         Next.MARK_AND_CONTINUE,
     ]
 

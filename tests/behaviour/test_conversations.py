@@ -182,6 +182,17 @@ def test_a_message_that_answers_nothing_is_asked_again_then_handed_off(chat):
     assert chat.record.outcome_reason.value == "unreadable_licence"
 
 
+def test_an_availability_that_fits_no_option_gets_two_asks_then_the_chat_moves_on(chat):
+    chat.say("sí")
+    chat.say("sí", [(Field.LICENCE, "sí")])
+    chat.say("Madrid", [(Field.CITY, "Madrid")])
+    for text in ("solo un turno", "una vez"):
+        assert chat.say(text, [(Field.AVAILABILITY, "other")]).reply == ES["reask_availability"]
+    third = chat.say("solo una vez", [(Field.AVAILABILITY, "other")])
+    assert third.reply == ES["ask_schedule"]  # marked unvalidated, moved on
+    assert chat.record.fields[Field.AVAILABILITY].status is FieldStatus.NEEDS_REVIEW
+
+
 def test_an_unreadable_optional_field_is_marked_and_the_flow_continues_to_needs_review(chat):
     chat.say("sí")
     chat.say("sí", [(Field.LICENCE, "sí")])
