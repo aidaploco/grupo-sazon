@@ -49,10 +49,9 @@ class Settings(BaseSettings):
     voice_max_call_s: int = 600  # one call lasts at most this long; the chat carries on in writing
     voice_silence_s: float = 20  # this much quiet gets "are you still there?", twice gets a goodbye
     voice_daily_cap: int = 50  # calls started per day across the site
-    # A caller who asks for the other language is handed to that language's voice. Off until the
-    # whole hand-over is built (the answer to "shall we continue in Spanish?" is not yet kept out of
-    # the screening, and the pending question is not asked again in the new language).
-    voice_language_switch: bool = False
+    # A caller who asks for the other language, or plainly speaks it, is handed to that language's
+    # voice (docs/voice.md). The switch is one setting away from off.
+    voice_language_switch: bool = True
     loop_deadline_s: float = 8.0  # longest a candidate waits before the fixed line goes out
     # One model round for a plain answer: the model saves it and adds a short reaction, and the
     # code attaches the next question. Off until measured against the full suite.

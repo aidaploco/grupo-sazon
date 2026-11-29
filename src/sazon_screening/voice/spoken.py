@@ -196,13 +196,21 @@ CALL_LINES: dict[Lang, dict[str, str]] = {
 
 # A change of language is a handoff. The current voice says "out" in its own language; the new
 # voice says "in" in the new one, which doubles as the question whether to carry on in it.
+# "trouble" is the out line when the caller was not being understood, "decline" the out line of the
+# new voice when they did not want the change, and "back" the old voice's first words on returning.
 HANDOFF: dict[Lang, dict[str, str]] = {
     "en": {
         "out": "Sure. Let me pass you to my English-speaking colleague.",
+        "trouble": "I'm sorry, I'm having trouble understanding you. Let me pass you to my English-speaking colleague.",
         "in": "Hi, I'm Grupo Sazón's automated assistant. Shall we continue in English?",
+        "decline": "No problem, let's carry on in English.",
+        "back": "Sorry for the mix-up.",
     },
     "es": {
         "out": "Claro. Te paso con mi colega que habla español.",
+        "trouble": "Perdona, no te estoy entendiendo bien. Te paso con mi colega que habla español.",
         "in": "Hola, soy el asistente automático de Grupo Sazón. ¿Seguimos en español?",
+        "decline": "Sin problema, seguimos en español.",
+        "back": "Perdona la confusión.",
     },
 }

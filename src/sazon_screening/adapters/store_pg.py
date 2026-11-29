@@ -575,6 +575,15 @@ class PgStore:
             ).fetchall()
         return [ConversationRecord.model_validate(r) for r in rows]
 
+    def set_language(self, conversation_id: UUID, language: str) -> None:
+        """The language the conversation is held in now. A call changes it only after the caller
+        agreed to a hand-over, never because of a word in a message."""
+        with self._pool.connection() as conn:
+            conn.execute(
+                "UPDATE conversations SET language = %s, version = version + 1 WHERE id = %s",
+                (language, conversation_id),
+            )
+
     def start_voice_call(self, conversation_id: UUID, daily_cap: int) -> bool:
         """Count one more call today, unless today's cap is used up. Every call spends speech and
         model credit, so the page cannot start more than this many in a day (UTC)."""

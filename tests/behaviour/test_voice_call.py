@@ -2,7 +2,14 @@
 
 from sazon_screening.core.lines import LINES
 from sazon_screening.core.models import Field
-from sazon_screening.voice.call import Call, SilenceWatch, switch_request
+from sazon_screening.voice.call import (
+    Call,
+    MissWatch,
+    SilenceWatch,
+    answer_to_switch,
+    english_evidence,
+    switch_request,
+)
 from tests.behaviour.chat import Chat
 from tests.fakes import update
 
@@ -140,3 +147,61 @@ def test_without_the_pin_the_same_word_does_flip_the_language(store, postgres_ur
     assert (
         call.hear("Hello?").text != ES["reask_licence"]
     )  # the text chat keeps following the words
+
+
+def test_two_misses_in_a_row_are_worth_an_offer_and_a_heard_word_starts_over():
+    watch = MissWatch()
+    assert [watch.missed(), watch.missed()] == [False, True]
+    watch.heard()
+    assert watch.missed() is False
+
+
+def test_the_answer_to_shall_we_continue_in_spanish():
+    for yes in ["sí", "Sí, claro", "vale", "yes", "yeah sure", "sí, en español", "español"]:
+        assert answer_to_switch(yes, "es") == "yes", yes
+    for no in ["no", "no, gracias", "English please", "inglés", "mejor en inglés"]:
+        assert answer_to_switch(no, "es") == "no", no
+    # a real answer to the screening question means they are already speaking it
+    for other in [
+        "tengo carnet de conducir",
+        "vivo en Madrid",
+        "tiempo completo",
+        "no tengo carnet",
+    ]:
+        assert answer_to_switch(other, "es") == "other", other
+    assert answer_to_switch("", "es") == "other"
+
+
+def test_the_answer_to_shall_we_continue_in_english():
+    assert answer_to_switch("yes please", "en") == "yes"
+    assert answer_to_switch("no, Spanish", "en") == "no"
+    assert answer_to_switch("sí", "en") == "yes"  # agreeing, whatever the language
+    assert answer_to_switch("I live in Madrid", "en") == "other"
+
+
+def test_only_clear_english_counts_as_english_in_a_spanish_call():
+    assert english_evidence("Yes, I have a driver's licence and I live in Madrid")
+    assert not english_evidence("Hello?")  # one word is nothing
+    assert not english_evidence("full time")  # what a Spanish speaker says anyway
+    assert not english_evidence("Tengo licence y vivo en Madrid")  # Spanish words in it
+
+
+def test_the_pending_question_is_asked_again_in_the_new_language(store, postgres_url):
+    chat, call = new_call(store, postgres_url)
+    call.hear("sí")  # consent: the licence question is now waiting
+    assert call.pending_question("es") == ES["ask_licence"]
+    assert call.pending_question("en") == LINES["en"]["ask_licence"]
+    call.set_language("en")
+    assert chat.record.language == "en"
+    assert call.pending_question("en") == LINES["en"]["ask_licence"]
+
+
+def test_a_pending_city_confirmation_is_asked_again_with_its_country(store, postgres_url):
+    chat, call = new_call(store, postgres_url)
+    call.hear("sí")
+    chat.llm.updates.append(update((Field.LICENCE, "sí tengo carnet")))
+    call.hear("sí tengo carnet")
+    chat.llm.updates.append(update((Field.CITY, "Guadalajara")))
+    call.hear("Guadalajara")  # a city of the other market: asked to confirm
+    assert call.pending_question("en") == "Do you mean Guadalajara, Mexico?"
+    assert call.pending_question("es") == "¿Te refieres a Guadalajara, México?"

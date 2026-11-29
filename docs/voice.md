@@ -35,9 +35,54 @@ overriding `llm_node`. Without a placeholder LiveKit never answers, which cost a
 | 0.5 to 1.2 s of quiet ends a turn | The clinic repo's setting; shorter cut people off, longer added to every wait |
 | The conversation is created by the page, not the worker | The page knows the language and market; the worker only checks the conversation is unfinished |
 | The read-back is spoken as sentences | Read aloud, "driver's licence: yes; city: Madrid; ..." sounds like a form. `voice/spoken.py` says the same answers as a few sentences. The page keeps the written recap |
-| Voice and recognition follow the language and market, fixed for the call | English: Thalia. Spanish: Carina (Peninsular) for Spain, Estrella (Mexican) for Mexico, and recognition pinned to `es` or `es-419`. All feminine, so it is one person in every language. Replies still follow the caller's language in text, but the voice and the recognition do not switch mid-call |
+| One voice per language, handed over when the language changes | English: Thalia. Spanish: Javier, for both markets (a Mexican voice that also speaks English, picked by ear; the Peninsular and other Mexican voices were tried and did not sound right). Recognition is pinned to `en-US`, `es` or `es-419`. A caller who changes language is handed to the other language's step, which has its own recognition and voice (below) |
 | Transcripts only | No recording. Deepgram's own retention is theirs to state; nothing is kept here |
 | LiveKit and Deepgram in an optional extra | The API, the sweeper and CI never install the heavy parts (ML voice-activity detection). `livekit-api`, which only mints tokens, is a normal dependency |
+
+## Changing language during a call
+
+English-only voices read Spanish badly and Spanish voices read English badly, and recognition is pinned
+to one language, so a call cannot simply follow the words. A change is a **hand-over** to a second step
+of the call with the other language's recognition and voice, as the clinic repo does (ADR-0011). It is
+decided in code, and a call keeps its language otherwise: a stray "Hello?" in a Spanish call used to flip
+the conversation to English, which Javier then read badly.
+
+Three things start a hand-over:
+
+1. **They ask for it:** a short phrase naming the language ("Spanish please", "en inglés"). A long answer
+   that mentions a language is an answer, not a request.
+2. **They speak English in a Spanish call:** three or more English words and no Spanish ones. (Spanish
+   recognition transcribes English well enough to see this: 8 of 10 lines came back intact.)
+3. **They speak Spanish in an English call and are not heard:** two stretches of speech in a row with no
+   words back. English recognition returned nothing for half of the Spanish lines in the measurement
+   below; the call logs "speech was heard but no words came back" for each.
+
+The old voice says one line in its own language ("Sure. Let me pass you to my Spanish-speaking
+colleague."), then the new voice asks "¿Seguimos en español?". The answer is read in code and never
+reaches the screening (a "sí" there would be saved as an answer). Yes saves the new language on the
+conversation and asks the pending question again from the fixed lines, in the new language (a city
+confirmation, the read-back, or whichever question was open). No hands back and does not offer again
+unasked. A real answer instead of a yes ("tengo carnet") means they are already speaking it and is
+processed as the answer. Turn it off with `VOICE_LANGUAGE_SWITCH=false`.
+
+**Measurement** (20 spoken lines, clean synthetic voices, Deepgram's prerecorded API, about $0.02):
+
+| Spoken | Recognizer | Result |
+|---|---|---|
+| English | English | mean confidence 0.96, none empty |
+| English | Spanish | mean 0.78, 2 of 10 empty, the rest mostly understood |
+| Spanish | Spanish | mean 0.99 |
+| Spanish | English | mean 0.40, **5 of 10 empty**, the rest garbled |
+
+Confidence does not tell a wrong-language transcript from a right one ("miyamo marta hill" scored 0.94),
+so only an empty result is used as a signal. The half that comes back garbled is not caught: the agent
+answers it as nonsense and the caller repeats until a stretch comes back empty. The multilingual mode
+transcribed all 20 lines correctly on clean files and heard Italian in a live call, so it is not used.
+
+**Tried by scripted calls** (Mac voices, about $0.15): an English call that asks for Spanish; a Spanish
+call where the caller speaks English; an English call where the caller only speaks Spanish. All three
+handed over and carried on in the new language. The conversation transcript does not show the
+hand-over lines or the "sí": they are spoken but not stored as messages.
 
 ## Limits on a call
 
@@ -105,10 +150,19 @@ indicative, not a distribution.
 - **Test calls in the real database.** The first scripted calls went through the stack's API and left
   test candidates in `sazon_prod`. They were erased, and the caller now defaults to a dev stack.
 
+## The machine matters
+
+On the machine this was built on, a voice call is easily starved of CPU: Docker's VM, other containers
+and the editor were using it, the load average was above 13, and the worker logged "VAD inference is
+slower than realtime", "process is unresponsive" and lost its LiveKit and Deepgram connections. Speech was
+then dropped ("heard but no words came back"), calls started 10 to 20 s late, and a scripted call stalled
+for 28 s. If calls feel deaf or slow, check the load before the code.
+
 ## Not done
 
 - **No barge-in.** A caller who talks over the agent is not heard until it finishes.
-- **No mid-call language switch** of the voice or the recognition: a caller who changes language is heard badly.
+- **A Spanish speaker in an English call whose words come back garbled, not empty,** is not offered Spanish.
+- **The hand-over lines are not in the transcript.**
 - **Not heard by a person in the tests above.** The scripted caller proves the connection, the turns
   and the hang-up; whether the voice and the spoken read-back *sound* right needs a person listening.
 - **Phone calls.** The clinic repo takes real phone calls through a SIP trunk; that needs a telephone

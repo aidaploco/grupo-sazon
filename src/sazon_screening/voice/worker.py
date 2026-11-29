@@ -13,7 +13,7 @@ import asyncio
 import json
 import logging
 import os
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from uuid import UUID
 
@@ -24,7 +24,14 @@ from sazon_screening.adapters.store_pg import PgStore
 from sazon_screening.core.models import Lang, Market
 from sazon_screening.core.turn import Deps
 from sazon_screening.settings import Settings, get_settings
-from sazon_screening.voice.call import Call, SilenceWatch, switch_request
+from sazon_screening.voice.call import (
+    Call,
+    MissWatch,
+    SilenceWatch,
+    answer_to_switch,
+    english_evidence,
+    switch_request,
+)
 from sazon_screening.voice.spoken import CALL_LINES, HANDOFF
 from sazon_screening.wiring import build_agent
 
@@ -44,12 +51,17 @@ _STT = {
 
 @dataclass
 class CallState:
-    """What the steps of one call share: which language is being spoken now."""
+    """What the steps of one call share."""
 
-    language: Lang
+    language: Lang  # the language being spoken now
     market: Market
     key: str  # the speech key
-    switch: bool = False  # hand over to the other language's voice when asked
+    switch: bool = True  # hand over to the other language's voice when asked or needed
+    # Set while the new voice's "shall we continue in Spanish?" is waiting for its answer. That
+    # answer is read in code and never reaches the screening, where a "sí" would be saved as one.
+    pending_switch: Lang | None = None
+    declined: bool = False  # they said no to a hand-over: do not offer again unasked
+    misses: MissWatch = field(default_factory=MissWatch)
 
 
 def speech_for(state: CallState, language: Lang) -> dict:
@@ -119,40 +131,94 @@ class Screener(Agent):
     the speech services differ per step, as in the clinic repo (ADR-0011)."""
 
     def __init__(
-        self, call: Call, state: CallState, language: Lang, line: str | None = None
+        self,
+        call: Call,
+        state: CallState,
+        language: Lang,
+        line: str | None = None,
+        ask_pending: bool = False,
     ) -> None:
         super().__init__(
             instructions="unused: every reply comes from handle_turn", **speech_for(state, language)
         )
-        self.call, self.state, self.line = call, state, line
+        self.call, self.state, self.line, self.ask_pending = call, state, line, ask_pending
         self.lang: Lang = language
         self._tasks: list[asyncio.Task[None]] = []
 
     async def on_enter(self) -> None:
         self.state.language = self.lang
+        self.state.misses.heard()
         if self.line:
             self.session.say(self.line, allow_interruptions=False)
+        if self.ask_pending:
+            # After a refused change: carry on where we were, in the language we came back to.
+            question = await asyncio.to_thread(self.call.pending_question, self.lang)
+            if question:
+                self.session.say(question, allow_interruptions=False)
 
     async def llm_node(self, chat_ctx, tools, model_settings):
         text = _last_user_text(chat_ctx)
-        wanted = switch_request(text, self.lang) if self.state.switch else None
-        if wanted is not None:
-            # Not part of the screening: it never reaches handle_turn, where a "sí" would be saved
-            # as an answer. The swap runs in its own task, after the current line is spoken.
-            self._tasks.append(asyncio.create_task(self._hand_over(wanted)))
-            return
+        state = self.state
+        if state.pending_switch is not None:
+            verdict = answer_to_switch(text, self.lang)
+            state.pending_switch = None
+            if verdict == "no":
+                state.declined = True
+                self._start(self._hand_over("en" if self.lang == "es" else "es", declined=True))
+                return
+            # Yes, or they simply carried on in this language: it is theirs from here on.
+            await asyncio.to_thread(self.call.set_language, self.lang)
+            if verdict == "yes":
+                question = await asyncio.to_thread(self.call.pending_question, self.lang)
+                if question:
+                    yield question
+                return
+        elif state.switch:
+            wanted = switch_request(text, self.lang)
+            if (
+                wanted is None
+                and self.lang == "es"
+                and not state.declined
+                and english_evidence(text)
+            ):
+                wanted = "en"  # they plainly spoke English in a Spanish call
+            if wanted is not None:
+                # Not part of the screening: it never reaches handle_turn. The swap runs in its
+                # own task, after the current line is spoken.
+                self._start(self._hand_over(wanted))
+                return
         heard = await asyncio.to_thread(self.call.hear, text)
         if heard.text:
             if heard.done:
-                self._tasks.append(asyncio.create_task(hang_up_after_speech(self.session)))
+                self._start(hang_up_after_speech(self.session))
             yield heard.text
 
-    async def _hand_over(self, target: Lang) -> None:
-        session = self.session
-        log.info("handing over from %s to %s", self.lang, target)
-        out = session.say(HANDOFF[self.lang]["out"], allow_interruptions=False)
+    def _start(self, coroutine) -> None:
+        self._tasks.append(asyncio.create_task(coroutine))
+
+    async def hand_over(self, target: Lang, *, trouble: bool = False) -> None:
+        """Offer the other language (also used when the caller could not be understood)."""
+        await self._hand_over(target, trouble=trouble)
+
+    async def _hand_over(
+        self, target: Lang, *, trouble: bool = False, declined: bool = False
+    ) -> None:
+        session, state = self.session, self.state
+        log.info(
+            "handing over from %s to %s%s", self.lang, target, " (declined)" if declined else ""
+        )
+        words = HANDOFF[self.lang]
+        out = session.say(
+            words["decline"] if declined else words["trouble"] if trouble else words["out"],
+            allow_interruptions=False,
+        )
         await out.wait_for_playout()
-        session.update_agent(Screener(self.call, self.state, target, line=HANDOFF[target]["in"]))
+        if declined:
+            line = HANDOFF[target]["back"]
+        else:
+            state.pending_switch = target
+            line = HANDOFF[target]["in"]
+        session.update_agent(Screener(self.call, state, target, line=line, ask_pending=declined))
 
 
 server = AgentServer()
@@ -244,12 +310,29 @@ async def entry(ctx: JobContext) -> None:
             asyncio.get_running_loop().call_later(2.0, _check_words, heard["speech_at"])
 
     def _check_words(speech_at: float) -> None:
-        if heard["words_at"] < speech_at:
-            log.warning("speech was heard but no words came back (recognition missed it)")
+        if heard["words_at"] >= speech_at:
+            return
+        log.warning("speech was heard but no words came back (recognition missed it)")
+        # In an English call, Spanish is what that sounds like to the recogniser. Two in a row:
+        # offer Spanish rather than let them repeat themselves into the void.
+        current = session.current_agent
+        if (
+            state.switch
+            and state.language == "en"
+            and not state.declined
+            and state.pending_switch is None
+            and isinstance(current, Screener)
+            and session.agent_state == "listening"
+            and state.misses.missed()
+        ):
+            offers.append(asyncio.create_task(current.hand_over("es", trouble=True)))
+
+    offers: list[asyncio.Task[None]] = []
 
     @session.on("user_input_transcribed")
     def _log_words(event) -> None:
         heard["words_at"] = asyncio.get_running_loop().time()
+        state.misses.heard()
         log.info(
             "words %s (%d characters, %s)",
             "final" if event.is_final else "partial",
