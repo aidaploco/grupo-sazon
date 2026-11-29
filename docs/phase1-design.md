@@ -19,7 +19,7 @@ One question per message. Fields volunteered early are accepted and not re-asked
 
 1. **Opening** — greet, say it is an automated assistant for Grupo Sazón, one-line privacy notice, ask to continue. Declined → close politely, `abandoned (consent_declined)`, no answers stored.
 2. **Driver's licence** — first, because it is the cheapest disqualifier. No → `disqualified`. "In process" or foreign → `needs_review`. Vehicle unclear → one clarifying question, `needs_review` only if still unclear.
-3. **City/zone** — a clearly named city outside the service areas, confirmed once → ask name, close as `disqualified (out_of_area)` on the waitlist; no further questions.
+3. **City/zone** — a clearly named city outside the service areas, confirmed once → close at once as `disqualified (out_of_area)`; no name is asked and no waitlist is kept (changed after the first design, which asked for a name for a waitlist).
 4. **Availability**
 5. **Preferred schedule**
 6. **Experience** — years, then platform; "none" skips the platform question and is valid.
@@ -91,7 +91,7 @@ A helpful hiring assistant, not a bot reading a form: friendly, brisk, respectfu
 |---|---|---|
 | `qualified` | A recruiter will contact them about next steps | Recruiter queue with summary |
 | `disqualified` — no licence | Polite and final; can reapply once they have a licence | Closed with reason |
-| `disqualified` — out of area | Honest: no openings in their zone yet; details kept in case that changes | Recorded as `out_of_area`, waitlisted |
+| `disqualified` — out of area | Honest: no openings in their zone yet; they can apply again if that changes | Recorded as `out_of_area`, no name asked |
 | `needs_review` | A person will follow up | Recruiter gets the summary, open point highlighted |
 | `abandoned` (silence) | They can resume anytime | Partial data kept until retention expires; consent declined stores nothing |
 
@@ -100,4 +100,4 @@ A helpful hiring assistant, not a bot reading a form: friendly, brisk, respectfu
 - Service-area list is a placeholder; I need the real one, ideally by zone.
 - Does licence class matter (moto vs car), and does it vary by location?
 - Minimum age and work-permit checks are assumed to stay with recruiters.
-- Do recruiters want out-of-area candidates waitlisted, or simply closed?
+- Do recruiters want out-of-area candidates waitlisted? Today they are simply closed; a waitlist would be an opt-in offer.

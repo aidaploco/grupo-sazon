@@ -54,7 +54,7 @@
 |---|---|
 | `qualified` | ready for a recruiter call |
 | `needs_review` | needs a human look, with the open point as a note |
-| `disqualified`, `no_licence` / `out_of_area` | recommend rejection, with the reason; a recruiter confirms. Out of area also tagged for a waitlist |
+| `disqualified`, `no_licence` / `out_of_area` | recommend rejection, with the reason; a recruiter confirms. Out of area is tagged as such |
 | `abandoned` | no response |
 
 ## 3. Inbound: the ATS to us
@@ -99,4 +99,4 @@ The first, fourth and fifth calls are thin wrappers over what exists: the recrui
 
 ## 7. Open questions
 
-Which ATS, and does it have webhooks and custom fields? Who owns candidate identity, and how are repeat applicants matched (phone, email)? Does the client want the transcript in the ATS or only a link? Is out-of-area waitlisting a pipeline stage or a tag? Does the client's legal advice allow recommending rejection at all, or only advancing?
+Which ATS, and does it have webhooks and custom fields? Who owns candidate identity, and how are repeat applicants matched (phone, email)? Does the client want the transcript in the ATS or only a link? If the client wants out-of-area waitlisting (we do not collect for one today), is it a pipeline stage or a tag? Does the client's legal advice allow recommending rejection at all, or only advancing?

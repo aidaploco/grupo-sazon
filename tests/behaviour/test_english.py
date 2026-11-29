@@ -104,16 +104,32 @@ def test_out_of_area_runs_in_english(store):
     )
     first = chat.say("Lima", [save(Field.CITY, "Lima", "Lima")], reply("Oh, Lima.", "city", "en"))
     assert first.reply == line("confirm_out_of_area", "en", city="Lima")
-    # The model asks about the wrong field, so the gate swaps in the fixed line.
-    ask = chat.say(
-        "yes", [("resolve_confirmation", {"answer": "yes"})], reply("Okay.", "city", "en")
-    )
-    assert ask.reply == EN["ask_name_out_of_area"]
     last = chat.say(
-        "Ana Lopez", [save(Field.NAME, "Ana Lopez", "Ana Lopez")], reply("Thanks.", None, "en")
+        "yes", [("resolve_confirmation", {"answer": "yes"})], reply("Okay.", None, "en")
     )
     assert last.state is State.DISQUALIFIED
-    assert last.reply == line("close_out_of_area", "en", name="Ana Lopez")
+    assert last.reply == line("close_out_of_area", "en")
+
+
+def test_a_message_with_no_language_in_it_does_not_switch_the_conversation_language(store):
+    """Seen live: the model read "new york" or "Marco Diaz" as Spanish and the chat flipped, so the
+    out-of-area close came out in Spanish for an English applicant."""
+    chat = en_chat(store)
+    chat.say(
+        "yes, I have a licence",
+        [save(Field.LICENCE, "yes, I have a licence", "yes")],
+        reply("Great.", "city", "en"),
+    )
+    chat.say(
+        "Madrid", [save(Field.CITY, "Madrid", "Madrid")], reply("Madrid.", "availability", "es")
+    )
+    assert chat.record.language == "en"
+    chat.say(
+        "part-time",
+        [save(Field.AVAILABILITY, "part-time", ["part_time"])],
+        reply("Ok.", "schedule", "en"),
+    )
+    assert chat.record.language == "en"
 
 
 def test_consent_declined_closes_in_english_and_stores_nothing(store):

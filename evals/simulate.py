@@ -246,7 +246,7 @@ def run_conversation(
             if profile.kind == "no_licence" and f is not Field.LICENCE:
                 continue  # the conversation ends at "no licence": the rest is dropped by design
             if profile.kind == "out_of_area" and f is Field.CITY:
-                continue  # an out-of-area city is confirmed first, then stored with the name
+                continue  # an out-of-area city is confirmed first, then the chat closes
             if f is Field.CITY and (record.pending_outcome or "").startswith("confirm_city"):
                 continue  # a near-miss spelling is confirmed first
             if f is Field.EXPERIENCE_PLATFORM and profile.platform is None:

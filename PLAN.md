@@ -225,7 +225,7 @@ Never cut. Work on branch `m10-ship`. **No behaviour changes in M10**: anything 
 - No external erasure log, which restoring a backup needs.
 - Phase 1 promised an optional phone field on the web start page (§6 fix 2) and a reapplying candidate being pre-filled from kept data; neither is built.
 - Stale comments in `states.py` and `ports.py`: fixed in M10.
-- Wording: in the real-model sample runs nearly every model-written question starts with "Gracias." or "Thanks.". Tell the prompt to vary the acknowledgement (a behaviour change, so measured first).
+- Wording ("Gracias."/"Thanks." opening nearly every reply): fixed after M10 by changing the prompt and the first fixed question; checked by eye on real-model runs only, not measured.
 
 ### M11 — Stretch
 
@@ -311,5 +311,5 @@ Carried from P1 §8; they do not block the build because each has an ASSUMED def
 - Real service-area list, ideally by zone.
 - Does licence class (moto vs. car) matter, and does it vary by location?
 - Minimum age and work-permit checks are assumed to stay with recruiters.
-- Waitlist out-of-area candidates, or simply close them?
+- Waitlist out-of-area candidates? Decided after M10: no, they are closed at once and no name is asked. A waitlist would be an opt-in offer, added only if the client wants one.
 - Does a person review screening outcomes, and when does a recruiter step in?
