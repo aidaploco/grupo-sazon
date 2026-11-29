@@ -12,7 +12,7 @@ from collections.abc import Callable
 from datetime import datetime
 from importlib import resources
 from typing import Any, Literal, LiteralString, cast
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import psycopg
 from psycopg.rows import dict_row
@@ -574,6 +574,16 @@ class PgStore:
                 (state, state, limit),
             ).fetchall()
         return [ConversationRecord.model_validate(r) for r in rows]
+
+    def record_spoken(self, conversation_id: UUID, body: str, line_id: str, language: str) -> None:
+        """A line the voice said that is not a reply to anything (a hand-over, "are you still
+        there?"), so the transcript shows everything the caller heard."""
+        with self._pool.connection() as conn:
+            conn.execute(
+                "INSERT INTO messages (conversation_id, channel, direction, turn, delivery_key, "
+                "  body, line_id, language) VALUES (%s, 'voice', 'out', 0, %s, %s, %s, %s)",
+                (conversation_id, f"{conversation_id}:spoken:{uuid4()}", body, line_id, language),
+            )
 
     def set_language(self, conversation_id: UUID, language: str) -> None:
         """The language the conversation is held in now. A call changes it only after the caller

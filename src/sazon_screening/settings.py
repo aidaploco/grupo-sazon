@@ -52,6 +52,10 @@ class Settings(BaseSettings):
     # A caller who asks for the other language, or plainly speaks it, is handed to that language's
     # voice (docs/voice.md). The switch is one setting away from off.
     voice_language_switch: bool = True
+    # Diagnostics for trying recognition modes. Never on in a real deployment: the first sets the
+    # recognition language of every step (for example "multi"), the second logs what was heard.
+    voice_stt_language: str | None = None
+    voice_log_transcripts: bool = False
     loop_deadline_s: float = 8.0  # longest a candidate waits before the fixed line goes out
     # One model round for a plain answer: the model saves it and adds a short reaction, and the
     # code attaches the next question. Off until measured against the full suite.

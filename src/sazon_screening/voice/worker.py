@@ -57,6 +57,7 @@ class CallState:
     market: Market
     key: str  # the speech key
     switch: bool = True  # hand over to the other language's voice when asked or needed
+    stt_language: str | None = None  # a diagnostic override of the recognition language
     # Set while the new voice's "shall we continue in Spanish?" is waiting for its answer. That
     # answer is read in code and never reaches the screening, where a "sí" would be saved as one.
     pending_switch: Lang | None = None
@@ -68,7 +69,9 @@ def speech_for(state: CallState, language: Lang) -> dict:
     """The recognition and the voice for a language: they belong to the step, not to the call."""
     return {
         "stt": deepgram.STT(
-            model="nova-3", language=_STT[(language, state.market)], api_key=state.key
+            model="nova-3",
+            language=state.stt_language or _STT[(language, state.market)],
+            api_key=state.key,
         ),
         "tts": deepgram.TTS(model=_TTS[language], api_key=state.key),
     }
@@ -136,25 +139,34 @@ class Screener(Agent):
         state: CallState,
         language: Lang,
         line: str | None = None,
+        line_id: str = "opening",
         ask_pending: bool = False,
     ) -> None:
         super().__init__(
             instructions="unused: every reply comes from handle_turn", **speech_for(state, language)
         )
         self.call, self.state, self.line, self.ask_pending = call, state, line, ask_pending
+        self.line_id = line_id
         self.lang: Lang = language
         self._tasks: list[asyncio.Task[None]] = []
+
+    def _say(self, text: str, line_id: str):
+        """Say a line that is not a reply, and keep it in the transcript: everything the caller
+        heard should be there, and a wrong line (the wrong language named) shows up."""
+        log.info("saying %s in %s", line_id, self.lang)
+        self._start(asyncio.to_thread(self.call.record_spoken, text, line_id, self.lang))
+        return self.session.say(text, allow_interruptions=False)
 
     async def on_enter(self) -> None:
         self.state.language = self.lang
         self.state.misses.heard()
         if self.line:
-            self.session.say(self.line, allow_interruptions=False)
+            self._say(self.line, self.line_id)
         if self.ask_pending:
             # After a refused change: carry on where we were, in the language we came back to.
             question = await asyncio.to_thread(self.call.pending_question, self.lang)
             if question:
-                self.session.say(question, allow_interruptions=False)
+                self._say(question, "handover_question")
 
     async def llm_node(self, chat_ctx, tools, model_settings):
         text = _last_user_text(chat_ctx)
@@ -171,6 +183,11 @@ class Screener(Agent):
             if verdict == "yes":
                 question = await asyncio.to_thread(self.call.pending_question, self.lang)
                 if question:
+                    self._start(
+                        asyncio.to_thread(
+                            self.call.record_spoken, question, "handover_question", self.lang
+                        )
+                    )
                     yield question
                 return
         elif state.switch:
@@ -208,17 +225,24 @@ class Screener(Agent):
             "handing over from %s to %s%s", self.lang, target, " (declined)" if declined else ""
         )
         words = HANDOFF[self.lang]
-        out = session.say(
-            words["decline"] if declined else words["trouble"] if trouble else words["out"],
-            allow_interruptions=False,
-        )
+        kind = "decline" if declined else "trouble" if trouble else "out"
+        out = self._say(words[kind], f"handover_{kind}")
         await out.wait_for_playout()
         if declined:
-            line = HANDOFF[target]["back"]
+            line_id = "handover_back"
         else:
             state.pending_switch = target
-            line = HANDOFF[target]["in"]
-        session.update_agent(Screener(self.call, state, target, line=line, ask_pending=declined))
+            line_id = "handover_in"
+        session.update_agent(
+            Screener(
+                self.call,
+                state,
+                target,
+                line=HANDOFF[target][line_id.removeprefix("handover_")],
+                line_id=line_id,
+                ask_pending=declined,
+            )
+        )
 
 
 server = AgentServer()
@@ -249,6 +273,7 @@ async def entry(ctx: JobContext) -> None:
         record.market,
         settings.deepgram_api_key.get_secret_value(),
         switch=settings.voice_language_switch,
+        stt_language=settings.voice_stt_language,
     )
     await ctx.connect()
     session = AgentSession(
@@ -269,18 +294,25 @@ async def entry(ctx: JobContext) -> None:
     silence = SilenceWatch()
     ending: list[asyncio.Task[None]] = []  # kept: a task nobody holds can be collected mid-way
 
-    def say_and_hang_up(text: str) -> None:
+    def say_recorded(text: str, line_id: str) -> None:
+        """A guard's line: spoken, and in the transcript."""
+        log.info("saying %s in %s", line_id, state.language)
+        asyncio.create_task(
+            asyncio.to_thread(store.record_spoken, conversation_id, text, line_id, state.language)
+        )
+        session.say(text, allow_interruptions=False)
+
+    def say_and_hang_up(text: str, line_id: str) -> None:
         if ending:
             return
-        log.info("saying goodbye, then hanging up")
-        session.say(text, allow_interruptions=False)
+        say_recorded(text, line_id)
         ending.append(asyncio.create_task(hang_up_after_speech(session)))
 
     async def _second_chance() -> None:
         # LiveKit reports "away" once, not again while they stay quiet, so the second look is ours.
         await asyncio.sleep(settings.voice_silence_s + 3)  # +3: the question itself takes a moment
         if session.user_state == "away" and silence.quiet() == "hang_up":
-            say_and_hang_up(CALL_LINES[state.language]["silent_goodbye"])
+            say_and_hang_up(CALL_LINES[state.language]["silent_goodbye"], "silent_goodbye")
 
     rechecks: list[asyncio.Task[None]] = []
 
@@ -288,17 +320,17 @@ async def entry(ctx: JobContext) -> None:
     def _quiet_or_back(event) -> None:
         if event.new_state == "away":
             if silence.quiet() == "ask":
-                session.say(CALL_LINES[state.language]["still_there"], allow_interruptions=False)
+                say_recorded(CALL_LINES[state.language]["still_there"], "still_there")
                 rechecks.append(asyncio.create_task(_second_chance()))
             else:
-                say_and_hang_up(CALL_LINES[state.language]["silent_goodbye"])
+                say_and_hang_up(CALL_LINES[state.language]["silent_goodbye"], "silent_goodbye")
         elif event.new_state == "speaking":
             silence.spoke()
 
     # What the call looked like, without the words (those are personal data and are stored in the
     # transcript anyway): when the caller was heard, when words came back, and when speech was
     # heard but no words came. That last one is the sign of recognition failing.
-    heard = {"speech_at": 0.0, "words_at": 0.0}
+    heard = {"speech_at": 0.0, "words_at": 0.0, "overlap": 0.0}
 
     @session.on("user_state_changed")
     def _log_user_state(event) -> None:
@@ -306,11 +338,17 @@ async def entry(ctx: JobContext) -> None:
         now = asyncio.get_running_loop().time()
         if event.new_state == "speaking":
             heard["speech_at"] = now
+            # Speech over the assistant comes back with no words and is not a language problem.
+            heard["overlap"] = 1.0 if session.agent_state != "listening" else 0.0
         elif event.old_state == "speaking" and event.new_state == "listening":
-            asyncio.get_running_loop().call_later(2.0, _check_words, heard["speech_at"])
+            # Words can arrive up to about two seconds after the speech ends.
+            asyncio.get_running_loop().call_later(3.0, _check_words, heard["speech_at"])
 
     def _check_words(speech_at: float) -> None:
         if heard["words_at"] >= speech_at:
+            return
+        if heard["speech_at"] == speech_at and heard["overlap"]:
+            log.info("speech over the assistant came back with no words (not counted)")
             return
         log.warning("speech was heard but no words came back (recognition missed it)")
         # In an English call, Spanish is what that sounds like to the recogniser. Two in a row:
@@ -339,6 +377,8 @@ async def entry(ctx: JobContext) -> None:
             len(event.transcript),
             event.language,
         )
+        if settings.voice_log_transcripts and event.is_final:
+            log.info("DIAGNOSTIC heard (%s): %s", event.language, event.transcript)
 
     @session.on("agent_state_changed")
     def _log_agent_state(event) -> None:
@@ -346,7 +386,7 @@ async def entry(ctx: JobContext) -> None:
 
     async def _time_limit() -> None:
         await asyncio.sleep(settings.voice_max_call_s)
-        say_and_hang_up(CALL_LINES[state.language]["time_limit"])
+        say_and_hang_up(CALL_LINES[state.language]["time_limit"], "time_limit")
 
     limit = asyncio.create_task(_time_limit())
 

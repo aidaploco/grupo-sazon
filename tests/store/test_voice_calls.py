@@ -22,3 +22,12 @@ def test_an_erased_candidate_takes_their_call_rows_with_them(store, postgres_url
             "SELECT count(*) FROM voice_calls WHERE conversation_id = %s", (c.id,)
         ).fetchone()
     assert left is not None and left[0] == 0
+
+
+def test_a_spoken_line_is_kept_in_the_transcript(store):
+    c = store.create_conversation(channel="web", market="es")
+    store.record_spoken(
+        c.id, "Sure. Let me pass you to my Spanish-speaking colleague.", "handover_out", "en"
+    )
+    spoken = [m for m in store.all_messages(c.id) if m.direction == "out"]
+    assert spoken and spoken[-1].line_id == "handover_out" and spoken[-1].language == "en"

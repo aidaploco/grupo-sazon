@@ -44,6 +44,9 @@ class Call:
         ]
         return said[-1] if said else None
 
+    def record_spoken(self, text: str, line_id: str, language: Lang) -> None:
+        self.store.record_spoken(self.conversation_id, text, line_id, language)
+
     def set_language(self, language: Lang) -> None:
         self.store.set_language(self.conversation_id, language)
 

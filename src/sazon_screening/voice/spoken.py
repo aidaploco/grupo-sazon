@@ -194,23 +194,24 @@ CALL_LINES: dict[Lang, dict[str, str]] = {
 }  # fmt: skip
 
 
-# A change of language is a handoff. The current voice says "out" in its own language; the new
-# voice says "in" in the new one, which doubles as the question whether to carry on in it.
-# "trouble" is the out line when the caller was not being understood, "decline" the out line of the
-# new voice when they did not want the change, and "back" the old voice's first words on returning.
+# A change of language is a handoff. Each line is said in the language of its key:
+#   out, trouble  said by the voice that is handing over; they name the OTHER language
+#   decline       said by the new voice when the caller refuses; it names the language going back
+#   in, back      said by the new voice, in its own language, as the first words after the swap
+# The new voice only asks, in a few words: the old voice has already explained.
 HANDOFF: dict[Lang, dict[str, str]] = {
     "en": {
-        "out": "Sure. Let me pass you to my English-speaking colleague.",
-        "trouble": "I'm sorry, I'm having trouble understanding you. Let me pass you to my English-speaking colleague.",
-        "in": "Hi, I'm Grupo Sazón's automated assistant. Shall we continue in English?",
-        "decline": "No problem, let's carry on in English.",
+        "out": "Sure. Let me pass you to my Spanish-speaking colleague.",
+        "trouble": "I'm sorry, I'm having trouble understanding you. Let me pass you to my Spanish-speaking colleague.",
+        "in": "Hi, shall we continue in English?",
+        "decline": "No problem, let's carry on in Spanish.",
         "back": "Sorry for the mix-up.",
     },
     "es": {
-        "out": "Claro. Te paso con mi colega que habla español.",
-        "trouble": "Perdona, no te estoy entendiendo bien. Te paso con mi colega que habla español.",
-        "in": "Hola, soy el asistente automático de Grupo Sazón. ¿Seguimos en español?",
-        "decline": "Sin problema, seguimos en español.",
+        "out": "Claro. Te paso con mi colega que habla inglés.",
+        "trouble": "Perdona, no te estoy entendiendo bien. Te paso con mi colega que habla inglés.",
+        "in": "Hola, ¿seguimos en español?",
+        "decline": "Sin problema, seguimos en inglés.",
         "back": "Perdona la confusión.",
     },
 }
