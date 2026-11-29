@@ -13,7 +13,7 @@ import asyncio
 import json
 import logging
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from uuid import UUID
 
@@ -68,7 +68,7 @@ def _runtime() -> tuple[Settings, PgStore, Deps]:
     # caller feels (docs/one-round.md). The text chat keeps whatever ONE_ROUND says.
     settings = get_settings().model_copy(update={"one_round": True})
     store = PgStore(settings.database_url, max_size=4)
-    return settings, store, build_agent(settings, store).deps
+    return settings, store, replace(build_agent(settings, store).deps, keep_language=True)
 
 
 class _NoModel(llm.LLM):
@@ -228,6 +228,38 @@ async def entry(ctx: JobContext) -> None:
                 say_and_hang_up(CALL_LINES[state.language]["silent_goodbye"])
         elif event.new_state == "speaking":
             silence.spoke()
+
+    # What the call looked like, without the words (those are personal data and are stored in the
+    # transcript anyway): when the caller was heard, when words came back, and when speech was
+    # heard but no words came. That last one is the sign of recognition failing.
+    heard = {"speech_at": 0.0, "words_at": 0.0}
+
+    @session.on("user_state_changed")
+    def _log_user_state(event) -> None:
+        log.info("caller %s -> %s", event.old_state, event.new_state)
+        now = asyncio.get_running_loop().time()
+        if event.new_state == "speaking":
+            heard["speech_at"] = now
+        elif event.old_state == "speaking" and event.new_state == "listening":
+            asyncio.get_running_loop().call_later(2.0, _check_words, heard["speech_at"])
+
+    def _check_words(speech_at: float) -> None:
+        if heard["words_at"] < speech_at:
+            log.warning("speech was heard but no words came back (recognition missed it)")
+
+    @session.on("user_input_transcribed")
+    def _log_words(event) -> None:
+        heard["words_at"] = asyncio.get_running_loop().time()
+        log.info(
+            "words %s (%d characters, %s)",
+            "final" if event.is_final else "partial",
+            len(event.transcript),
+            event.language,
+        )
+
+    @session.on("agent_state_changed")
+    def _log_agent_state(event) -> None:
+        log.info("assistant %s -> %s", event.old_state, event.new_state)
 
     async def _time_limit() -> None:
         await asyncio.sleep(settings.voice_max_call_s)

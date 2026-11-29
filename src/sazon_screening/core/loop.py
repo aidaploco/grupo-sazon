@@ -206,12 +206,22 @@ def _pending_note(outcome: str | None, market: Market | None = None) -> str:
 
 
 def volatile_prompt(
-    plan: _Plan, fields: dict[Field, FieldValue], today: date, market: Market | None = None
+    plan: _Plan,
+    fields: dict[Field, FieldValue],
+    today: date,
+    market: Market | None = None,
+    pinned: str | None = None,
 ) -> str:
     """What changes every turn: the date, where we are, and what is saved."""
     held = "\n".join(f"- {f.value}: {v.raw}" for f, v in fields.items()) or "(nothing yet)"
+    language_note = (
+        f"This is a spoken call in {pinned}. Reply in {pinned} whatever the latest message looks "
+        "like: a stray word or a greeting in another language is not a change of language.\n"
+        if pinned
+        else ""
+    )
     return f"""Today is {today:%A %Y-%m-%d}.
-Where we are: pending question = {plan.pending_field or "(none)"}.{_pending_note(plan.pending_outcome, market)}
+{language_note}Where we are: pending question = {plan.pending_field or "(none)"}.{_pending_note(plan.pending_outcome, market)}
 Answers saved so far:
 {held}"""
 
@@ -746,7 +756,8 @@ def run_loop_turn(
     options = deps.loop_options
     if options.cache_friendly:
         system = stable_prompt(options.one_round)
-        volatile = volatile_prompt(plan, fields, run.today, record.market)
+        pinned = {"es": "Spanish", "en": "English"}[record.language] if deps.keep_language else None
+        volatile = volatile_prompt(plan, fields, run.today, record.market, pinned)
     else:
         system, volatile = system_prompt(record, plan, fields, run.today), ""
 

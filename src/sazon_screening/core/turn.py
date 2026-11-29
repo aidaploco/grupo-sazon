@@ -75,6 +75,9 @@ class Deps:
     tool_llm: ToolLoop | None = None
     # Screens every message after consent for injection and abuse, beside the loop. None: off.
     guard: InputGuard | None = None
+    # A call keeps its language: a stray "Hello?" in a Spanish call must not turn the replies into
+    # English the Spanish voice cannot speak. Changing language is a handover, not a message.
+    keep_language: bool = False
     loop_options: LoopOptions = field(default_factory=LoopOptions)
 
 
@@ -266,6 +269,8 @@ def _run_turn(
     # One language for every fixed line this turn: the model's own report if it wrote a reply,
     # else the safety net's read, else a code guess from the words, else what we had.
     language = resolve_language(plan.language, plan.net_language, text, record.language)
+    if deps.keep_language:
+        language = record.language
     if detect_language(text) is None:
         # A message with no language in it (a name, a city, "why?") says nothing about language:
         # the model's read of "Marco Diaz" or "new york" flipped an English chat to Spanish.

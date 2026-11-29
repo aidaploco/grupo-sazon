@@ -118,3 +118,25 @@ def test_mentioning_a_language_in_an_answer_is_not_a_switch_request():
 def test_asking_for_the_language_already_being_spoken_is_nothing():
     assert switch_request("Spanish please", "es") is None
     assert switch_request("English please", "en") is None
+
+
+def test_a_stray_english_word_does_not_turn_a_spanish_call_into_english(store, postgres_url):
+    from dataclasses import replace
+
+    chat = Chat(store, postgres_url)
+    call = Call(replace(chat.deps, keep_language=True), chat.store, chat.id)
+    call.hear("sí")
+    chat.llm.updates.append(update(language="en"))  # the model reads "Hello?" as English
+    heard = call.hear("Hello?")
+    assert heard.text == ES["reask_licence"]  # still Spanish: the voice cannot speak English well
+    assert chat.record.language == "es"
+
+
+def test_without_the_pin_the_same_word_does_flip_the_language(store, postgres_url):
+    chat = Chat(store, postgres_url)
+    call = Call(chat.deps, chat.store, chat.id)
+    call.hear("sí")
+    chat.llm.updates.append(update(language="en"))
+    assert (
+        call.hear("Hello?").text != ES["reask_licence"]
+    )  # the text chat keeps following the words
