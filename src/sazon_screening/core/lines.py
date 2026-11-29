@@ -29,7 +29,7 @@ _ES: dict[str, str] = {
         "Sin problema, no guardaré nada. Si cambias de opinión, vuelve a escribirnos cuando quieras."
     ),
     # Questions, in Phase 1 order.
-    "ask_licence": "Gracias. Primera pregunta: ¿tienes carnet de conducir?",
+    "ask_licence": "Perfecto, empecemos. ¿Tienes carnet de conducir?",
     "ask_city": "¿En qué ciudad vives?",
     "ask_availability": "¿Qué disponibilidad tienes: tiempo completo, medio tiempo o fines de semana?",
     "ask_schedule": "¿Y qué horario prefieres: mañana, tarde, noche o flexible?",
@@ -89,7 +89,7 @@ _EN: dict[str, str] = {
         "No problem, I won't save anything. If you change your mind, just message us again."
     ),
     # Questions, in Phase 1 order.
-    "ask_licence": "Thanks. First question: do you have a driver's licence?",
+    "ask_licence": "Great, let's start. Do you have a driver's licence?",
     "ask_city": "Which city do you live in?",
     "ask_availability": "What's your availability: full-time, part-time or weekends?",
     "ask_schedule": "And which schedule do you prefer: morning, afternoon, evening or flexible?",

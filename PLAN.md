@@ -225,7 +225,7 @@ Never cut. Work on branch `m10-ship`. **No behaviour changes in M10**: anything 
 - No external erasure log, which restoring a backup needs.
 - Phase 1 promised an optional phone field on the web start page (§6 fix 2) and a reapplying candidate being pre-filled from kept data; neither is built.
 - Stale comments in `states.py` and `ports.py`: fixed in M10.
-- Wording: in the real-model sample runs nearly every model-written question starts with "Gracias." or "Thanks.". Tell the prompt to vary the acknowledgement (a behaviour change, so measured first).
+- Wording ("Gracias."/"Thanks." opening nearly every reply): fixed after M10 by changing the prompt and the first fixed question; checked by eye on real-model runs only, not measured.
 
 ### M11 — Stretch
 

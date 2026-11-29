@@ -116,6 +116,27 @@ def test_out_of_area_runs_in_english(store):
     assert last.reply == line("close_out_of_area", "en", name="Ana Lopez")
 
 
+def test_a_message_with_no_language_in_it_does_not_switch_the_conversation_language(store):
+    """Seen live: the model read "new york" or "Marco Diaz" as Spanish and the chat flipped, so the
+    out-of-area close came out in Spanish for an English applicant."""
+    chat = en_chat(store)
+    chat.say(
+        "yes, I have a licence",
+        [save(Field.LICENCE, "yes, I have a licence", "yes")],
+        reply("Great.", "city", "en"),
+    )
+    chat.say(
+        "Madrid", [save(Field.CITY, "Madrid", "Madrid")], reply("Madrid.", "availability", "es")
+    )
+    assert chat.record.language == "en"
+    chat.say(
+        "part-time",
+        [save(Field.AVAILABILITY, "part-time", ["part_time"])],
+        reply("Ok.", "schedule", "en"),
+    )
+    assert chat.record.language == "en"
+
+
 def test_consent_declined_closes_in_english_and_stores_nothing(store):
     chat = LoopChat(store, EARLY, language="en", consent="no thanks")
     assert chat.consent_result.reply == EN["close_consent_declined"]

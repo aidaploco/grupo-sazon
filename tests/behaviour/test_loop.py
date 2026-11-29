@@ -785,6 +785,21 @@ def test_an_unsettled_out_of_area_confirmation_is_asked_again_not_replaced_by_th
     assert chat.record.state is State.IN_PROGRESS
 
 
+def test_a_reply_that_does_not_give_the_name_after_an_out_of_area_city_asks_for_the_name_again(
+    chat,
+):
+    """Reported live: "why?" at the name question sent the applicant back to the city question."""
+    _out_of_area(chat)
+    chat.say("sí", [("resolve_confirmation", {"answer": "yes"})], reply("Vale.", "name"))
+    assert chat.record.pending_outcome == "out_of_area_name:Lima"
+    result = chat.say("¿por qué?", [], reply("Es para guardar tus datos.", "name"))
+    assert result.reply != ES["ask_city"]
+    assert chat.record.pending_outcome == "out_of_area_name:Lima"
+    assert chat.record.pending_field == Field.NAME.value
+    last = chat.say("Ana López", [save(Field.NAME, "Ana López")], reply("Gracias.", None))
+    assert last.state is State.DISQUALIFIED and chat.record.outcome_reason.value == "out_of_area"
+
+
 def test_the_confirmation_can_still_be_settled_on_the_next_try(chat):
     _out_of_area(chat)
     chat.say("Sí, ahí vivo, en Lima", [save(Field.CITY, "Lima")], reply("Entiendo.", "city"))

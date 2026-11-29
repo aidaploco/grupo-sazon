@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 from pydantic import JsonValue
 
 from sazon_screening.core.confirm import judge, quick
-from sazon_screening.core.language import resolve_language
+from sazon_screening.core.language import detect_language, resolve_language
 from sazon_screening.core.lines import ASK_LINE, confirm_summary, line, readback
 from sazon_screening.core.models import (
     FIELD_ORDER,
@@ -262,6 +262,10 @@ def _run_turn(
     # One language for every fixed line this turn: the model's own report if it wrote a reply,
     # else the safety net's read, else a code guess from the words, else what we had.
     language = resolve_language(plan.language, plan.net_language, text, record.language)
+    if detect_language(text) is None:
+        # A message with no language in it (a name, a city, "why?") says nothing about language:
+        # the model's read of "Marco Diaz" or "new york" flipped an English chat to Spanish.
+        language = record.language
     reply = _compose(plan, language, record.market)
     commit = TurnCommit(
         conversation_id=record.id,
