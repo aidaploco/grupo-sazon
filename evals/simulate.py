@@ -115,6 +115,10 @@ def make_arm(arm: str, store: PgStore, settings: Settings) -> Agent:
 
 
 class Simulator:
+    """The simulated applicant, played by Claude Haiku. Not by the model under test: the agent runs
+    on OpenAI by default, so a Claude applicant is not its own vendor (the Claude arms are the
+    exception). It is only ever the applicant; scoring is code, not a model (docs/verification.md)."""
+
     def __init__(self, key: str) -> None:
         self._client = anthropic.Anthropic(api_key=key, timeout=40.0)
         self.usage = {
