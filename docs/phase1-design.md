@@ -2,104 +2,83 @@
 
 Aida Ploco · values marked ASSUMED are mine, not the client's
 
-> **Status: designed first, then built; this is the design as built.** Where the build changed the first draft the text says so (the stall time, the re-ask limit, out-of-area applicants no longer waitlisted). Two things were promised and not built: the optional phone field on the web start page (so no phone validation and no country-code time zone there: quiet hours follow the Spain or Mexico market) and pre-filling a reapplication from kept data. The agent is a tool loop, not the fixed flow this document first assumed ([`tool-loop-evaluation.md`](tool-loop-evaluation.md)); the rules below hold either way. What was built, and when, is in [`PLAN.md`](../PLAN.md).
+> **The design as built.** Not built: an optional phone field on the web start page (quiet hours follow the Spain or Mexico market instead) and pre-filling a reapplication. The agent is a tool loop, not the fixed flow first assumed ([`tool-loop-evaluation.md`](tool-loop-evaluation.md)). What was built, and when: [`PLAN.md`](../PLAN.md).
 
-## 1. Goals & principles
+## 1. Goals and principles
 
-The agent screens every applicant by chat and hands recruiters only candidates worth a call, each with a structured summary.
+Screen every applicant by chat (or a browser call, [`voice.md`](voice.md)) and hand recruiters only people worth a call, with a structured summary.
 
-- **The model talks and extracts; code decides.** The LLM proposes structured field updates. Deterministic code validates them, picks the next stage and makes every disqualification. Licence = No disqualifies in code, never by model judgement.
-- **Explicit state machine.** A transition table defines the legal moves; anything else is rejected. Every change appends a history row that is never edited.
-- **Channel-agnostic flow.** Text-first (WhatsApp-style); the same stages and rules also run as a call in the browser ([`voice.md`](voice.md)).
+- **The model talks and reads; code decides.** Code validates every value, picks the next stage and makes every disqualification. "No licence" disqualifies in code, never on the model's judgement.
+- **An explicit state machine.** A table of legal moves is the only way a state changes; every change is kept in a history that is never edited.
 - **Never guess, never promise.** No unvalidated value is stored; no job, pay or hiring outcome is promised.
 
-## 2. Conversation stages & branching
+## 2. Stages and branching
 
-One question per message. Fields volunteered early are accepted and not re-asked.
+One question per message; facts volunteered early are kept, not asked again.
 
-1. **Opening** — greet, say it is an automated assistant for Grupo Sazón, one-line privacy notice, ask to continue. Declined → close politely, `abandoned (consent_declined)`, no answers stored.
-2. **Driver's licence** — first, because it is the cheapest disqualifier. No → `disqualified`. "In process" or foreign → `needs_review`. Vehicle unclear → one clarifying question, `needs_review` only if still unclear.
-3. **City/zone** — a clearly named city outside the service areas, confirmed once → close at once as `disqualified (out_of_area)`; no name is asked and no waitlist is kept (changed after the first design, which asked for a name for a waitlist).
-4. **Availability**
-5. **Preferred schedule**
-6. **Experience** — years, then platform; "none" skips the platform question and is valid.
-7. **Start date**
-8. **Name** — captured whenever volunteered, asked here if still missing. It comes late so rejected candidates share as little as possible.
-9. **Read-back** — all fields in one message. A correction loops to that field, then back here.
-10. **Close** — outcome-specific message; summary to the recruiter.
+1. **Opening.** Automated assistant, one-line privacy notice, asks to continue. Declined, or unreadable twice: close politely, `abandoned (consent_declined)`, nothing kept.
+2. **Driver's licence**, first because it is the cheapest disqualifier. No: `disqualified`. In process or foreign: `needs_review`. Vehicle unclear: ask once, `needs_review` if still unclear.
+3. **City**, matched to the service areas (ASSUMED: Madrid, Barcelona, Valencia, Sevilla, Málaga; CDMX, Guadalajara, Monterrey, Puebla). A near match is confirmed; a clear city outside them, confirmed once, ends at once as `disqualified (out_of_area)`, with no name asked.
+4. **Availability**, 5. **schedule**, 6. **experience** (years, then platform; "none" skips the platform), 7. **start date**, 8. **name**, asked last so rejected people share as little as possible, though it is taken whenever volunteered.
+9. **Read-back** of every answer in one message; a correction goes back to that field, then to the read-back.
+10. **Close**, worded for the outcome, and the summary for the recruiter.
 
-| From | To | Trigger |
+| From | To | When |
 |---|---|---|
-| new | in_progress | opening sent |
-| in_progress | qualified | all fields valid and confirmed |
-| in_progress | disqualified | licence = No, or out of area |
-| in_progress | needs_review | ambiguous licence, or any field unvalidated |
-| in_progress | stalled | 10 min without a reply |
-| stalled | in_progress | any reply |
-| stalled | abandoned | 72h of silence |
-| in_progress | abandoned | consent declined |
+| in_progress | `qualified` | every field valid and confirmed |
+| in_progress | `disqualified` | licence is no, or out of area |
+| in_progress | `needs_review` | licence unclear, or a field that could not be validated |
+| in_progress | stalled | 10 minutes without a reply |
+| stalled | in_progress / `abandoned` | any reply / about 72 hours of silence |
+| in_progress | `abandoned` | consent declined |
 
-Terminal states (`qualified`, `disqualified`, `needs_review`, `abandoned`) have no outgoing transitions. Reapplying or resuming after abandonment opens a new conversation (not pre-filled from kept data; see the status note).
+Terminal states (`qualified`, `disqualified`, `needs_review`, `abandoned`) have no way out; reapplying opens a new conversation.
 
-## 3. Data fields & validation
+## 3. Fields and validation
 
-All rules run in code. A partial answer is not a decline: confirm what was given, ask for the rest.
+All rules run in code; a partial answer is not a decline (confirm what was given, ask for the rest).
 
 | Field | Rule |
 |---|---|
-| Full name (required) | ≥2 characters with letters; not a greeting or "yes/no" |
-| Driver's licence | yes / no / ambiguous, with ES/EN synonyms (carnet, licencia, permiso de conducir). "Tengo moto pero no carnet" → ambiguous, ask once which vehicle |
-| City/zone | Matched against the service-area config, accent- and case-insensitive; fuzzy matches are confirmed ("¿Madrid, España?"); a city of the other market (Guadalajara in a Spain chat) is confirmed with its country |
-| Availability | full-time / part-time / weekends (a list: "part-time and weekends" is a real answer) |
-| Preferred schedule | morning / afternoon / evening / flexible |
-| Experience | Years 0–40, parsed from digits or words; 0 is valid. Platform from a known list (Glovo, Uber Eats…) or free-text "other" |
-| Start date | Parsed from ES/EN relative phrases ("el lunes", "next week"); not in the past; more than 60 days out is valid but noted for the recruiter |
-| Phone | Taken from the channel, validated as E.164; never typed by the model. Not built for the web chat, which takes no phone |
+| Name | at least two characters with letters; not a greeting or "yes" |
+| Licence | yes, no or unclear, in Spanish and English wording; "tengo moto pero no carnet" is unclear, asked once |
+| City | service-area list, accent and case blind; fuzzy matches confirmed; a city of the other market is confirmed with its country |
+| Availability, schedule | full-time, part-time, weekends (a list: "part-time and weekends" is real); morning, afternoon, evening, flexible |
+| Experience | years 0 to 40 (0 is valid), and the platform from a known list or "other" |
+| Start date | a real date, not in the past; over 60 days out is accepted and noted |
 
-**Re-asks:** at most 4 per field (raised from 2: the screening runs without a person in the conversation, so the agent gets more chances to settle an unclear answer itself), each rephrased with an example; an unclear licence gets 2 clarifying questions, and availability gets 2 (an answer like "just a one-time gig" fits no option, so asking again does not help: the agent says once what the positions are, then the recruiter gets their words and the chat moves on). After that, an unreadable licence or city answer hands off immediately; other fields are marked `needs_review` and the flow continues, ending in `needs_review`, not `qualified`.
+At most four re-asks per field (two for availability: "just a one-time gig" fits no option), each reworded with an example. After that an unreadable licence or city goes to a recruiter at once; any other field is marked unvalidated and the flow goes on, ending in `needs_review`, never `qualified`.
 
-**Service areas (ASSUMED placeholder):** Spain — Madrid, Barcelona, Valencia, Sevilla, Málaga. Mexico — CDMX, Guadalajara, Monterrey, Puebla.
+## 4. Personality
 
-## 4. Agent personality
+A helpful hiring assistant, not a form: friendly, brisk, a little warm; first names, informal "tú", no slang, at most one emoji and only if the applicant uses one. It says it is automated and never claims to be human. Personality changes tone, never permissions.
 
-A helpful hiring assistant, not a bot reading a form: friendly, brisk, respectful, a little warm. First-name basis, *tú* in neutral Spanish, no slang or regional jokes. At most one emoji, and only if the candidate uses them. It says it is automated and never pretends to be human. No pay, benefits or legal advice: it answers from a small FAQ or says a recruiter will confirm, logs the question, and returns to the pending field. Persona changes tone only, never permissions.
+## 5. Tone and length
 
-## 5. Tone & length for messaging
-
-- 1–2 short sentences, about 220 characters at most; one question per message.
-- Acknowledge the last answer in a few words, then ask.
-- Plain words, no corporate phrases, no lists, markdown or headers. Numbers and dates written the way people text.
-- About 12 agent turns for a clean run. The read-back is the only longer message.
+One or two short sentences (about 220 characters at most), one question each, a few words acknowledging the last answer, plain words, no lists or markdown. About twelve agent messages for a clean run; the read-back is the only long one.
 
 ## 6. Edge cases
 
 | Case | Handling |
 |---|---|
-| **Candidate stops responding** | `stalled` after 10 min (shortened from 30: a stalled conversation costs nothing and only starts the nudge clock). A scheduled sweeper reads state (no in-memory timers): nudge at ~4h, again at ~24h, `abandoned` at ~72h, measured from the pending question; nudges do not reset the clock. Nothing sent 21:00–08:00 local time (zone from the city, else the market). Partial data is kept; a reply resumes at the first missing field. If the channel restricts free-form messages after 24h, nudges use pre-approved canonical lines. Timings are defaults to tune from data. |
-| **Invalid or ambiguous answer** | See §3. Each failure has a typed outcome (`licence_no`, `not_in_service_area`, `ambiguous_availability`, `date_in_past`…) mapped to a fixed reply, a retryable flag and a next step. |
-| **Language switch (ES ↔ EN)** | Detected per message; reply in the dominant language of the latest message, mid-sentence mixes included. Never ask "which language?". Fixed lines (opening, disqualification, out-of-area, qualified close, nudge, handoff, fallback) are written natively in both. A Spain/Mexico overlay adjusts vocabulary (carnet/licencia, móvil/celular) and cannot relax any rule. On a voice call the language is the one chosen on the page. |
-| Corrects an earlier answer | Append a correction; the old value stays in history. At the read-back the agent confirms only what changed. |
-| "Am I hired?" / pay | Can't say; a recruiter will confirm. Back to the pending field. |
-| Off-topic, abuse, injection | One polite redirect; flagged for a human. Internal rules never echoed. |
-| Duplicate messages | Deduplicated on the channel message id. |
-| Protected attributes, minors | Never asks age, nationality, gender or family status; if volunteered, not a decision input. |
-| Privacy (GDPR / LFPDPPP intent) | Consent notice, minimal collection, PII out of logs and traces, defined retention, deletion on request. |
+| **Stops responding** | A sweeper reads the state (no in-memory timers): a nudge at about 4 h and 24 h, abandoned at about 72 h, all from the unanswered question; nothing is sent from 21:00 to 08:00 local time. Answers are kept; a reply resumes at the first missing field. |
+| **Invalid answer** | Each failure has a named outcome (`licence_no`, `date_in_past`, …) with a fixed reply, a re-ask limit and a next step. |
+| **Language (ES and EN)** | Detected on every message; the reply follows the latest, mixes included, and never asks "which language?". Fixed lines exist natively in both, with a Spain/Mexico vocabulary layer that never relaxes a rule. On a call the language is the one chosen on the page. |
+| "Am I hired?", pay | No promise and no figure: a recruiter will confirm. Back to the question. |
+| Corrections, off-topic, abuse, injection | A correction is appended, the old value stays in history, and only what changed is confirmed. Off-topic or hostile input gets one polite redirect and a flag; internal rules are never repeated. |
+| Duplicates, protected traits | Messages are deduplicated on the channel's id. Age, nationality and gender are never asked, and never a decision input if volunteered. |
+| Privacy | Consent first, nothing stored before it, deletion on request and after a retention period (ASSUMED 180 days). |
 
-## 7. Qualified vs disqualified paths
+## 7. After the conversation
 
-| Outcome | Candidate hears | System does |
-|---|---|---|
-| `qualified` | A recruiter will contact them about next steps | Recruiter queue with summary |
-| `disqualified` — no licence | Polite and final; can reapply once they have a licence | Closed with reason |
-| `disqualified` — out of area | Honest: no openings in their zone yet; they can apply again if that changes | Recorded as `out_of_area`, no name asked |
-| `needs_review` | A person will follow up | Recruiter gets the summary, open point highlighted |
-| `abandoned` (silence) | They can resume anytime | Partial data kept until retention expires; consent declined stores nothing |
+- **`qualified`:** a recruiter will be in touch; the conversation goes to the recruiter queue with its summary.
+- **`disqualified`, no licence:** polite and final; they can reapply with a licence. Closed with the reason.
+- **`disqualified`, out of area:** no openings there yet, they can apply again if that changes. Recorded as `out_of_area`.
+- **`needs_review`:** a person will follow up; the summary highlights the open point.
+- **`abandoned`:** they can come back any time; answers are kept until retention (none if consent was declined).
 
-A recruiter can advance or reject a finished conversation and correct an answer (with a reason, marked "edited by recruiter"). Either sits next to the agent's result, never over it, and the applicant is told nothing.
+A recruiter can also advance or reject a finished conversation, or correct an answer (with a reason, marked "edited by recruiter"); either sits beside the agent's result, never over it.
 
-## 8. Assumptions & open questions
+## 8. Assumptions and open questions
 
-- Service-area list is a placeholder; I need the real one, ideally by zone.
-- Does licence class matter (moto vs car), and does it vary by location?
-- Minimum age and work-permit checks are assumed to stay with recruiters.
-- Do recruiters want out-of-area candidates waitlisted? Today they are simply closed; a waitlist would be an opt-in offer.
+The real service-area list, ideally by zone; whether licence class (moto or car) matters; whether age and work-permit checks stay with recruiters; whether the client wants a waitlist for out-of-area applicants (today they are closed).
