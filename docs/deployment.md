@@ -87,6 +87,13 @@ Today only the worker configures logging, and the API's own log lines do not car
 
 **Not measured.** Nothing has been load-tested. These figures are arithmetic on measured per-turn numbers, not a test of 10,000 applicants. The first step before launch is a load test against a staging stack with the model calls stubbed, then a small live pilot.
 
+**Voice.** The figures above are for chat. A spoken call is a different cost and capacity shape; none of this is measured here, it is an estimate from the vendors' pages as they read when this was written (check them before relying on any number).
+
+- **Cost per call.** Recognition about $0.0048 a minute (Deepgram's pay-as-you-go streaming rate, shown as promotional) plus about $0.0013 a minute for keyterm prompting, which is a separate add-on; speech about $0.030 per 1,000 characters of text spoken (a screening call speaks about 1,300); the model about a cent; WebRTC time a fraction of a cent. A six-minute call is about nine cents against about one cent for a chat, so roughly ten times. LiveKit also bills "agent session minutes" ($0.01 a minute) for agents deployed on LiveKit Cloud; the worker here is self-hosted, which that page does not price separately.
+- **Capacity.** LiveKit's guidance for a self-hosted agent server is 4 cores and 8 GB for 10 to 25 concurrent calls, scaled out by adding servers (job dispatch is round-robin and a server stops taking jobs when its CPU passes a threshold, 0.7 by default). Deepgram's pay-as-you-go limits are 150 concurrent recognition streams and 45 concurrent speech streams per project; higher limits are by contract.
+- **At 10,000 a week.** If one applicant in ten chose a call, a launch hour of about 190 starts is about 19 calls an hour and roughly two at once: one worker and far under the vendors' limits. The risk with voice is quality (recognition misses words on a loaded machine; a call cannot change language), not capacity.
+- **What is kept.** LiveKit Cloud records audio, transcripts, traces and logs for a session when the project allows it and keeps them 30 days by default; the worker turns that off per session (`record=False`).
+
 ## 7. Gaps found while writing this (to fix before production)
 
 - **Rollback is unsafe.** The record types (`ConversationRecord`, `FieldValue`) reject fields they do not know, and the store reads whole rows. A newer column on `conversations`, or the newer `edited_by` key on an answer (migration 007), makes an older image fail on those rows. Fix: let the read-side records ignore unknown fields, keep writes strict, and test an old image against a newer database.
