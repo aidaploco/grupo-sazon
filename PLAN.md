@@ -205,7 +205,7 @@ Built on branch `m5-sweeper-and-nudges` (2026-11-26).
 Never cut. Work on branch `m10-ship`. **No behaviour changes in M10**: anything found goes on the list at the end of this section, for a separate PR.
 
 - [ ] README final: setup, architecture, decisions with rejected alternatives, the model choice, improvements, known limits, three sample conversations (ES qualified, EN disqualified, code-switched `needs_review`) at the very end.
-- [x] Process design document, two pages when printed: `docs/process-design.md` (the long form stays in `docs/phase1-design.md`).
+- [x] Process design document: `docs/phase1-design.md` (a two-page short form was written first and merged into it later).
 - [x] Design docs, labelled as designs: `docs/ats-integration.md` and `docs/deployment.md` (deployment, monitoring, and the scale section, worked from the measured per-turn numbers). Each was reviewed against the code, which changed both. The spec lists ATS and deployment design as optional bonus features, not required deliverables; the WhatsApp design is not started.
 - [ ] Presentation prep (spec Phase 3): a 15-minute product narrative, a 15-minute architecture walkthrough, and a one-page "scaling to 10K candidates/week and what I'd improve". I should be able to explain every file in `core/`, since the spec expects me to understand what the AI wrote.
 - [ ] Reconcile the repo against the §1 deliverables; clean-clone test of the README; a full mutation run for a current tally. The demo video (5 to 10 minutes) is Aida's to record: a shot list with exact inputs is the deliverable here.

@@ -152,7 +152,7 @@ Haiku and Luna were ruled out as the conversation model because they sometimes a
 
 | Asked for | Status | Where |
 |---|---|---|
-| Phase 1: process design, 1-2 pages | Done | [`docs/process-design.md`](docs/process-design.md) (the full rules: [`docs/phase1-design.md`](docs/phase1-design.md)) |
+| Phase 1: process design | Done | [`docs/phase1-design.md`](docs/phase1-design.md) |
 | Conversational agent, validation, history, storage, summary, error handling | Done | `src/sazon_screening/core/`, Postgres, the recruiter record |
 | Structured JSON output with all screening fields | Done | `data` in `GET /api/recruiter/conversations/{id}` (typed values, status, the applicant's words) |
 | Recruiter tool | Done | `/recruiter`: list, analytics, detail, advance, reject, correct, erase |
@@ -233,7 +233,7 @@ compose.yaml      db, api, worker, voice worker, web
 
 **Start here**
 
-- [`docs/process-design.md`](docs/process-design.md): the process design in two pages (the Phase 1 document). [`docs/phase1-design.md`](docs/phase1-design.md) is the same design in full, with every rule.
+- [`docs/phase1-design.md`](docs/phase1-design.md): the Phase 1 process design: stages, rules, fields, tone, edge cases and outcomes.
 - [`docs/sample-conversations.md`](docs/sample-conversations.md): five real runs, printed as stored.
 - [`docs/architecture.md`](docs/architecture.md): how it works in detail: the guards, recruiter actions, analytics, structured output, layering and one-round turns (with what was measured).
 
