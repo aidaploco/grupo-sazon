@@ -20,7 +20,13 @@ from pydantic import JsonValue
 from sazon_screening.core.areas import LOOKUP
 from sazon_screening.core.confirm import judge, quick
 from sazon_screening.core.language import detect_language, resolve_language
-from sazon_screening.core.lines import ASK_LINE, confirm_summary, line, readback
+from sazon_screening.core.lines import (
+    ASK_LINE,
+    confirm_summary,
+    line,
+    readback,
+    readback_changed,
+)
 from sazon_screening.core.models import (
     FIELD_ORDER,
     READBACK,
@@ -75,6 +81,9 @@ class Deps:
     tool_llm: ToolLoop | None = None
     # Screens every message after consent for injection and abuse, beside the loop. None: off.
     guard: InputGuard | None = None
+    # A call keeps its language: a stray "Hello?" in a Spanish call must not turn the replies into
+    # English the Spanish voice cannot speak. Changing language is a handover, not a message.
+    keep_language: bool = False
     loop_options: LoopOptions = field(default_factory=LoopOptions)
 
 
@@ -84,6 +93,7 @@ class TurnResult:
     state: State
     duplicate: bool = False
     stats: dict[str, Any] | None = None  # how the turn ran: calls, tokens, reply source
+    line_id: str | None = None  # which fixed line the reply is ("readback"), or "model_reply"
 
 
 @dataclass
@@ -193,7 +203,8 @@ def handle_turn(
             break
         commit, reply, stats = commit_and_text
         if deps.store.commit_turn(commit).ok:
-            return TurnResult(reply, commit.new_state or record.state, stats=stats)
+            line_id = commit.outbound.line_id if commit.outbound else None
+            return TurnResult(reply, commit.new_state or record.state, stats=stats, line_id=line_id)
     record = deps.store.get_conversation(conversation_id)
     return TurnResult(line("fallback", record.language, market=record.market), record.state)
 
@@ -264,6 +275,8 @@ def _run_turn(
     # One language for every fixed line this turn: the model's own report if it wrote a reply,
     # else the safety net's read, else a code guess from the words, else what we had.
     language = resolve_language(plan.language, plan.net_language, text, record.language)
+    if deps.keep_language:
+        language = record.language
     if detect_language(text) is None:
         # A message with no language in it (a name, a city, "why?") says nothing about language:
         # the model's read of "Marco Diaz" or "new york" flipped an English chat to Spanish.
@@ -321,6 +334,10 @@ def _compose(plan: _Plan, lang: Lang, market: Market) -> str:
         return f"{plan.ack} {line(reply_id, lang, market=market)}"
     if reply_id == "readback" and plan.readback_fields is not None:
         return readback(plan.readback_fields, lang, market)
+    if reply_id == "readback_changed" and plan.readback_fields is not None:
+        changed = [w for w in plan.writes if w.source == "correction"]
+        latest = {w.field: w.value for w in changed}  # a field changed twice counts once
+        return readback_changed(list(latest.items()), lang, market)
     variables = dict(plan.reply_vars)
     if "city" in variables and reply_id == "confirm_city":
         variables["city"] = city_label(str(variables["city"]), market, lang)
@@ -645,7 +662,7 @@ def _store(
     plan.reasks.pop(current.value, None)
 
 
-def _ask_next(plan: _Plan, fields: dict[Field, FieldValue]) -> None:
+def _ask_next(plan: _Plan, fields: dict[Field, FieldValue], *, reminder: bool = False) -> None:
     """Ask the first field we do not hold yet; when none is left, read everything back."""
     for current in FIELD_ORDER:
         if current not in fields:
@@ -653,7 +670,14 @@ def _ask_next(plan: _Plan, fields: dict[Field, FieldValue]) -> None:
             plan.reply_id = ASK_LINE[current]
             return
     plan.pending_field = READBACK
-    plan.reply_id = "readback"
+    # Someone who corrected an answer at the read-back has just heard all of it: say only what
+    # changed. The full read-back is for the first time, and after a silence.
+    corrected = any(w.source == "correction" for w in plan.writes)
+    # Already at the read-back and nothing in this message settled it (a fragment, a hesitation):
+    # a short reminder of the question, not the whole read-back again.
+    plan.reply_id = (
+        "readback_changed" if corrected else "readback_remind" if reminder else "readback"
+    )
     plan.readback_fields = dict(fields)
 
 

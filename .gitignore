@@ -13,3 +13,5 @@ build/
 .vscode/
 .idea/
 evals/out/
+
+.dev-voice/

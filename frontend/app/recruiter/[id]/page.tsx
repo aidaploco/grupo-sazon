@@ -75,7 +75,7 @@ export default function CandidateDetail() {
               </div>
             </div>
             <p className="mt-1 text-sm text-muted">
-              {detail.conversation.market.toUpperCase()} · {detail.conversation.language} · {detail.conversation.channel} · started{' '}
+              {detail.conversation.market.toUpperCase()} · {detail.conversation.language} · {detail.conversation.voice ? 'voice' : 'text'} · started{' '}
               {dateTime(detail.conversation.started_at)}
             </p>
 

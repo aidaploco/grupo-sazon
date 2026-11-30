@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import TracePanel from './TracePanel'
 
 const ID = '11111111-1111-1111-1111-111111111111'
-const headline = { id: ID, state: 'in_progress', reason: null, flagged: false, market: 'es', channel: 'web', language: 'es', name: null, city: null, started_at: '', ended_at: null }
+const headline = { id: ID, state: 'in_progress', reason: null, flagged: false, market: 'es', channel: 'web', voice: false, language: 'es', name: null, city: null, started_at: '', ended_at: null }
 const turn = (n: number, said: string, extra: Record<string, unknown> = {}) => ({
   turn: n,
   at: '2026-11-25T18:00:00Z',

@@ -818,3 +818,23 @@ def test_an_availability_that_fits_no_option_is_noted_for_the_recruiter_after_tw
     )
     assert chat.loop.results[-1][0].startswith("not usable, so it is noted for the recruiter")
     assert "schedule" in chat.loop.results[-1][0]
+
+
+def test_a_fragment_at_the_read_back_gets_a_short_reminder_not_the_whole_read_back(chat):
+    # A call can split "Actually, ... my name is Ana" in two; the first half settles nothing.
+    to_read_back(chat)
+    result = chat.say("Actually, it", [], reply("Claro.", "readback"))
+    assert result.line_id == "readback_remind"
+    assert result.reply == ES["readback_remind"]
+    assert chat.record.pending_field == "readback"  # still waiting on the confirmation
+    assert "Repasemos" not in (result.reply or "")
+    # and the confirmation still works afterwards
+    done = chat.say(
+        "sí, todo bien", [("resolve_confirmation", {"answer": "yes"})], reply("Hecho.", None)
+    )
+    assert done.state is State.QUALIFIED
+
+
+def test_the_first_read_back_is_still_in_full(chat):
+    to_read_back(chat)
+    assert "Repasemos" in chat.store.all_messages(chat.id)[-1].body

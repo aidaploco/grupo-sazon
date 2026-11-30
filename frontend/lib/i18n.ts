@@ -14,6 +14,7 @@ export interface Copy {
   sendFailed: string
   refused: string
   gone: string
+  call: { start: string; starting: string; live: string; hangUp: string; failed: string; micDenied: string; whileLive: string; busy: string; limit: string; waiting: string }
   start: { badge: string; title: string; lead: string; spain: string; mexico: string; cities: { es: string; mx: string }; demo: string; recruiter: string; failed: string; loading: string }
 }
 
@@ -30,6 +31,18 @@ export const COPY: Record<Lang, Copy> = {
     sendFailed: 'No se pudo enviar. Pulsa Enviar para reintentar.',
     refused: 'No se pudo enviar ese mensaje. Prueba con uno más corto.',
     gone: 'Esta conversación ya no existe: sus datos se han eliminado.',
+    call: {
+      start: 'Hablar en lugar de escribir',
+      starting: 'Conectando…',
+      live: 'En llamada',
+      hangUp: 'Colgar',
+      failed: 'No se pudo iniciar la llamada. Puedes seguir escribiendo.',
+      micDenied: 'Necesitamos el micrófono para hablar. Permítelo en el navegador o sigue escribiendo.',
+      whileLive: 'Estás en una llamada: habla, o cuelga para escribir.',
+      busy: 'Ya hay una llamada abierta para esta conversación. Ciérrala antes de empezar otra.',
+      limit: 'Hoy ya se han hecho todas las llamadas disponibles. Puedes seguir escribiendo.',
+      waiting: 'Esperando al asistente…',
+    },
     start: {
       badge: '45 locales · España y México',
       title: 'Reparte con Grupo Sazón.',
@@ -55,6 +68,18 @@ export const COPY: Record<Lang, Copy> = {
     sendFailed: 'Could not send. Press Send to try again.',
     refused: 'That message could not be sent. Try a shorter one.',
     gone: 'This conversation no longer exists: its data has been deleted.',
+    call: {
+      start: 'Talk instead of typing',
+      starting: 'Connecting…',
+      live: 'On a call',
+      hangUp: 'Hang up',
+      failed: 'Could not start the call. You can keep typing.',
+      micDenied: 'We need your microphone to talk. Allow it in the browser, or keep typing.',
+      whileLive: 'You are on a call: speak, or hang up to type.',
+      busy: 'A call is already open for this conversation. Close it before starting another.',
+      limit: 'All of today\'s calls have been used. You can keep typing.',
+      waiting: 'Waiting for the assistant…',
+    },
     start: {
       badge: '45 locations · Spain and Mexico',
       title: 'Deliver with Grupo Sazón.',

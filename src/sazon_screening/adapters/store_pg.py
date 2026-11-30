@@ -12,7 +12,7 @@ from collections.abc import Callable
 from datetime import datetime
 from importlib import resources
 from typing import Any, Literal, LiteralString, cast
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import psycopg
 from psycopg.rows import dict_row
@@ -58,6 +58,7 @@ class ActionRefused(Exception):
 
 # Two processes migrating at once take this lock in turn, so each migration runs once.
 _MIGRATION_LOCK = 7_264_002
+_VOICE_LOCK = 7_264_003  # one call counted at a time, so two clicks cannot both take the last slot
 
 
 def migrate(database_url: str) -> list[str]:
@@ -573,6 +574,44 @@ class PgStore:
                 (state, state, limit),
             ).fetchall()
         return [ConversationRecord.model_validate(r) for r in rows]
+
+    def record_spoken(self, conversation_id: UUID, body: str, line_id: str, language: str) -> None:
+        """A line the voice said that is not a reply to anything (a hand-over, "are you still
+        there?"), so the transcript shows everything the caller heard."""
+        with self._pool.connection() as conn:
+            conn.execute(
+                "INSERT INTO messages (conversation_id, channel, direction, turn, delivery_key, "
+                "  body, line_id, language) VALUES (%s, 'voice', 'out', 0, %s, %s, %s, %s)",
+                (conversation_id, f"{conversation_id}:spoken:{uuid4()}", body, line_id, language),
+            )
+
+    def start_voice_call(self, conversation_id: UUID, daily_cap: int) -> bool:
+        """Count one more call today, unless today's cap is used up. Every call spends speech and
+        model credit, so the page cannot start more than this many in a day (UTC)."""
+        with self._pool.connection() as conn:
+            conn.execute("SELECT pg_advisory_xact_lock(%s)", (_VOICE_LOCK,))
+            today = conn.execute(
+                "SELECT count(*) AS n FROM voice_calls WHERE started_at >= date_trunc('day', now())"
+            ).fetchone()
+            if today is not None and today["n"] >= daily_cap:
+                return False
+            conn.execute(
+                "INSERT INTO voice_calls (conversation_id) VALUES (%s)", (conversation_id,)
+            )
+        return True
+
+    def spoken(self, conversation_ids: list[UUID]) -> set[UUID]:
+        """Which of these conversations had anything said on a call. A chat that went on by voice
+        for a while counts: the recruiter wants to know a person was heard, not only read."""
+        if not conversation_ids:
+            return set()
+        with self._pool.connection() as conn:
+            rows = conn.execute(
+                "SELECT DISTINCT conversation_id FROM messages "
+                "WHERE channel = 'voice' AND conversation_id = ANY(%s)",
+                (conversation_ids,),
+            ).fetchall()
+        return {r["conversation_id"] for r in rows}
 
     def analytics(
         self, start: datetime | None = None, end: datetime | None = None

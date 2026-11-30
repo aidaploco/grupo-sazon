@@ -1,5 +1,5 @@
-import { parseAnalytics, parseChat, parseDetail, parseList, parseReply, parseTrace } from './parse'
-import type { Analytics, ChatState, ConversationList, Detail, ReplyResult, TraceData } from './types'
+import { parseAnalytics, parseCallToken, parseChat, parseDetail, parseList, parseReply, parseTrace } from './parse'
+import type { Analytics, CallToken, ChatState, ConversationList, Detail, ReplyResult, TraceData } from './types'
 
 export class ApiError extends Error {
   constructor(readonly status: number) {
@@ -30,6 +30,13 @@ export async function getChat(id: string): Promise<ChatState> {
 /** `clientId` identifies this send: a retry of the same message reuses it and cannot run twice. */
 export async function sendMessage(id: string, text: string, clientId: string): Promise<ReplyResult> {
   return parseReply(await request(`/conversations/${encodeURIComponent(id)}/messages`, post({ text, client_id: clientId })))
+}
+
+/** A short-lived token to join a call about this conversation. */
+export async function getCallToken(id: string): Promise<CallToken> {
+  const token = parseCallToken(await request(`/conversations/${encodeURIComponent(id)}/voice`, post({})))
+  if (!token) throw new ApiError(502)
+  return token
 }
 
 export async function listConversations(state?: string): Promise<ConversationList> {

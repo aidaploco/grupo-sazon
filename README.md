@@ -17,6 +17,7 @@ docker compose up --build                # http://127.0.0.1:3000
 
 - `/` starts a candidate chat (Spain or Mexico, Spanish or English). Use made-up details.
 - Beside the chat, the **behind-the-scenes panel** updates live: for each message, what the model asked code to do, what code accepted or rejected and why, whether the reply was the model's or a fixed line, and the guard's verdict.
+- **Talk instead of typing** starts a call about the same chat (needs LiveKit and Deepgram keys and `docker compose --profile voice up --build`; see [`docs/voice.md`](docs/voice.md)). The transcript fills in on the page and the recruiter list has a Channel column.
 - `/recruiter` lists every conversation with a state filter; a row opens the summary, the timeline, the transcript and the same trace.
 - There is no login (the assignment does not ask for one), so both ports are published on localhost only. Do not expose them as they are.
 
@@ -131,6 +132,8 @@ Set in `.env` (see `.env.example`). The defaults are what the evaluation chose.
 | `SMALL_PROVIDER` / `SMALL_MODEL` / `SMALL_EFFORT` | `openai` / `gpt-6-luna` / `none` | Consent judge, the safety-net read and the input guard. `anthropic` / `claude-haiku-5-5` (effort unset) is one setting away |
 | `LOOP_DEADLINE_S` | `8` | Longest an applicant waits before a fixed line goes out |
 | `ONE_ROUND` | `false` | Experimental: a plain answer takes one model call, with the next question written by code. See `docs/one-round.md` |
+| `LIVEKIT_URL` / `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` / `DEEPGRAM_API_KEY` | none | Voice (a call in the browser). Without all four the button does not appear. See `docs/voice.md` |
+| `VOICE_MAX_CALL_S` / `VOICE_SILENCE_S` / `VOICE_DAILY_CAP` | `600` / `20` / `50` | Call length limit, quiet before "are you still there?", and calls started per day |
 | `STALL_AFTER_MINUTES` / `NUDGE_AFTER_HOURS` / `ABANDON_AFTER_HOURS` | `10` / `[4, 24]` / `72` | When a silent applicant is stalled, nudged and abandoned. Fractions are allowed, so a demo can use seconds. `QUIET_HOURS_START` / `QUIET_HOURS_END` (`21` / `8`) are the local hours with no nudges |
 | `RETENTION_DAYS` / `RETENTION_EVERY_S` | `180` / `3600` | How long after a candidate's last activity everything about them is erased, and how often the worker looks. The period is an assumption: the brief gives none |
 | `API_BASE_URL` | `http://127.0.0.1:8000` | Read by the web app at request time: where its `/api/*` calls go. Compose sets it to `http://api:8000` |
@@ -152,7 +155,7 @@ The simulated-applicant evaluation (`evals/simulate.py`) spends real API money; 
 ## What is not here yet
 
 - **Designs only:** the ATS integration ([`docs/ats-integration.md`](docs/ats-integration.md)) and deployment, monitoring and scale ([`docs/deployment.md`](docs/deployment.md)). The second ends with the gaps to fix before production.
-- **Not built, and not designed here:** a voice agent (the brief's top bonus), WhatsApp or any channel other than the web chat, interview scheduling, and sentiment analysis.
+- **Not built, and not designed here:** WhatsApp or any channel other than the web chat and the browser call, interview scheduling, and sentiment analysis.
 - The service-area list is a placeholder, and the FAQ entries are assumed, since neither was provided.
 
 ## What I would do next
@@ -163,7 +166,7 @@ The simulated-applicant evaluation (`evals/simulate.py`) spends real API money; 
 - **The applicant corrects themselves.** Today only a recruiter can correct an answer (with a reason, and marked as theirs). The better path is for the applicant to reopen the chat and fix their own answer, which is then updated with the old one kept, and the recruiter is flagged to review again. Decided to leave for later; it needs a narrow "corrections only" mode on a finished conversation and a way to know who is writing (the web chat has no login; a phone-number channel would).
 - **Recruiter login**, then the audit rows name a person, not just "recruiter".
 - **The market from the channel,** not a choice on the start page: on a real channel it comes from the number or the job-ad link. City names repeat across countries (La Paz), so it cannot be guessed from the city.
-- **WhatsApp as a real channel** (with its 24-hour window and approved templates for the nudges), and the voice agent the brief lists as its top bonus. Neither is started.
+- **WhatsApp as a real channel** (with its 24-hour window and approved templates for the nudges), and phone calls for the voice agent (today it is a call in the browser; see [`docs/voice.md`](docs/voice.md)). WhatsApp is not started.
 - **Re-run the comparison on a larger sample**, including the consent judge and the safety net, which the current runs exercise only lightly.
 
 ## Known limits
@@ -185,6 +188,7 @@ The simulated-applicant evaluation (`evals/simulate.py`) spends real API money; 
 - [`docs/phase1-design.md`](docs/phase1-design.md): the same design in full, with every rule.
 - [`docs/ats-integration.md`](docs/ats-integration.md): a design for connecting an ATS (not built).
 - [`docs/deployment.md`](docs/deployment.md): deployment, monitoring and scaling to 10,000 a week (a design, with measured inputs).
+- [`docs/voice.md`](docs/voice.md): the voice channel, a call in the browser: how it works, its limits, what was measured and what is not done.
 - Demo video: *(link to be added)*
 - [`PLAN.md`](PLAN.md): the build plan, milestones, decisions, assumptions and open questions.
 - [`docs/tool-loop-evaluation.md`](docs/tool-loop-evaluation.md): why the agent is a tool loop, with the measurements.

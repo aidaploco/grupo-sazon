@@ -102,6 +102,7 @@ export default function RecruiterList() {
                 <th className="px-4 py-3 font-medium">State</th>
                 <th className="px-4 py-3 font-medium">Started</th>
                 <th className="px-4 py-3 font-medium">Market</th>
+                <th className="px-4 py-3 font-medium">Channel</th>
                 <th className="px-4 py-3 text-right font-medium">
                   <span className="sr-only">Erase</span>
                 </th>
@@ -128,6 +129,7 @@ export default function RecruiterList() {
                   </td>
                   <td className="px-4 py-3 text-muted">{dateTime(row.started_at)}</td>
                   <td className="px-4 py-3 text-muted uppercase">{row.market}</td>
+                  <td className="px-4 py-3 text-muted">{row.voice ? 'Voice' : 'Text'}</td>
                   <td className="px-4 py-3 text-right">
                     <EraseCandidate
                       compact
@@ -140,14 +142,14 @@ export default function RecruiterList() {
               ))}
               {data && data.items.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="px-4 py-10 text-center text-muted">
+                  <td colSpan={7} className="px-4 py-10 text-center text-muted">
                     No conversations here yet.
                   </td>
                 </tr>
               )}
               {!data && (
                 <tr>
-                  <td colSpan={6} className="px-4 py-10 text-center text-muted">
+                  <td colSpan={7} className="px-4 py-10 text-center text-muted">
                     Loading…
                   </td>
                 </tr>

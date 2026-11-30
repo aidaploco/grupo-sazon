@@ -10,6 +10,7 @@ to localhost by default (see `__main__.py`) and the README names this as a known
 
 import re
 import uuid
+from collections.abc import Callable
 from datetime import UTC, date, datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
@@ -32,6 +33,12 @@ from sazon_screening.core.states import TERMINAL, State
 from sazon_screening.core.summary import build_summary
 from sazon_screening.core.turn import MAX_INPUT_CHARS, Deps, begin, handle_turn
 from sazon_screening.core.validation import validate
+from sazon_screening.settings import Settings
+from sazon_screening.voice.token import (
+    call_in_progress,
+    mint_call_token,
+    voice_configured,
+)
 
 CHANNEL = "web"
 MAX_MESSAGE_CHARS = MAX_INPUT_CHARS  # refused here first; the core caps it too
@@ -87,7 +94,7 @@ def _message(m: MessageRecord) -> dict[str, Any]:
     }
 
 
-def _headline(record: ConversationRecord) -> dict[str, Any]:
+def _headline(record: ConversationRecord, *, voice: bool) -> dict[str, Any]:
     fields = {f.value: v for f, v in record.fields.items()}
     return {
         "id": str(record.id),
@@ -98,6 +105,7 @@ def _headline(record: ConversationRecord) -> dict[str, Any]:
         "flagged": record.flagged,
         "market": record.market,
         "channel": record.channel,
+        "voice": voice,  # anything was said on a call; otherwise it was typed
         "language": record.language,
         "name": fields["name"].raw if "name" in fields else None,
         "city": fields["city"].value if "city" in fields else None,
@@ -114,7 +122,12 @@ def _audit_text(event: dict[str, Any]) -> str:
     return f"{event['actor']} marked {detail.get('to')} (was {before})"
 
 
-def create_app(deps: Deps, store: PgStore) -> FastAPI:
+def create_app(
+    deps: Deps,
+    store: PgStore,
+    settings: Settings | None = None,
+    call_open: Callable[[Settings, UUID], bool] = call_in_progress,
+) -> FastAPI:
     app = FastAPI(title="Grupo Sazón screening API", docs_url=None, redoc_url=None)
 
     @app.middleware("http")
@@ -152,12 +165,29 @@ def create_app(deps: Deps, store: PgStore) -> FastAPI:
             "state": record.state.value,
             "done": record.state in TERMINAL,
             "language": record.language,
+            # Whether the page may offer a call: only where the keys are set.
+            "voice": settings is not None and voice_configured(settings),
             "messages": [_message(m) for m in store.all_messages(conversation_id)],
         }
 
     @app.get("/api/conversations/{conversation_id}")
     def chat(conversation_id: UUID) -> dict[str, Any]:
         return chat_state(conversation_id)
+
+    @app.post("/api/conversations/{conversation_id}/voice")
+    def voice(conversation_id: UUID) -> dict[str, str]:
+        """A token to join a call about this conversation. The worker is dispatched on joining."""
+        record = conversation_or_404(conversation_id)
+        if record.state in TERMINAL:
+            raise HTTPException(409, "the conversation has finished")
+        if settings is None or not voice_configured(settings):
+            raise HTTPException(503, "voice is not set up on this server")
+        if call_open(settings, conversation_id):
+            raise HTTPException(409, "a call is already open for this conversation")
+        if not store.start_voice_call(conversation_id, settings.voice_daily_cap):
+            raise HTTPException(429, "the daily limit of calls has been reached")
+        call = mint_call_token(settings, conversation_id)
+        return {"url": call.url, "room": call.room, "token": call.token}
 
     @app.post("/api/conversations/{conversation_id}/messages")
     def send_message(conversation_id: UUID, body: Incoming) -> Response:
@@ -194,9 +224,11 @@ def create_app(deps: Deps, store: PgStore) -> FastAPI:
     def recruiter_list(state: str | None = None) -> dict[str, Any]:
         if state is not None and state not in _STATES:
             raise HTTPException(400, "unknown state")
+        records = store.list_conversations(state)
+        spoken = store.spoken([r.id for r in records])
         return {
             "counts": store.state_counts(),
-            "items": [_headline(r) for r in store.list_conversations(state)],
+            "items": [_headline(r, voice=r.id in spoken) for r in records],
         }
 
     @app.get("/api/recruiter/analytics")
@@ -247,7 +279,7 @@ def create_app(deps: Deps, store: PgStore) -> FastAPI:
         timeline.sort(key=lambda e: e["at"])
         return {
             "candidate_id": str(record.candidate_id),
-            "conversation": _headline(record),
+            "conversation": _headline(record, voice=bool(store.spoken([record.id]))),
             "summary": {
                 "state": summary.state.value,
                 "reason": summary.reason,
@@ -333,7 +365,7 @@ def create_app(deps: Deps, store: PgStore) -> FastAPI:
                 }
             )
         return {
-            "conversation": _headline(record),
+            "conversation": _headline(record, voice=bool(store.spoken([record.id]))),
             "pending_field": record.pending_field,
             "pending_outcome": record.pending_outcome,
             "turns": turns,

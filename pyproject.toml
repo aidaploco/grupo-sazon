@@ -13,7 +13,13 @@ dependencies = [
     "fastapi>=0.165.0",
     "uvicorn[standard]>=0.54.0",
     "openai>=3.59.0",
+    "livekit-api>=1.1",  # mints the call token; small, the voice worker is the heavy part
 ]
+
+[project.optional-dependencies]
+# The voice worker only: LiveKit Agents, Deepgram speech, and the local voice-activity detector.
+# The API, the sweeper and CI never install it.
+voice = ["livekit-agents[deepgram,silero]==1.8.12"]
 
 [build-system]
 requires = ["hatchling"]
@@ -49,6 +55,7 @@ select = ["E", "F", "I", "B", "UP", "SIM"]
 "src/sazon_screening/core/loop.py" = ["E501"]
 "src/sazon_screening/core/compose.py" = ["E501"]
 "src/sazon_screening/core/persona.py" = ["E501"]
+"src/sazon_screening/voice/spoken.py" = ["E501"]  # what the caller hears, read as prose
 "src/sazon_screening/adapters/anthropic_llm.py" = ["E501"]
 "src/sazon_screening/adapters/llm_common.py" = ["E501"]
 "tests/**" = ["E501"]
