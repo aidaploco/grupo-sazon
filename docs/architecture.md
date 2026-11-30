@@ -5,7 +5,7 @@ The short version, with diagrams, is in the [README](../README.md#how-it-works).
 The agent is a **bounded tool loop**: the model reasons about each message and acts through three tools, and code is the rulebook it cannot override.
 
 - **The model** works out what the applicant meant, says how sure it is, asks them to confirm when it is not, settles disputes, flags odd conversations, and words its replies.
-- **Code** validates every value, makes every state change and every disqualification, fixes the messages that matter (the opening, the read-back, the closes), and stores everything in Postgres in one transaction per turn.
+- **Code** validates every value, makes every state change and every disqualification, fixes the messages that matter (the opening, the read-back, the closes), and stores everything in Postgres in one transaction per turn. On a plain accepted answer it also writes the next question: the model saves the answer with a short reaction and code attaches the fixed question (one-round turns, [`one-round.md`](one-round.md)). A spoken call runs the same turn behind LiveKit and Deepgram ([`voice.md`](voice.md)).
 
 
 Nothing the model says can change a state or a stored answer except through a tool call that code validates. Each guard was added because a real run showed the failure it prevents:

@@ -4,10 +4,10 @@
 
 ## 1. What exists today
 
-- **Two images.** The Python image runs both the API (`python -m sazon_screening.web`) and the sweeper (`python -m sazon_screening.worker`); the Next.js app is its own image. Both run as a non-root user.
+- **Two images, and a third profile.** The Python image runs both the API (`python -m sazon_screening.web`) and the sweeper (`python -m sazon_screening.worker`); the Next.js app is its own image. Both run as a non-root user. Behind the compose profile `voice` the same code is built once more with the `voice` extra (LiveKit Agents and Deepgram) and runs the voice worker (`python -m sazon_screening.voice`), which talks to the same database and holds the speech keys.
 - **Configuration is environment variables** (`settings.py`); a missing required value stops startup. Secrets are never built into an image.
 - **The worker holds no model keys.** It stalls, nudges and abandons from the database alone, and runs the retention job. It claims work with `FOR UPDATE SKIP LOCKED`, so running two is safe.
-- **Migrations run at start** under a Postgres advisory lock, so two processes starting together apply each one once. Every migration so far (001 to 007) is additive.
+- **Migrations run at start** under a Postgres advisory lock, so two processes starting together apply each one once. Every migration so far (001 to 008) is additive.
 - **Health:** `GET /api/health` answers with a constant, so it proves the process is alive, not that the database is reachable. Every response carries an `x-request-id`.
 - **CI** runs lint and types, tests with coverage, a secret scan over the full history, the image build, the web build, and a smoke run of the real agent (five scripted applicants checked against invariants). One job fails the build if any of them failed. The larger scenario suite (15 scenarios, five runs each) is run by hand.
 
