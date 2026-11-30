@@ -287,6 +287,13 @@ def create_app(
                 "open_points": summary.open_points,
                 "flagged": summary.flagged,
             },
+            # The structured output of the extraction: every screening field as typed JSON, with
+            # its validation status and the applicant's own words. `summary.fields` is the same
+            # data written for a person to read.
+            "data": {
+                f.value: {"value": v.value, "status": v.status.value, "said": v.raw}
+                for f, v in record.fields.items()
+            },
             "messages": [_message(m) for m in store.all_messages(conversation_id)],
             "timeline": timeline,
         }

@@ -2,7 +2,7 @@
 
 Aida Ploco · values marked ASSUMED are mine, not the client's
 
-> **Where the build differs from this design** (the rest was built as written; see `PLAN.md` §2, §6 and §7): a stalled conversation is 10 minutes, not 30, and an unclear answer gets four re-asks, not two (both already updated below). The web chat takes no phone number, so there is no phone validation or country-code time zone there; quiet hours follow the Spain or Mexico market. Reapplying opens a new conversation but does not pre-fill it from kept data. The agent is a tool loop, not the fixed-flow design this document first assumed (`tool-loop-evaluation.md`).
+> **Where the build differs from this design** (the rest was built as written; see `PLAN.md` §2, §6 and §7): a stalled conversation is 10 minutes, not 30, and an unclear answer gets four re-asks, not two (availability gets two: an answer that fits no option, such as "just a one-time gig", is not helped by asking again), a city of the other market is confirmed with its country, a correction at the read-back is confirmed by saying only what changed, and the same flow also runs as a browser voice call (`voice.md`). The first two are already updated below. The web chat takes no phone number, so there is no phone validation or country-code time zone there; quiet hours follow the Spain or Mexico market. Reapplying opens a new conversation but does not pre-fill it from kept data. The agent is a tool loop, not the fixed-flow design this document first assumed (`tool-loop-evaluation.md`).
 
 ## 1. Goals & principles
 

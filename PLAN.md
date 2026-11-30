@@ -55,7 +55,7 @@ The spec's two required items are the conversational agent and the recruiter tra
 | 7 | Frontend | **Next.js 16 + React 19 + TypeScript + Tailwind 4**, in `frontend/`, as its own service (changed 2026-11-25: the first version was server-rendered Jinja pages and looked dated). It proxies `/api/*` to the API at runtime (`API_BASE_URL`), so one image runs anywhere. All dependencies pinned. Candidate words are rendered as text only. Cost: a Node toolchain, a second container and a CI job. |
 | 8 | Database | Postgres 17 via `compose.yaml` (needs `SKIP LOCKED`, advisory locks, JSONB, partial unique indexes; no SQLite fallback). Synchronous psycopg throughout. One container, two databases (decided 2026-11-25): `sazon_prod` for the Docker stack and its web UI, `sazon_dev` for the console, the native API and the evals, which refuse `sazon_prod`. The store tests use their own throwaway container. |
 | 9 | Recruiter auth | **None for now** (decided 2026-11-25): the spec does not ask for a login, so it is a nice-to-have. The recruiter pages show candidates' own words, so the server binds to localhost by default and the README says so. If added later: a `recruiters` table, a signed session cookie and CSRF on every POST. |
-| 10 | Voice | Not in the build. Stretch only, and only if M1–M9 are green. |
+| 10 | Voice | **Built after M10** (PRs #13 and #14): a call in the browser, LiveKit for audio and Deepgram for speech, with `handle_turn` unchanged in the middle. See `docs/voice.md`. |
 | 11 | Visibility | Private repo, reviewers invited. Public only if required, after a full-history gitleaks pass. |
 
 ## 3. Architecture
@@ -229,7 +229,7 @@ Never cut. Work on branch `m10-ship`. **No behaviour changes in M10**: anything 
 
 ### M11 — Stretch
 
-Only if M1–M9 are green. Sentiment, then scheduling, then voice. Voice stays unscheduled unless the framework can hand a turn to `handle_turn`.
+Only if M1–M9 are green. Sentiment, then scheduling, then voice. Voice was built after M10, once LiveKit's `llm_node` hook proved able to hand a turn to `handle_turn` (`docs/voice.md`).
 
 **WhatsApp as a real channel** (thought through 2026-11-26, deliberately not started). It is where the applicants are, and I would rank it above voice. The store already fits it: the `(channel, external_message_id)` unique index is webhook de-duplication, `delivery_key` makes a retried send harmless, `candidates.phone_e164` is the identity, and the model never sees the number. What is missing is a real channel port with an inbound half (a webhook that checks the signature and parses the payload into a Pydantic model) and an outbound half (sending with retries and delivery receipts), delivered asynchronously from an outbox because a turn can take 8 s and the provider wants a fast acknowledgement. The outbox is shared with the M5 sweeper, so the two belong together. One design point matters for M5: WhatsApp allows free-form messages only within 24 hours of the applicant's last message, so the 24 h nudge and anything later must be approved templates (the `nudge_1` and `nudge_2` wording is written to serve as their bodies). A demo needs no business verification (a Meta test number or Twilio's sandbox); production does. Telegram is easy to build but is not where these applicants are, so it is skipped; a local webhook driver replaying real WhatsApp payload fixtures proves the abstraction without a phone.
 
@@ -239,7 +239,7 @@ Only if M1–M9 are green. Sentiment, then scheduling, then voice. Voice stays u
 |---|---|
 | MUST | Core agent on web chat and console, storage, structured output, summary, recruiter list + detail (login is a nice-to-have), input guardrails, eval gate, README |
 | SHOULD | Sweeper and nudges, recruiter actions, analytics strip, full eval suite, erase endpoint |
-| STRETCH | Sentiment, voice, scheduling |
+| STRETCH | Sentiment, voice (built after M10), scheduling |
 
 The cut line is the M4/M5 boundary. M10 is never cut; if time runs short, cut from the middle in reverse order: M11, then M9, M8, M7, M6, M5.
 
@@ -290,7 +290,7 @@ From the assignment spec, checked 2026-11-24. Each assumption stands unless over
 | Ambiguity | Assumption |
 |---|---|
 | **RAG: "use a *provided* FAQ knowledge base."** Nothing was provided. | About ten FAQ entries, marked ASSUMED, in the prompt (no RAG), named as a trade-off in the README. **Ask the assessor if a KB exists**; if so it replaces my entries and I add simple retrieval. |
-| **Voice is the top bonus tier.** | Stays stretch (M11). The bonus weight is spread across many features, and depth matters more than one more channel. I will say so in the presentation. |
+| **Voice is the top bonus tier.** | Built after M10 (`docs/voice.md`). It went in once M1 to M10 were done and merged, as a browser call on the same `handle_turn`, with the limits written down. |
 | **Repo visibility and delivery.** | Private, reviewers invited; public only after a full-history gitleaks pass. Confirm how they want access. |
 | **Video length: 5–10 minutes.** | About 8 minutes. |
 | **Process design "1–2 pages."** | Two pages at the repo root; the longer Phase 1 stays in `docs/`. |
