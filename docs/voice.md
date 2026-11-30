@@ -88,7 +88,7 @@ uv run --extra voice python scripts/voice_caller.py            # a scripted spok
 ```
 
 Needs `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` and `DEEPGRAM_API_KEY` in `.env`; without
-them the button does not appear. The scripted caller speaks with macOS `say`, so only the agent's side
+all four the button does not appear, and the voice worker says what is missing and exits. The scripted caller speaks with macOS `say`, so only the agent's side
 costs money. It defaults to the dev API on port 8001 so that test calls never land in the database
 behind the web UI.
 

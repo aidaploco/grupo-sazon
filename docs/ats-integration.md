@@ -40,13 +40,13 @@
     "availability": ["part_time", "weekends"], "schedule": "evening",
     "experience_years": 2, "experience_platform": "Glovo", "start_date": "2026-12-15"
   },
-  "open_points": [],
+  "open_points": [], "unvalidated": [],
   "consented_at": "2026-11-27T14:58:00Z",
   "transcript_url": "https://screening.example/recruiter/512cae2a-…"
 }
 ```
 
-`answers` are the typed values stored on the conversation, not the display strings in the summary; `open_points` come from the summary. A `screening.updated` event carries the same shape plus `"edited_by_recruiter": ["experience_years"]`. The transcript is a link behind a login, never inline.
+`answers` are the typed values stored on the conversation (the `data` object of the recruiter record), not the display strings in the summary; `unvalidated` lists the fields whose status is `needs_review` (the recruiter record carries a status with each value); `open_points` come from the summary. A `screening.updated` event carries the same shape plus `"edited_by_recruiter": ["experience_years"]`. The transcript is a link behind a login, never inline.
 
 **Recommended stage** (the client's pipeline decides):
 
@@ -64,7 +64,7 @@ Inbound events are signed and acknowledged within a second: the handler stores a
 | Event | What we do |
 |---|---|
 | Application created | Store the ATS application id and the contact detail needed to message the applicant, nothing else: no answers, no profile. The screening still begins with the consent question in chat, and the lawful basis for contacting the person comes from their application. The channel itself (a phone-number channel such as WhatsApp) is not built and not designed here. |
-| Stage changed by a recruiter in the ATS | Becomes a `disposition`, through the same `apply_action` as a click here, with the same rules. **Finished and consented:** applied. **Already in that state:** acknowledged, nothing changes. **Still in progress, or no consent:** refused; the event is kept and shown to the recruiter as an ATS decision that could not be applied, and it can be retried once the conversation ends. The `request_id` is `ats:<vendor>:<event id>`, because every `request_id` shares one unique index. |
+| Stage changed by a recruiter in the ATS | Becomes a `disposition`, through the same `apply_action` as a click here, with the same rules. **Finished and consented:** applied. **Already in that state:** acknowledged, nothing changes. **Still in progress, or no consent:** refused; the event is kept and shown to the recruiter as an ATS decision that could not be applied, and it can be retried once the conversation ends. The `request_id` is `ats-<vendor>-<event id>` (8 to 64 letters, digits and hyphens, which is what the route accepts today), because every `request_id` shares one unique index. |
 | Candidate deleted in the ATS | Erase the candidate here, one audit event, as an erasure does today. |
 
 ## 4. The API (all versioned under `/v1`)

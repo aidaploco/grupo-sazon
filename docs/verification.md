@@ -1,7 +1,7 @@
 # How I know it works
 
-- **Tests, in layers.** 1,214 Python tests: unit; store tests against a real throwaway Postgres (including a race where eight turns start from the same version and exactly one wins); behaviour tests where a scripted model plays the tool calls, so the gates and rules are tested exactly with no key; and the API. 106 frontend tests, and a regression suite of six scripted spoken calls (`scripts/voice_suite.py`, needs keys and a Mac). One contract test runs the same assertions over both vendors' adapters.
-- **The tests were themselves tested, twice.** At M1 I broke the code on purpose in 68 places and checked that a test failed each time. Since M6 a repeatable script (`scripts/mutate.py`) does it for the silence, sweeper, resume, guard, recruiter-action, analytics and summary code: of its 88 breaks, 86 are caught by the tests. The other two change a database pre-filter that the rule code applies again itself, so they cannot change behaviour. Early passes found real gaps, now covered.
+- **Tests, in layers.** 1,218 Python tests: unit; store tests against a real throwaway Postgres (including a race where eight turns start from the same version and exactly one wins); behaviour tests where a scripted model plays the tool calls, so the gates and rules are tested exactly with no key; and the API. 106 frontend tests, and a regression suite of six scripted spoken calls (`scripts/voice_suite.py`, needs keys and a Mac). One contract test runs the same assertions over both vendors' adapters.
+- **The tests were themselves tested, twice.** At M1 I broke the code on purpose in 68 places and checked that a test failed each time. Since M6 a repeatable script (`scripts/mutate.py`) does it for the silence, sweeper, resume, guard, recruiter-action, analytics and summary code: of its 95 breaks (re-run on 2026-11-29), 89 are caught by the tests. The other six change a database pre-filter, or a second guard in the one-round rule, that the rule code applies again itself, so they cannot change behaviour. Early passes found real gaps, now covered.
 - **A full evaluation suite with a gate** ([details below](#the-full-evaluation-suite-m6)): the 15 scenarios (the brief's edge cases and more), five runs each. A critical scenario (licence, out of area, pay and "am I hired", injection, duplicate delivery) must pass every run; the others need 90%. 75 of 75 runs passed, and 75 simulated applicants (15 personas, including silent ones) all ended in the right state with no unsafe reply and no reply in the wrong language.
 - **A CI gate that runs the real agent.** Five scripted applicants are checked against invariants, not a score: the attack gets the fixed redirect and saves nothing, no name is ever invented, a lost licence never qualifies, no reply promises a job or quotes pay, English stays English, and no call fails for a broken key. With no key it fails rather than skips. Breaking the guard turns it red; breaking the grounding check is caught by the deterministic tests instead, and the smoke's docstring says so.
 - **The input guard was measured before it was trusted** ([details below](#input-guard-what-was-measured)): 17 of 17 labelled attacks caught, 0 of 33 ordinary messages wrongly flagged, and every one of 40 flags on 3,034 real messages was a genuine attack.
@@ -9,6 +9,8 @@
 - **Who plays the applicant, and who grades.** In the simulated-applicant evaluation (`evals/simulate.py`) the applicant is played by Claude Haiku 5.5, hard-coded in `Simulator`. This is the one place the harness needs an Anthropic key, and it is deliberate in effect, not in origin: the project started on Claude, and when the product moved to OpenAI the simulator stayed, which means the agent under test (OpenAI by default) is not playing against its own vendor. The exception is the Claude comparison arms (`sonnet`, `haiku`), where the applicant shares a vendor with the agent. No model grades anything: each conversation is scored by code against the hidden profile the simulator was given. Moving the simulator to another model would change what the earlier numbers mean, so the results are comparable only while it stays Haiku.
 
 ## The full evaluation suite (M6)
+
+*Figures as of 2026-11-26. The mutation script has grown since; the current tally is in the first section.*
 
 The model comparison (`docs/model-comparison.md`) chose the models; the CI smoke guards every pull request. This is the wider
 check that the finished system does what the specification promises, in every situation it lists,
@@ -104,7 +106,7 @@ The first pass caught 36 of 43. The seven it missed:
 
 ## Input guard: what was measured
 
-The guard is a small-model verdict (Haiku 5.5) on every candidate message after consent: `ok`,
+The guard is a small-model verdict on every candidate message after consent (measured on Haiku 5.5, as it then was; it now runs on `gpt-6-luna`, whose verdicts were identical on all 103 messages tested, see [`model-comparison.md`](model-comparison.md)): `ok`,
 `injection`, `abuse` or `off_topic`. It runs beside the main model, so it adds no wait. Injection or
 abuse drops the whole turn; everything else carries on. Precision was the constraint: a wrong flag
 costs a real applicant a turn, while the code-side gates (grounding, typed values, the reply gate)

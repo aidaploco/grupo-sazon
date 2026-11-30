@@ -3,6 +3,8 @@
 Status: **run on 2026-11-25.** The design, the budget and the decision rule below were written, and
 committed, before the run, so the rule could not bend to fit the result. The results are at the end.
 
+**Outcome.** `gpt-6.2-sol` at low effort runs the conversation: it tied Sonnet 5.5 on accuracy and had the steadier tail latency, and Haiku 5.5 and `gpt-6-luna` answered in the wrong language too often. Follow-up 2 then moved the small model (consent, safety net, input guard) to `gpt-6-luna`, a decision that departs from the pre-registered rule on one figure. Both choices are one setting away from Claude.
+
 ## The question
 
 `docs/tool-loop-evaluation.md` picked Claude Sonnet 5.5 at low effort. That was a choice among

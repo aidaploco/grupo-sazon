@@ -2,6 +2,8 @@
 
 This records how the agent's design was chosen, what was measured, what it found, and what it does not prove. All candidates in these runs are simulated and all data is synthetic. Total API spend for the evaluation was about $13.
 
+> **Note (2026-11-26).** This evaluation compared Anthropic models only and chose Sonnet 5.5; the agent model was later changed to `gpt-6.2-sol`, and the small model to `gpt-6-luna` ([`model-comparison.md`](model-comparison.md)). The design decisions below (the tool loop, typed answers, the re-ask limit) stand; the model name in the first decision does not, and Sonnet is now one setting away.
+
 ## The question
 
 When a candidate sends a message, three things happen: the system reads it, saves the facts, and writes a reply. How much freedom should the model have?

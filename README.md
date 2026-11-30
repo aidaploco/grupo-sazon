@@ -67,7 +67,7 @@ A finished call in Mexican Spanish (a scripted caller with a Mac voice into a re
 
 ![The chat page at the start: the opening message, the behind-the-scenes panel empty, and the Talk instead of typing button above the text box](docs/images/chat-voice-button.jpg)
 
-A new chat. **Talk instead of typing** starts a call about the same conversation; the button appears only where the LiveKit keys are set.
+A new chat. **Talk instead of typing** starts a call about the same conversation; the button appears only where the voice keys are set (all four: LiveKit and Deepgram).
 
 ## Quickstart
 
@@ -112,10 +112,10 @@ uv run python scripts/mutate.py          # break the code on purpose; the tests 
 scripts/voice_dev.sh start && uv run --extra voice python scripts/voice_suite.py   # six scripted spoken calls
 ```
 
-- **1,214 Python tests and 106 frontend tests**, in layers: unit; store tests against a real throwaway Postgres (including a race where eight turns start from the same version and exactly one wins); behaviour tests where a scripted model plays the tool calls, so the rules are tested exactly with no key; and the API.
-- **The scenario suite** runs the 15 scenarios of the build plan (the brief's edge cases and more: licence, language switch, silence, injection, duplicate delivery) five times each against the real model, with a gate: a critical scenario (licence, out of area, pay and "am I hired", injection, duplicate delivery) must pass every run, the rest 90%. 75 of 75 pass.
+- **1,218 Python tests and 106 frontend tests**, in layers: unit; store tests against a real throwaway Postgres (including a race where eight turns start from the same version and exactly one wins); behaviour tests where a scripted model plays the tool calls, so the rules are tested exactly with no key; and the API.
+- **The scenario suite** runs 15 scenarios (the brief's edge cases and more: licence, language switch, silence, injection, duplicate delivery) five times each against the real model, with a gate: a critical scenario (licence, out of area, pay and "am I hired", injection, duplicate delivery) must pass every run, the rest 90%. 75 of 75 pass.
 - **Simulated applicants** (a model plays each applicant with a hidden true profile and a way of texting) score every conversation against the truth: right final state, no false disqualification, answers stored correctly, no unsafe reply, no reply in the wrong language.
-- **The tests were tested:** a script breaks the code on purpose in 88 places and checks that a test notices (86 caught; the other two cannot change behaviour).
+- **The tests were tested:** a script breaks the code on purpose in 95 places and checks that a test notices (89 caught; the other six cannot change behaviour: a database pre-filter, or a second guard that the rule code applies again).
 - **CI** runs lint, types, tests with 80% coverage, the frontend checks, the Docker build, a secrets scan and a smoke of the real agent.
 
 How each was measured, and its limits, is in [`docs/verification.md`](docs/verification.md).
@@ -131,7 +131,7 @@ The agent runs on **`gpt-6.2-sol`** at low reasoning effort and a small model, *
 | Latency, p95 | 6.6 s | 4.6 s | 6.0 s | 4.6 s |
 | Messages that hit the 8 s deadline | 4 of 349 | 0 of 345 | 13 of 387 | 2 of 348 |
 
-Haiku and Luna were ruled out as the conversation model because they sometimes answer in the wrong language. Sonnet and Sol tied on accuracy; Sol had the steadier tail latency and costs about $0.013 a conversation against about $0.045 for Sonnet. Sonnet is one setting away. The evidence, its caveats (simulated applicants, small samples, prompts written against Claude) and the small model's choice are in [`docs/why-these-models.md`](docs/why-these-models.md).
+Haiku and Luna were ruled out as the conversation model because they sometimes answer in the wrong language. Sonnet and Sol tied on accuracy; Sol had the steadier tail latency and costs about $0.013 a conversation against about $0.045 for Sonnet. Sonnet is one setting away. The small model was a separate, smaller test (24 conversations and the guard on 103 messages, all identical to Haiku's): Luna missed one pre-registered threshold (stated facts stored wrong, 9.0% against a limit of 8%, which turned out to be a scoring artefact), and was chosen anyway so that the whole system runs on one vendor and one key. Its consent judge and safety net are barely tested. The prompts were written against Claude, the applicants are simulated and 48 conversations per model only show large gaps. The full record, with the decision rule written before the run, is [`docs/model-comparison.md`](docs/model-comparison.md); why the agent is a tool loop at all is [`docs/tool-loop-evaluation.md`](docs/tool-loop-evaluation.md).
 
 ## Key decisions, and what I rejected
 
@@ -182,7 +182,7 @@ Set in `.env` (see `.env.example`). The defaults are what the evaluation chose.
 | `AGENT_PROVIDER` / `AGENT_MODEL` / `AGENT_EFFORT` | `openai` / `gpt-6.2-sol` / `low` | Runs the conversation. `anthropic` / `claude-sonnet-5-5` is one setting away |
 | `SMALL_PROVIDER` / `SMALL_MODEL` / `SMALL_EFFORT` | `openai` / `gpt-6-luna` / `none` | Consent judge, the safety-net read and the input guard. `anthropic` / `claude-haiku-5-5` (effort unset) is one setting away |
 | `LOOP_DEADLINE_S` | `8` | Longest an applicant waits before a fixed line goes out |
-| `LIVEKIT_URL` / `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` / `DEEPGRAM_API_KEY` | none | Voice (a call in the browser). Without the three LiveKit keys the button does not appear; without all four the voice worker starts, says what is missing and exits |
+| `LIVEKIT_URL` / `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` / `DEEPGRAM_API_KEY` | none | Voice (a call in the browser). Without all four the button does not appear and the voice worker says what is missing and exits |
 | `VOICE_MAX_CALL_S` / `VOICE_SILENCE_S` / `VOICE_DAILY_CAP` | `600` / `20` / `50` | Call length limit, quiet before "are you still there?", and calls started per day |
 | `STALL_AFTER_MINUTES` / `NUDGE_AFTER_HOURS` / `ABANDON_AFTER_HOURS` | `10` / `[4, 24]` / `72` | When a silent applicant is stalled, nudged and abandoned. Fractions are allowed, so a demo can use seconds. `QUIET_HOURS_START` / `QUIET_HOURS_END` (`21` / `8`) are the local hours with no nudges |
 | `RETENTION_DAYS` / `RETENTION_EVERY_S` | `180` / `3600` | How long after a candidate's last activity everything about them is erased, and how often the worker looks. The period is an assumption: the brief gives none |
@@ -226,7 +226,7 @@ compose.yaml      db, api, worker, voice worker, web
 - A message the input guard flags is dropped whole, including any real answer in it. The guard fails open: if it errors or is slow the message goes through, with the code-side gates still in force.
 - A nudge reaches a web applicant only while their chat is open (it polls every 5 seconds); the web has no push.
 - Languages other than Spanish and English are understood and the answers are stored correctly, but the agent keeps replying in Spanish.
-- Erasure reaches our database only. It does not reach the model vendors' own logs, backups or application logs, and a request to erase a person has to cover those through the vendors and the hosting.
+- Erasure reaches our database only. It does not reach the model and speech vendors' own logs, backups or application logs, and a request to erase a person has to cover those through the vendors and the hosting.
 - The recruiter pages have no login, so they are for local use only. All three published ports (web, API and the database on 5434, which has the default password) are bound to `127.0.0.1`.
 
 ## Documents
@@ -239,7 +239,7 @@ compose.yaml      db, api, worker, voice worker, web
 
 **Evidence**
 
-- [`docs/why-these-models.md`](docs/why-these-models.md) is the short answer on the model choice; [`docs/model-comparison.md`](docs/model-comparison.md) and [`docs/tool-loop-evaluation.md`](docs/tool-loop-evaluation.md) hold the measurements and why the agent is a tool loop.
+- [`docs/model-comparison.md`](docs/model-comparison.md) and [`docs/tool-loop-evaluation.md`](docs/tool-loop-evaluation.md): the model choice and why the agent is a tool loop, with the measurements.
 - [`docs/verification.md`](docs/verification.md): how it was tested: the test layers, the full evaluation suite and the input guard measurement.
 - [`docs/voice.md`](docs/voice.md): the voice channel, with what was measured.
 

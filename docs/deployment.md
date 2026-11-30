@@ -4,9 +4,9 @@
 
 ## 1. What exists today
 
-- **Two images, and a third service.** The Python image runs both the API (`python -m sazon_screening.web`) and the sweeper (`python -m sazon_screening.worker`); the Next.js app is its own image. Both run as a non-root user. The same code is built once more with the `voice` extra (LiveKit Agents and Deepgram) and runs the voice worker (`python -m sazon_screening.voice`), which talks to the same database and holds the speech keys.
+- **Three images.** The Python image runs both the API (`python -m sazon_screening.web`) and the sweeper (`python -m sazon_screening.worker`); the Next.js app is its own image; and the same code is built a third time with the `voice` extra (LiveKit Agents and Deepgram) to run the voice worker (`python -m sazon_screening.voice`). All run as a non-root user. The voice worker runs the same agent turn as the API, so it holds the model keys as well as the speech keys, and it talks to the same database. `docker compose up` starts it with the rest; without its four keys it says what is missing and exits cleanly.
 - **Configuration is environment variables** (`settings.py`); a missing required value stops startup. Secrets are never built into an image.
-- **The worker holds no model keys.** It stalls, nudges and abandons from the database alone, and runs the retention job. It claims work with `FOR UPDATE SKIP LOCKED`, so running two is safe.
+- **The sweeper holds no model keys.** It stalls, nudges and abandons from the database alone, and runs the retention job. It claims work with `FOR UPDATE SKIP LOCKED`, so running two is safe.
 - **Migrations run at start** under a Postgres advisory lock, so two processes starting together apply each one once. Every migration so far (001 to 008) is additive.
 - **Health:** `GET /api/health` answers with a constant, so it proves the process is alive, not that the database is reachable. Every response carries an `x-request-id`.
 - **CI** runs lint and types, tests with coverage, a secret scan over the full history, the image build, the web build, and a smoke run of the real agent (five scripted applicants checked against invariants). One job fails the build if any of them failed. The larger scenario suite (15 scenarios, five runs each) is run by hand.
@@ -23,13 +23,14 @@
               api  (2+ replicas, stateless) ──► model vendors│
                     │                                        │
               worker (1 to 2)  ── sweeper, retention         │
+              voice worker (1+) ── LiveKit, Deepgram, model  │
                     ▼
         managed Postgres (private network, backups, replica later)
 ```
 
 - **Hosting.** Any container platform (a managed container service, or Kubernetes if the client already runs it) plus a managed Postgres. The choice follows what the client's IT already operates; nothing here depends on one cloud.
-- **Environments.** Development (the compose file), staging and production, each with its own database. The evaluations already refuse to run against the production database name.
-- **Secrets** in the platform's secret store, injected as environment variables; the model key only on the API, never on the worker or the web app (the compose file already works that way).
+- **Environments.** Development (the compose file), staging and production, each with its own database and its own LiveKit project or `VOICE_AGENT_NAME`, or calls are split between the workers of different environments. The evaluations already refuse to run against the production database name.
+- **Secrets** in the platform's secret store, injected as environment variables; the model keys only where a turn runs (the API and the voice worker), never on the sweeper or the web app, and the Deepgram key only on the voice worker. The compose file does this for the sweeper (database URL only) and the web app (the API address only); it still passes the whole `.env` to the API, which needs only the LiveKit keys among the speech keys (to mint call tokens), so a production setup should narrow it.
 - **Login is required before any exposure.** The recruiter pages and the erase and action endpoints have none today, which is why the API and web ports are bound to localhost. In production: single sign-on in front of the recruiter routes, with the person recorded in the audit rows (today the actor is just "recruiter"). The candidate chat stays public, with a per-address rate limit that does not exist yet.
 
 ## 3. Releasing
@@ -46,7 +47,7 @@ Most signals already exist in the data; what is missing is exporting them.
 
 | Signal | Where it comes from | Alert when |
 |---|---|---|
-| Turn time, p50 and p95 | `stats.seconds` in each stored trace | p95 above 6 s for 10 minutes (measured: 3.3 s and 4.6 s) |
+| Turn time, p50 and p95 | `stats.seconds` in each stored trace | p95 above 6 s for 10 minutes (measured with the two-round turn: median 3.3 s, p95 4.6 s; one-round turns, now the default, measured 1.7 s and 4.1 s in one comparison, see `architecture.md`) |
 | Messages that hit the 8 s deadline | the trace's reply source | more than 2% in an hour |
 | Model replies replaced by a fixed line | the trace's reply source | a sudden rise: prompt or vendor change |
 | Vendor errors, the guard failing open | trace `guard.error`, adapter errors | any burst |
@@ -60,7 +61,7 @@ Today only the worker configures logging, and the API's own log lines do not car
 
 ## 5. Data protection in operation
 
-- **Region and vendors.** By default one vendor, OpenAI, receives the applicant's words (the agent and the small model both run there); Anthropic receives them only if configured as either model. Their data-processing terms and retention apply; the phone number never goes to a model. Store in the EU for the Spanish applicants. Mexican applicants' data would then also sit in the EU, a cross-border transfer under Mexico's data-protection law that needs the client's legal advice; the alternative is a second regional deployment.
+- **Region and vendors.** In a text chat, by default one vendor, OpenAI, receives the applicant's words (the agent and the small model both run there); Anthropic receives them only if configured as either model. On a call, Deepgram also receives the audio and the text to be spoken (the worker opts out of Deepgram keeping it to improve its models), and LiveKit Cloud carries the audio (the worker turns session recording off, `record=False`). Their data-processing terms and retention apply; the phone number never goes to a model. Store in the EU for the Spanish applicants. Mexican applicants' data would then also sit in the EU, a cross-border transfer under Mexico's data-protection law that needs the client's legal advice; the alternative is a second regional deployment.
 - **Backups.** Daily, with point-in-time recovery, kept for a short, fixed period (for example 14 days). An erasure cannot reach a backup, so after any restore the erasures made since the backup must be replayed. **They cannot be read from the restored database**: it lacks the audit rows written after the backup, which are exactly the ones needed. The erased ids must also go to a log outside the database (an append-only object store or log stream, kept longer than the backups), written in the same step as the erasure. The restore procedure is then: restore, then erase every id in that external log.
 - **Retention** runs hourly in the worker (180 days, ASSUMED; to be confirmed with the client's legal advisers).
 
@@ -74,6 +75,8 @@ Today only the worker configures logging, and the API's own log lines do not car
 | Agent-model calls | 38 / 190 | 65 / 323 |
 | Input tokens | 80,000 / 400,000 | 137,000 / 683,000 |
 | Turns in flight, at a median 3.3 s | about 1 / 6 | about 2 / 10 |
+
+These per-turn figures date from before one-round turns became the default (a plain accepted answer is now one model call and the median turn about half as long), so the table is an upper bound.
 
 **Cost, an estimate.** The agent cost about $0.011 to $0.013 per conversation with prompt caching (measured with the two-round turn; one-round turns, now the default, were about a fifth cheaper, $0.0095 against $0.0116 in the one run that compared them, so these are upper bounds), so about $110 to $130 a week at 10,000, or about $190 to $220 if conversations run to 12 turns, plus small-model calls that cost a fraction of a cent per conversation (the guard measured at $0.00005 a message). Real applicants may write more, or less, than the simulated ones.
 
@@ -91,7 +94,7 @@ Today only the worker configures logging, and the API's own log lines do not car
 
 - **Cost per call.** Recognition about $0.0048 a minute (Deepgram's pay-as-you-go streaming rate, shown as promotional) plus about $0.0013 a minute for keyterm prompting, which is a separate add-on; speech about $0.030 per 1,000 characters of text spoken (a screening call speaks about 1,300); the model about a cent; WebRTC time a fraction of a cent. A six-minute call is about nine cents against about one cent for a chat, so roughly ten times. LiveKit also bills "agent session minutes" ($0.01 a minute) for agents deployed on LiveKit Cloud; the worker here is self-hosted, which that page does not price separately.
 - **Capacity.** LiveKit's guidance for a self-hosted agent server is 4 cores and 8 GB for 10 to 25 concurrent calls, scaled out by adding servers (job dispatch is round-robin and a server stops taking jobs when its CPU passes a threshold, 0.7 by default). Deepgram's pay-as-you-go limits are 150 concurrent recognition streams and 45 concurrent speech streams per project; higher limits are by contract.
-- **At 10,000 a week.** If one applicant in ten chose a call, a launch hour of about 190 starts is about 19 calls an hour and roughly two at once: one worker and far under the vendors' limits. The risk with voice is quality (recognition misses words on a loaded machine; a call cannot change language), not capacity.
+- **At 10,000 a week.** If one applicant in ten chose a call, a launch hour of about 190 starts is about 19 calls an hour and roughly two at once: one worker and far under the vendors' limits. The app's own cap is the binding one: `VOICE_DAILY_CAP` (50 calls a day by default, counted across all callers in a UTC day) would refuse most of the roughly 140 calls a day that mix implies, so it would have to be raised, and it is the knob that bounds voice spend. The risk with voice is quality (recognition misses words on a loaded machine; a call cannot change language), not capacity.
 - **What is kept.** LiveKit Cloud records audio, transcripts, traces and logs for a session when the project allows it and keeps them 30 days by default; the worker turns that off per session (`record=False`).
 
 ## 7. Gaps found while writing this (to fix before production)
@@ -103,3 +106,6 @@ Today only the worker configures logging, and the API's own log lines do not car
 - **No rate limits** on the public chat.
 - **No authentication** on the recruiter side or any action or erasure.
 - **No external erasure log**, which backup restores need (section 5).
+- **The voice worker has no restart policy, health check or alert.** It was found down after a stack restart. Worth watching: that a worker is registered with LiveKit, its load against the 0.7 threshold at which it stops taking calls, "error initializing process" in its log, and a call that no agent joins.
+- **Stopping the voice worker drains it** (up to an hour by default), so the platform's stop grace period must outlast the longest call (`VOICE_MAX_CALL_S`, 600 s) or a deploy cuts a call off.
+- **CI builds only the API image**, not the voice image that `docker compose up` now builds.

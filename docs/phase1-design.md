@@ -17,7 +17,7 @@ Screen every applicant by chat (or a browser call, [`voice.md`](voice.md)) and h
 One question per message; facts volunteered early are kept, not asked again.
 
 1. **Opening.** Automated assistant, one-line privacy notice, asks to continue. Declined, or unreadable twice: close politely, `abandoned (consent_declined)`, nothing kept.
-2. **Driver's licence**, first because it is the cheapest disqualifier. No: `disqualified`. In process or foreign: `needs_review`. Vehicle unclear: ask once, `needs_review` if still unclear.
+2. **Driver's licence**, first because it is the cheapest disqualifier. No: `disqualified`. In process or foreign: `needs_review`. Vehicle unclear: up to two clarifying questions, then `needs_review`.
 3. **City**, matched to the service areas (ASSUMED: Madrid, Barcelona, Valencia, Sevilla, Málaga; CDMX, Guadalajara, Monterrey, Puebla). A near match is confirmed; a clear city outside them, confirmed once, ends at once as `disqualified (out_of_area)`, with no name asked.
 4. **Availability**, 5. **schedule**, 6. **experience** (years, then platform; "none" skips the platform), 7. **start date**, 8. **name**, asked last so rejected people share as little as possible, though it is taken whenever volunteered.
 9. **Read-back** of every answer in one message; a correction goes back to that field, then to the read-back.
@@ -41,7 +41,7 @@ All rules run in code; a partial answer is not a decline (confirm what was given
 | Field | Rule |
 |---|---|
 | Name | at least two characters with letters; not a greeting or "yes" |
-| Licence | yes, no or unclear, in Spanish and English wording; "tengo moto pero no carnet" is unclear, asked once |
+| Licence | yes, no or unclear, in Spanish and English wording; "tengo moto pero no carnet" is unclear, asked up to twice |
 | City | service-area list, accent and case blind; fuzzy matches confirmed; a city of the other market is confirmed with its country |
 | Availability, schedule | full-time, part-time, weekends (a list: "part-time and weekends" is real); morning, afternoon, evening, flexible |
 | Experience | years 0 to 40 (0 is valid), and the platform from a known list or "other" |
