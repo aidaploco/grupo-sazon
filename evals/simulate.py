@@ -64,7 +64,7 @@ ARM_SPECS: dict[str, tuple[str, str, str]] = {
     "sol": ("openai", GPT_SOL, "low"),
     "terra": ("openai", GPT_TERRA, "none"),
     "luna": ("openai", GPT_LUNA, "none"),
-    "sol_one": ("openai", GPT_SOL, "low"),  # "sol" with one-round turns (ONE_ROUND)
+    "sol_one": ("openai", GPT_SOL, "low"),  # "sol" with one-round turns: what the product runs
     "sol_luna": ("openai", GPT_SOL, "low"),  # the agent as "sol"; Luna as the small model
     "sol_haiku": ("openai", GPT_SOL, "low"),  # the agent as "sol"; Claude Haiku as the small model
 }
@@ -95,12 +95,13 @@ class Budget:
 def make_arm(arm: str, store: PgStore, settings: Settings) -> Agent:
     provider, model, effort = ARM_SPECS[arm]
     small = SMALL_SWAPS.get(arm)
-    if arm == "sol_one":
-        settings = settings.model_copy(update={"one_round": True})
     return build_agent(
         settings,
         store,
         FixedClock(),
+        # The comparison arms keep the two-round turn they were measured with; `sol_one` is the
+        # turn the product runs (docs/one-round.md).
+        one_round=arm == "sol_one",
         agent_model=model,
         agent_provider=provider,
         agent_effort=effort,

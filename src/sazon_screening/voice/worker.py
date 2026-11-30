@@ -45,10 +45,9 @@ _STT = {
 
 @lru_cache
 def _runtime() -> tuple[Settings, PgStore, Deps]:
-    # Voice always runs one-round: a plain answer is one model call, which is most of the wait the
-    # caller feels (docs/one-round.md). The text chat keeps whatever ONE_ROUND says. A call keeps
-    # its language: a stray "Hello?" in a Spanish call must not turn the replies into English.
-    settings = get_settings().model_copy(update={"one_round": True})
+    # A call keeps its language: a stray "Hello?" in a Spanish call must not turn the replies into
+    # English. (One-round turns, most of the speed a caller feels, are how every turn runs.)
+    settings = get_settings()
     store = PgStore(settings.database_url, max_size=4)
     return settings, store, replace(build_agent(settings, store).deps, keep_language=True)
 

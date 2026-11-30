@@ -131,7 +131,6 @@ Set in `.env` (see `.env.example`). The defaults are what the evaluation chose.
 | `AGENT_PROVIDER` / `AGENT_MODEL` / `AGENT_EFFORT` | `openai` / `gpt-6.2-sol` / `low` | Runs the conversation. `anthropic` / `claude-sonnet-5-5` is one setting away |
 | `SMALL_PROVIDER` / `SMALL_MODEL` / `SMALL_EFFORT` | `openai` / `gpt-6-luna` / `none` | Consent judge, the safety-net read and the input guard. `anthropic` / `claude-haiku-5-5` (effort unset) is one setting away |
 | `LOOP_DEADLINE_S` | `8` | Longest an applicant waits before a fixed line goes out |
-| `ONE_ROUND` | `false` | Experimental: a plain answer takes one model call, with the next question written by code. See `docs/one-round.md` |
 | `LIVEKIT_URL` / `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` / `DEEPGRAM_API_KEY` | none | Voice (a call in the browser). Without all four the button does not appear. See `docs/voice.md` |
 | `VOICE_MAX_CALL_S` / `VOICE_SILENCE_S` / `VOICE_DAILY_CAP` | `600` / `20` / `50` | Call length limit, quiet before "are you still there?", and calls started per day |
 | `STALL_AFTER_MINUTES` / `NUDGE_AFTER_HOURS` / `ABANDON_AFTER_HOURS` | `10` / `[4, 24]` / `72` | When a silent applicant is stalled, nudged and abandoned. Fractions are allowed, so a demo can use seconds. `QUIET_HOURS_START` / `QUIET_HOURS_END` (`21` / `8`) are the local hours with no nudges |
@@ -161,7 +160,7 @@ The simulated-applicant evaluation (`evals/simulate.py`) spends real API money; 
 ## What I would do next
 
 - **The real FAQ.** If it is large, a retrieval step in front of the prompt; the agent already defers anything it cannot answer to a recruiter.
-- **Scale to 10,000 applicants a week.** Untested. [`docs/deployment.md`](docs/deployment.md) works the numbers from the measured per-turn figures (about 1.7 model calls and 3,600 input tokens a turn, about $0.011 to $0.013 a conversation) and finds the vendors' rate limits and tail latency, not our servers, are the limit. Nothing has been load-tested; the first step is a load test with the model stubbed, then a small pilot.
+- **Scale to 10,000 applicants a week.** Untested. [`docs/deployment.md`](docs/deployment.md) works the numbers from the measured per-turn figures (measured with the two-round turn: about 1.7 model calls and 3,600 input tokens a turn, about $0.011 to $0.013 a conversation; one-round turns, now the default, cost about a fifth less, $0.0095 in the one comparison) and finds the vendors' rate limits and tail latency, not our servers, are the limit. Nothing has been load-tested; the first step is a load test with the model stubbed, then a small pilot.
 - **Tune the prompts for the model that runs them.** They were written against Claude.
 - **The applicant corrects themselves.** Today only a recruiter can correct an answer (with a reason, and marked as theirs). The better path is for the applicant to reopen the chat and fix their own answer, which is then updated with the old one kept, and the recruiter is flagged to review again. Decided to leave for later; it needs a narrow "corrections only" mode on a finished conversation and a way to know who is writing (the web chat has no login; a phone-number channel would).
 - **Recruiter login**, then the audit rows name a person, not just "recruiter".

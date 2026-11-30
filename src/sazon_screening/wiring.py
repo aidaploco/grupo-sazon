@@ -80,6 +80,7 @@ def build_agent(
     small_model: str | None = None,
     small_provider: str | None = None,
     small_effort: str | None = None,
+    one_round: bool = True,
 ) -> Agent:
     """The agent as it ships. The keyword arguments override the settings for one arm of a
     comparison; everything else (the deadline, the guards) stays as configured."""
@@ -106,7 +107,10 @@ def build_agent(
             deadline_s=settings.loop_deadline_s,
             rescue=True,
             early_stop=True,
-            one_round=settings.one_round,
+            # A plain accepted answer takes one model call: the model saves it with a short
+            # reaction and the code attaches the next question (docs/one-round.md). Only the
+            # evaluation arms that compare against the old two-round turn turn this off.
+            one_round=one_round,
         ),
     )
     return Agent(deps, [(model, agent), (small_name, small)])

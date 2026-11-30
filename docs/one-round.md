@@ -1,6 +1,6 @@
-# One-round turns (`ONE_ROUND`, experimental)
+# One-round turns
 
-**Status: built as an option, off by default.** The default behaviour, and the default tool schema, are unchanged.
+**Status: how every turn runs, text and voice.** It was built as an option first and measured against the two-round turn; it is the default because it halved the median turn at the same accuracy (below). There is no setting for it: the evaluation arms that compare with the old turn build the agent with `one_round=False` (see `evals/simulate.py`).
 
 ## Why
 
@@ -8,7 +8,7 @@ Almost every model turn made two model calls in a row. The first reads the answe
 
 ## What it does
 
-With `ONE_ROUND=true`:
+Every turn:
 
 1. The model saves the answer and may put a reaction of two to four words in the `ack` argument ("Madrid, genial."). It sets `reply_needed` when its reply has to say more than that (the applicant also asked something, or something needs checking, such as a vague date).
 2. After that first round, the loop stops **only if** every call was a save that code accepted with a plain next question, nothing is waiting on the applicant (no confirmation, no unsure reading), nothing was flagged, and the model did not ask to write the reply.
@@ -43,6 +43,10 @@ Two simulated-applicant runs of the same 15 personas (the default arm `sol` agai
 
 Seven deliberate breaks of the new rules: three are caught by the tests; four are redundant second guards (a pending confirmation, a flag, an unsure reading and a guard drop are each already blocked because the tool result is not a plain accept, or because the reaction attaches only to an ask line), listed as equivalent in `scripts/mutate.py`.
 
-## Not decided
+## Decided: it is the default
 
-Whether to make it the default. What is missing: a cure for the extra fixed lines, and a spoken run with more than one call per arm. Meanwhile it is a good fit for the voice channel, where the pause matters most, and a poorer one for text, where the cost is flatter wording. The reaction wording is the model's and is blind to the question that follows; "El uno, bien." was one odd result.
+What the measurements showed (two simulated-applicant runs against the two-round turn, and the scenario suite): the median turn went from 3.0 s to 1.7 s, the 95th percentile did not change, cost per conversation fell by about a fifth, and accuracy was the same within noise. It is also what makes a spoken call feel like a conversation, because the median wait on a call fell from about 4.2 s to about 2.5 s.
+
+The cost it carries, and the reason it was left as an option for a while: it replaces the model's reply with a fixed line more often (9.4% of turns against 6.7%), because a model that should write the reply sometimes returns an empty or malformed one on a turn that needs it, and a fixed line goes out instead. That is safe and flatter. The prompt rule that tells the model to write the reply in full when a result is not a plain accept cut it but did not remove it (5 empty replies in 547 turns). The reaction wording is the model's and is blind to the question that follows; "El uno, bien." was one odd result.
+
+Since then it has run in the chat, in spoken calls (a median wait of about 2.5 s) and through the full scenario suite (75 of 75), and the product was changed to run it always. If the extra fixed lines turn out to matter, the way back is one argument to `build_agent`.

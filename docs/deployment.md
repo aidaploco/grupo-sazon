@@ -75,7 +75,7 @@ Today only the worker configures logging, and the API's own log lines do not car
 | Input tokens | 80,000 / 400,000 | 137,000 / 683,000 |
 | Turns in flight, at a median 3.3 s | about 1 / 6 | about 2 / 10 |
 
-**Cost, an estimate.** The agent cost about $0.011 to $0.013 per conversation with prompt caching (measured), so about $110 to $130 a week at 10,000, or about $190 to $220 if conversations run to 12 turns, plus small-model calls that cost a fraction of a cent per conversation (the guard measured at $0.00005 a message). Real applicants may write more, or less, than the simulated ones.
+**Cost, an estimate.** The agent cost about $0.011 to $0.013 per conversation with prompt caching (measured with the two-round turn; one-round turns, now the default, were about a fifth cheaper, $0.0095 against $0.0116 in the one run that compared them, so these are upper bounds), so about $110 to $130 a week at 10,000, or about $190 to $220 if conversations run to 12 turns, plus small-model calls that cost a fraction of a cent per conversation (the guard measured at $0.00005 a message). Real applicants may write more, or less, than the simulated ones.
 
 **What breaks first, in order.**
 
