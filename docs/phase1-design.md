@@ -39,7 +39,7 @@ One question per message. Fields volunteered early are accepted and not re-asked
 | stalled | abandoned | 72h of silence |
 | in_progress | abandoned | consent declined |
 
-Terminal states (`qualified`, `disqualified`, `needs_review`, `abandoned`) have no outgoing transitions. Reapplying or resuming after abandonment opens a new conversation, pre-filled from kept data.
+Terminal states (`qualified`, `disqualified`, `needs_review`, `abandoned`) have no outgoing transitions. Reapplying or resuming after abandonment opens a new conversation; as built it is not pre-filled from kept data (see the note at the top).
 
 ## 3. Data fields & validation
 

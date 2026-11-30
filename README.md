@@ -231,12 +231,23 @@ compose.yaml      db, api, worker, voice worker, web
 
 ## Documents
 
-- [`docs/process-design.md`](docs/process-design.md): the process design, two pages (the Phase 1 document). [`docs/phase1-design.md`](docs/phase1-design.md) is the same design in full.
+**Start here**
+
+- [`docs/process-design.md`](docs/process-design.md): the process design in two pages (the Phase 1 document). [`docs/phase1-design.md`](docs/phase1-design.md) is the same design in full, with every rule.
 - [`docs/sample-conversations.md`](docs/sample-conversations.md): five real runs, printed as stored.
 - [`docs/architecture.md`](docs/architecture.md): how it works in detail: the guards, recruiter actions, analytics, structured output, layering and one-round turns (with what was measured).
-- [`docs/voice.md`](docs/voice.md): the voice channel, with what was measured.
-- [`docs/why-these-models.md`](docs/why-these-models.md), [`docs/model-comparison.md`](docs/model-comparison.md), [`docs/tool-loop-evaluation.md`](docs/tool-loop-evaluation.md): the model choice and why the agent is a tool loop.
+
+**Evidence**
+
+- [`docs/why-these-models.md`](docs/why-these-models.md) is the short answer on the model choice; [`docs/model-comparison.md`](docs/model-comparison.md) and [`docs/tool-loop-evaluation.md`](docs/tool-loop-evaluation.md) hold the measurements and why the agent is a tool loop.
 - [`docs/verification.md`](docs/verification.md): how it was tested: the test layers, the full evaluation suite and the input guard measurement.
-- [`docs/ats-integration.md`](docs/ats-integration.md), [`docs/deployment.md`](docs/deployment.md): the two designs (not built).
+- [`docs/voice.md`](docs/voice.md): the voice channel, with what was measured.
+
+**Designs, not built**
+
+- [`docs/ats-integration.md`](docs/ats-integration.md), [`docs/deployment.md`](docs/deployment.md).
+
+**Project**
+
 - [`PLAN.md`](PLAN.md): the build plan, milestones, decisions, assumptions and open questions.
 - Demo video: *(link to be added)*
