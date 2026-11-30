@@ -36,6 +36,13 @@ def voice_configured(settings: Settings) -> bool:
     )
 
 
+def voice_worker_ready(settings: Settings) -> bool:
+    """Everything the worker itself needs: the LiveKit keys to take the call, Deepgram to talk."""
+    return voice_configured(settings) and bool(
+        settings.deepgram_api_key and settings.deepgram_api_key.get_secret_value().strip()
+    )
+
+
 def mint_call_token(settings: Settings, conversation_id: UUID) -> CallToken:
     """A short-lived token for one caller in a fresh room.
 

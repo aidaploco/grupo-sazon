@@ -7,7 +7,12 @@ import pytest
 from livekit import api
 
 from sazon_screening.settings import Settings
-from sazon_screening.voice.token import VoiceNotConfigured, mint_call_token, voice_configured
+from sazon_screening.voice.token import (
+    VoiceNotConfigured,
+    mint_call_token,
+    voice_configured,
+    voice_worker_ready,
+)
 
 KEY, SECRET = "APIkey123", "s3cret-value-that-must-stay-here-0123456789"
 
@@ -67,3 +72,11 @@ def test_without_the_keys_there_is_no_call(missing):
     assert not voice_configured(settings(**missing))
     with pytest.raises(VoiceNotConfigured):
         mint_call_token(settings(**missing), uuid4())
+
+
+def test_the_worker_starts_only_with_all_four_keys():
+    assert voice_worker_ready(settings(deepgram_api_key="dg-key"))
+    assert not voice_worker_ready(settings(deepgram_api_key=None))  # None beats a real .env key
+    assert not voice_worker_ready(settings(deepgram_api_key="  "))
+    assert not voice_worker_ready(settings(deepgram_api_key="dg-key", livekit_url=None))
+    assert not voice_worker_ready(settings(deepgram_api_key="dg-key", livekit_api_secret=""))

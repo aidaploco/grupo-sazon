@@ -1,5 +1,5 @@
-# docker compose up --build        the database, the API and the web app at http://127.0.0.1:3000
-#                                  (this stack uses the sazon_prod database)
+# docker compose up -d --build    the database, the API, the voice worker and the web app at
+#                                  http://127.0.0.1:3000 (this stack uses the sazon_prod database)
 # docker compose up -d db          just the database, to run the API and the web app natively
 #
 # `api` needs the key in `.env` (copy `.env.example`); it is passed in as an environment
@@ -56,10 +56,10 @@ services:
       api:
         condition: service_healthy
 
-  # The voice worker (docker compose --profile voice up): takes the calls the page starts. It needs
-  # the LiveKit and Deepgram keys in .env and talks to the same database as the API.
+  # The voice worker: takes the calls the page starts. It needs the LiveKit and Deepgram keys in
+  # .env; without them it starts, says so and exits cleanly (the page shows no call button).
+  # It talks to the same database as the API.
   voice:
-    profiles: ["voice"]
     build:
       context: .
       args:

@@ -67,7 +67,7 @@ A finished call in Mexican Spanish (a scripted caller with a Mac voice into a re
 
 ![The chat page at the start: the opening message, the behind-the-scenes panel empty, and the Talk instead of typing button above the text box](docs/images/chat-voice-button.jpg)
 
-A new chat. **Talk instead of typing** starts a call about the same conversation; the button appears only where the voice keys are set.
+A new chat. **Talk instead of typing** starts a call about the same conversation; the button appears only where the LiveKit keys are set.
 
 ## Quickstart
 
@@ -75,7 +75,7 @@ Needs [uv](https://docs.astral.sh/uv/), Docker and an OpenAI API key. (An Anthro
 
 ```bash
 cp .env.example .env                     # then set OPENAI_API_KEY
-docker compose up --build                # http://127.0.0.1:3000
+docker compose up -d --build             # http://127.0.0.1:3000; starts the voice worker too
 ```
 
 | Service | Address |
@@ -86,7 +86,7 @@ docker compose up --build                # http://127.0.0.1:3000
 
 Use made-up details. There is no login (the assignment does not ask for one), so both web ports are published on localhost only; do not expose them as they are.
 
-For a spoken call, add `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` and `DEEPGRAM_API_KEY` to `.env` and run `docker compose --profile voice up --build`. Use the computer's own microphone: Bluetooth earbuds drop to low quality when their microphone is on. Details in [`docs/voice.md`](docs/voice.md).
+For a spoken call, add `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` and `DEEPGRAM_API_KEY` to `.env` and run `docker compose up -d --build`. Use the computer's own microphone: Bluetooth earbuds drop to low quality when their microphone is on. Details in [`docs/voice.md`](docs/voice.md).
 
 To run it in a terminal, or natively against a database in Docker:
 
@@ -182,7 +182,7 @@ Set in `.env` (see `.env.example`). The defaults are what the evaluation chose.
 | `AGENT_PROVIDER` / `AGENT_MODEL` / `AGENT_EFFORT` | `openai` / `gpt-6.2-sol` / `low` | Runs the conversation. `anthropic` / `claude-sonnet-5-5` is one setting away |
 | `SMALL_PROVIDER` / `SMALL_MODEL` / `SMALL_EFFORT` | `openai` / `gpt-6-luna` / `none` | Consent judge, the safety-net read and the input guard. `anthropic` / `claude-haiku-5-5` (effort unset) is one setting away |
 | `LOOP_DEADLINE_S` | `8` | Longest an applicant waits before a fixed line goes out |
-| `LIVEKIT_URL` / `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` / `DEEPGRAM_API_KEY` | none | Voice (a call in the browser). Without all four the button does not appear |
+| `LIVEKIT_URL` / `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` / `DEEPGRAM_API_KEY` | none | Voice (a call in the browser). Without the three LiveKit keys the button does not appear; without all four the voice worker starts, says what is missing and exits |
 | `VOICE_MAX_CALL_S` / `VOICE_SILENCE_S` / `VOICE_DAILY_CAP` | `600` / `20` / `50` | Call length limit, quiet before "are you still there?", and calls started per day |
 | `STALL_AFTER_MINUTES` / `NUDGE_AFTER_HOURS` / `ABANDON_AFTER_HOURS` | `10` / `[4, 24]` / `72` | When a silent applicant is stalled, nudged and abandoned. Fractions are allowed, so a demo can use seconds. `QUIET_HOURS_START` / `QUIET_HOURS_END` (`21` / `8`) are the local hours with no nudges |
 | `RETENTION_DAYS` / `RETENTION_EVERY_S` | `180` / `3600` | How long after a candidate's last activity everything about them is erased, and how often the worker looks. The period is an assumption: the brief gives none |
@@ -203,7 +203,7 @@ evals/            scenario suite, simulated applicants, the CI smoke, personas
 scripts/          mutation testing, the voice suite and its dev stack
 tests/            unit, store, behaviour, web
 docs/             design, evaluations, voice, ATS and deployment designs, sample conversations
-compose.yaml      db, api, worker, web, and (profile voice) the voice worker
+compose.yaml      db, api, worker, voice worker, web
 ```
 
 ## What I would do next
