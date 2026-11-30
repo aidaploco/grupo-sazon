@@ -83,6 +83,7 @@ The code is layered so the rules can be tested without a model: `core/` (rules, 
 | Who decides | Code owns validation, every state change and every disqualification; the model hands over a typed reading and a certainty | Letting the model decide who qualifies: it can be talked into anything, and pattern-matching free text was the main source of wrong answers |
 | Storage | Postgres. A turn is one transaction with a conditional update on state and version; history is insert-only; no lock is held across a model call | SQLite or Redis: the design needs `SKIP LOCKED`, partial unique indexes and real transactions |
 | Disqualifying | "No licence" needs two readings to agree; unclear answers get up to four re-asks; a person is asked to step in only as a late safety valve | Handing over after two failed turns: the screening runs without a person in the conversation, so the agent gets more chances to settle things itself |
+| Turns | One-round: a plain accepted answer is one model call (the model saves it with a short reaction, and code asks the next question); anything that needs the model's own words takes a second call. Median turn 3.0 s to 1.7 s, same accuracy, about a fifth cheaper ([`docs/one-round.md`](docs/one-round.md)) | Two model calls on every turn: the reply waited for a second call that mostly repeated a fixed question. The price is more fixed-line replies (9.4% of turns against 6.7%) |
 | The FAQ | About fourteen assumed entries in the prompt, deferring every client fact (pay, contract, vehicle) to a recruiter | Retrieval: the assignment asks for a *provided* FAQ and none was provided; the entries fit in the prompt. A real FAQ replaces them, or becomes a lookup if it is large |
 | The guard | A small-model verdict beside the loop; a flagged turn is dropped whole; if the guard fails it carries on | A blocking call before the loop (adds a wait to every message), or failing closed (a provider hiccup would cost an applicant a turn; the code-side gates still bound what any message can do) |
 | Frontend | Next.js 16, React 19, Tailwind 4, as its own service behind a small JSON API | Server-rendered pages: the first version, and it looked dated |
@@ -187,6 +188,7 @@ The simulated-applicant evaluation (`evals/simulate.py`) spends real API money; 
 - [`docs/phase1-design.md`](docs/phase1-design.md): the same design in full, with every rule.
 - [`docs/ats-integration.md`](docs/ats-integration.md): a design for connecting an ATS (not built).
 - [`docs/deployment.md`](docs/deployment.md): deployment, monitoring and scaling to 10,000 a week (a design, with measured inputs).
+- [`docs/one-round.md`](docs/one-round.md): one-round turns, how they work and what was measured.
 - [`docs/voice.md`](docs/voice.md): the voice channel, a call in the browser: how it works, its limits, what was measured and what is not done.
 - Demo video: *(link to be added)*
 - [`PLAN.md`](PLAN.md): the build plan, milestones, decisions, assumptions and open questions.
@@ -198,11 +200,11 @@ The simulated-applicant evaluation (`evals/simulate.py`) spends real API money; 
 
 ## Sample conversations
 
-Three real runs of the agent against the real model, with scripted applicants and invented names, printed as stored and not edited. They were regenerated after the wording change that stopped nearly every reply opening with "thanks". The third was run twice: the first time the agent asked a clarifying question my script had no answer for, so I added answers, and the transcript shown is the second run, where it went straight to a person. A run on another day will word things differently; the outcomes come from code rules and do not change.
+Five real runs of the agent against the real model, with scripted applicants and invented names, printed as stored and not edited. They were regenerated when one-round turns became the default: the question after each answer is now a fixed line, and the short reaction in front of some of them ("Dos años, bien.") is the model's.
 
 ### 1. Spanish, qualified
 
-Madrid, full-time, two years on Glovo. The opening, the read-back and the close are fixed text; most of the questions in between are the model's own wording. Outcome: `qualified`.
+Madrid, full-time, two years on Glovo. The opening, the questions, the read-back and the close are fixed text; the short reaction before some questions is the model's. Outcome: `qualified`.
 
 **Agent:** Hola, soy el asistente automático de Grupo Sazón. Guardaré tus respuestas para evaluar tu solicitud de repartidor. ¿Seguimos?
 
@@ -212,31 +214,31 @@ Madrid, full-time, two years on Glovo. The opening, the read-back and the close 
 
 **Applicant:** sí, tengo carnet
 
-**Agent:** ¿En qué ciudad o zona vives?
+**Agent:** Bien, tienes carnet. ¿En qué ciudad vives?
 
 **Applicant:** vivo en Madrid
 
-**Agent:** Madrid, genial. ¿Puedes trabajar a tiempo completo, a tiempo parcial o los fines de semana?
+**Agent:** ¿Qué disponibilidad tienes: tiempo completo, medio tiempo o fines de semana?
 
 **Applicant:** tiempo completo
 
-**Agent:** ¿Prefieres trabajar por la mañana, por la tarde o por la noche, o tienes un horario flexible?
+**Agent:** A tiempo completo. ¿Y qué horario prefieres: mañana, tarde, noche o flexible?
 
 **Applicant:** por las mañanas
 
-**Agent:** Por las mañanas, bien. ¿Cuántos años de experiencia tienes como repartidor?
+**Agent:** ¿Cuántos años de experiencia tienes repartiendo? Si ninguno, dime 0.
 
 **Applicant:** tengo 2 años
 
-**Agent:** ¿En qué plataformas de reparto has trabajado, si has usado alguna?
+**Agent:** Dos años, bien. ¿En qué plataforma repartías? Por ejemplo Glovo o Uber Eats.
 
 **Applicant:** con Glovo
 
-**Agent:** Ya conoces Glovo. ¿Cuándo podrías empezar?
+**Agent:** ¿Cuándo podrías empezar?
 
 **Applicant:** puedo empezar el lunes que viene
 
-**Agent:** ¿Cuál es tu nombre completo?
+**Agent:** El lunes, bien. Por último, ¿cuál es tu nombre completo?
 
 **Applicant:** me llamo Lucía Navarro
 
@@ -273,3 +275,103 @@ A licence that is still in process is not a no. The code sends the conversation 
 **Applicant:** Tengo moto, pero no tengo carnet de coche, I'm still getting it
 
 **Agent:** Gracias. Una persona del equipo revisará tu caso y te contactará.
+
+### 4. A correction at the read-back
+
+The applicant gave "Diego", the agent confirmed it was a full name, and at the read-back they corrected it. The agent says only what changed and asks about the rest, instead of reading everything back again. Outcome: `qualified`.
+
+**Agent:** Hi, I'm Grupo Sazón's automated assistant. I'll save your answers to assess your delivery driver application. Shall we continue?
+
+**Applicant:** yes
+
+**Agent:** Great, let's start. Do you have a driver's licence?
+
+**Applicant:** yes
+
+**Agent:** Which city do you live in?
+
+**Applicant:** I live in Madrid
+
+**Agent:** Madrid, great. What's your availability: full-time, part-time or weekends?
+
+**Applicant:** full time
+
+**Agent:** And which schedule do you prefer: morning, afternoon, evening or flexible?
+
+**Applicant:** evenings
+
+**Agent:** Evenings, that helps. How many years of delivery experience do you have? If none, say 0.
+
+**Applicant:** about 2 years
+
+**Agent:** Which platform did you deliver for? For example Glovo or Uber Eats.
+
+**Applicant:** Uber Eats
+
+**Agent:** Uber Eats, good. When could you start?
+
+**Applicant:** next Monday
+
+**Agent:** Last one: what's your full name?
+
+**Applicant:** Diego
+
+**Agent:** Just to confirm, is Diego your full name?
+
+**Applicant:** yes
+
+**Agent:** Let's recap what you told me: driver's licence: yes; city: Madrid; availability: full-time; schedule: evening; experience: 2 years at Uber Eats; start: 30 November 2026 (you said: next Monday); name: Diego. Is everything correct?
+
+**Applicant:** Actually, my full name is Diego Martinez.
+
+**Agent:** Okay, so your full name is Diego Martinez. Is everything else correct?
+
+**Applicant:** yes, that's right
+
+**Agent:** All set, Diego Martinez. A recruiter will contact you about the next steps. Thank you!
+
+### 5. A spoken call
+
+The same screening as a call in the browser, in English. The caller is a script speaking with a Mac voice into a real LiveKit room, and the agent hears and speaks through Deepgram; what is shown is the stored transcript, which the page shows too. On the call the read-back is spoken as sentences ("Let me check I've got everything right. You have a driver's licence and you live in Madrid ..."), not as the written list shown here. Reply waits, from the end of the caller's sentence to the first word of the answer: median 2.6 s, slowest 4.1 s. The assistant hung up by itself and the room closed. Outcome: `qualified`.
+
+**Agent:** Hi, I'm Grupo Sazón's automated assistant. I'll save your answers to assess your delivery driver application. Shall we continue?
+
+**Caller:** Yes. Go ahead.
+
+**Agent:** Great, let's start. Do you have a driver's licence?
+
+**Caller:** Yes. I do.
+
+**Agent:** Which city do you live in?
+
+**Caller:** I live in Madrid.
+
+**Agent:** Madrid, sounds good. What's your availability: full-time, part-time or weekends?
+
+**Caller:** Full time.
+
+**Agent:** And which schedule do you prefer: morning, afternoon, evening or flexible?
+
+**Caller:** Evenings.
+
+**Agent:** Evenings, that helps. How many years of delivery experience do you have? If none, say 0.
+
+**Caller:** About two years.
+
+**Agent:** Which platform did you deliver for? For example Glovo or Uber Eats.
+
+**Caller:** Uber Eats.
+
+**Agent:** Uber Eats, good. When could you start?
+
+**Caller:** On the seventh of December,
+
+**Agent:** Last one: what's your full name?
+
+**Caller:** My name is Priya Nair.
+
+**Agent:** Let's recap what you told me: driver's licence: yes; city: Madrid; availability: full-time; schedule: evening; experience: 2 years at Uber Eats; start: 7 December 2026 (you said: On the seventh of December); name: Priya Nair. Is everything correct?
+
+**Caller:** Yes. That's all correct.
+
+**Agent:** All set, Priya Nair. A recruiter will contact you about the next steps. Thank you!
