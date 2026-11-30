@@ -152,7 +152,10 @@ def worker_log_problems(since: int, allow_skips: bool = False) -> list[str]:
         except ValueError:
             continue
         message = str(entry.get("message", ""))
-        if entry.get("level") == "ERROR" and "export" not in message:
+        # LiveKit's own layer logs an ERROR per data channel when the room is deleted at the end of
+        # a call; the log exporters time out when the machine is busy. Neither is the call's.
+        benign = "export" in message or "data channel" in message
+        if entry.get("level") == "ERROR" and not benign:
             found.append("ERROR: " + message[:100])
         if "skipping reply" in message and not allow_skips:
             found.append("a reply was skipped: " + message[:100])
