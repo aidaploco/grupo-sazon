@@ -7,9 +7,9 @@ nothing to serve (the page shows no call button), so it exits with status 0 inst
 import sys
 
 from sazon_screening.settings import get_settings
-from sazon_screening.voice.token import voice_worker_ready
+from sazon_screening.voice.token import voice_configured
 
-if not voice_worker_ready(get_settings()):
+if not voice_configured(get_settings()):
     print(
         "voice worker not started: set LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET and "
         "DEEPGRAM_API_KEY in .env, then run `docker compose up -d voice`",

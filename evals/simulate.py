@@ -103,7 +103,7 @@ def make_arm(arm: str, store: PgStore, settings: Settings) -> Agent:
         store,
         FixedClock(),
         # The comparison arms keep the two-round turn they were measured with; `sol_one` is the
-        # turn the product runs (docs/one-round.md).
+        # turn the product runs (docs/architecture.md, one-round turns).
         one_round=arm == "sol_one",
         agent_model=model,
         agent_provider=provider,

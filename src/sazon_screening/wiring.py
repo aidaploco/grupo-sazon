@@ -108,8 +108,9 @@ def build_agent(
             rescue=True,
             early_stop=True,
             # A plain accepted answer takes one model call: the model saves it with a short
-            # reaction and the code attaches the next question (docs/one-round.md). Only the
-            # evaluation arms that compare against the old two-round turn turn this off.
+            # reaction and the code attaches the next question (docs/architecture.md, one-round
+            # turns). Only the evaluation arms that compare against the old two-round turn turn
+            # this off.
             one_round=one_round,
         ),
     )

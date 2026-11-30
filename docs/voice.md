@@ -31,7 +31,7 @@ overriding `llm_node`. Without a placeholder LiveKit never answers, which cost a
 
 | Choice | Why |
 |---|---|
-| One-round turns | A plain answer is one model call. It took the felt wait from about 4.2 s to about 2.5 s ([`one-round.md`](one-round.md)). Every turn runs this way, text and voice |
+| One-round turns | A plain answer is one model call. It took the felt wait from about 4.2 s to about 2.5 s ([`architecture.md`](architecture.md#one-round-turns)). Every turn runs this way, text and voice |
 | Not interruptible while it thinks or speaks | `handle_turn` saves the state before the reply is spoken. If the caller cut in, the state would have moved past a question they never heard |
 | No preemptive generation | It starts a turn on a partial transcript. A turn must be committed once, on the whole sentence |
 | 0.5 to 1.2 s of quiet ends a turn | The clinic repo's setting; shorter cut people off, longer added to every wait |
@@ -88,7 +88,7 @@ uv run --extra voice python scripts/voice_caller.py            # a scripted spok
 ```
 
 Needs `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` and `DEEPGRAM_API_KEY` in `.env`; without
-them the button does not appear. The scripted caller speaks with macOS `say`, so only the agent's side
+all four the button does not appear, and the voice worker says what is missing and exits. The scripted caller speaks with macOS `say`, so only the agent's side
 costs money. It defaults to the dev API on port 8001 so that test calls never land in the database
 behind the web UI.
 

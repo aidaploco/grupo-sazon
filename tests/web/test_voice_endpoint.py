@@ -21,6 +21,7 @@ def client_for(store, call_open=lambda *_: False, **overrides) -> TestClient:
         "livekit_url": "wss://example.livekit.cloud",
         "livekit_api_key": KEY,
         "livekit_api_secret": SECRET,
+        "deepgram_api_key": "dg-key",
     }
     settings = Settings(**(values | overrides))  # type: ignore[arg-type]
     deps = Deps(
@@ -57,7 +58,9 @@ def test_a_finished_conversation_cannot_start_a_call(store):
     assert client.post(f"/api/conversations/{cid}/voice").status_code == 409
 
 
-@pytest.mark.parametrize("missing", [{"livekit_url": None}, {"livekit_api_secret": None}])
+@pytest.mark.parametrize(
+    "missing", [{"livekit_url": None}, {"livekit_api_secret": None}, {"deepgram_api_key": None}]
+)
 def test_without_voice_keys_the_server_says_so(store, missing):
     client = client_for(store, **missing)
     cid = start(client)
@@ -67,8 +70,10 @@ def test_without_voice_keys_the_server_says_so(store, missing):
 def test_the_chat_says_whether_a_call_is_on_offer(store):
     on = client_for(store)
     off = client_for(store, livekit_url=None)
+    no_speech = client_for(store, deepgram_api_key=None)  # a call nobody could answer
     assert on.get(f"/api/conversations/{start(on)}").json()["voice"] is True
     assert off.get(f"/api/conversations/{start(off)}").json()["voice"] is False
+    assert no_speech.get(f"/api/conversations/{start(no_speech)}").json()["voice"] is False
 
 
 def test_the_recruiter_list_says_which_conversations_were_spoken(store):

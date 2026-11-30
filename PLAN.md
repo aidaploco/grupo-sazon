@@ -1,9 +1,6 @@
 # Grupo Sazón — Driver Screening Agent: Build Plan
 
-Working plan for the project. It condenses two earlier documents, kept in `docs/`:
-
-- **Phase 1 design** (`docs/phase1-design.md`): how the conversation works. Cited as **P1 §n**.
-- **Phase 2 build plan** (`docs/phase2-build-plan.md`): architecture, data model, scope. Cited as **P2 §n**. Parts of it are superseded (the turn lifecycle, the LLM choice); see §2 and `docs/tool-loop-evaluation.md`.
+Working plan for the project. It builds on the **Phase 1 design** (`docs/phase1-design.md`): how the conversation works, cited as **P1 §n**. (An earlier Phase 2 build plan was folded into this document and removed; it is in the git history.)
 
 Status: **M1 to M10 are done and merged, and the voice channel and one-round turns were built after M10** (see §7 and `docs/voice.md`). What remains is the demo video and the presentation. Values marked ASSUMED are ours, not the client's.
 
@@ -56,7 +53,7 @@ The spec's two required items are the conversational agent and the recruiter tra
 | 8 | Database | Postgres 17 via `compose.yaml` (needs `SKIP LOCKED`, advisory locks, JSONB, partial unique indexes; no SQLite fallback). Synchronous psycopg throughout. One container, two databases (decided 2026-11-25): `sazon_prod` for the Docker stack and its web UI, `sazon_dev` for the console, the native API and the evals, which refuse `sazon_prod`. The store tests use their own throwaway container. |
 | 9 | Recruiter auth | **None for now** (decided 2026-11-25): the spec does not ask for a login, so it is a nice-to-have. The recruiter pages show candidates' own words, so the server binds to localhost by default and the README says so. If added later: a `recruiters` table, a signed session cookie and CSRF on every POST. |
 | 10 | Voice | **Built after M10** (PRs #13 and #14): a call in the browser, LiveKit for audio and Deepgram for speech, with `handle_turn` unchanged in the middle. See `docs/voice.md`. |
-| 11 | Visibility | Private repo, reviewers invited. Public only if required, after a full-history gitleaks pass. |
+| 11 | Visibility | Planned private, reviewers invited. The repository is public now; CI runs gitleaks over the full history. |
 
 ## 3. Architecture
 
@@ -80,8 +77,8 @@ evals/simulate.py: simulated candidates with a hidden true profile talk to the p
 ```
 grupo-sazon/
   PLAN.md, README.md, pyproject.toml (Python 3.13, uv), compose.yaml, Dockerfile, .env.example
-  docs/                     the design and the evidence: phase1-design.md, phase2-build-plan.md, the evaluation
-                            reports (tool-loop, model-comparison, input-guard, full-suite) and the design docs
+  docs/                     the design and the evidence: phase1-design.md, architecture.md, voice.md, the
+                            evaluations (tool-loop-evaluation, model-comparison, verification) and the design docs
   .github/workflows/ci.yml  gitleaks, ruff, pyright, pytest + coverage, docker build, the web job, an eval smoke
   src/sazon_screening/
     settings.py             pydantic-settings; missing config stops startup
@@ -94,7 +91,7 @@ grupo-sazon/
       areas.py              service areas (ASSUMED list)           lines.py    every canonical line, ES and EN
       language.py           language of a short message            persona.py  the voice and the FAQ
       confirm.py            the yes/no judge                       summary.py  the recruiter summary, by code
-      turn.py               handle_turn(): the lifecycle in §5     loop.py     the tool loop and its gates
+      turn.py               handle_turn(): the lifecycle of one turn     loop.py     the tool loop and its gates
       toolargs.py, schemas.py, prompts.py   tool arguments, structured-output schemas, prompts
       silence.py            what to do about an applicant gone quiet (pure rules)
       ports.py              the seams: LLM, ToolLoop, Store, Clock, MessagingChannel
@@ -123,12 +120,12 @@ grupo-sazon/
 
 Built on branch `m3-conversation-breadth` (2026-11-25 to 26).
 
-P2 §4 maps every Phase 1 edge case to where it lives; it was the checklist.
+The Phase 1 edge cases (P1 §6) were the checklist.
 
 - [x] **English and the Spain/Mexico overlay.** Every canonical line, the read-back and the confirmation summary exist natively in both languages. The overlay is a table of word swaps (carnet/licencia, licence/license, example cities); it cannot change a line id, a rule or a placeholder. Tests: every id exists in both languages with the same placeholders, every line fits the messaging rules in every language and market, the overlay is word swaps only.
 - [x] **One place decides a turn's language** (`core/language.py`): the model's own reply, else the safety-net read, else a small code detector that answers "cannot tell" for neutral messages ("ok", "Madrid", "2"), else the stored language. This closed a real gap: when the loop stops early (the read-back and every close) the adapter's empty reply says "es", which would have sent an English candidate those messages in Spanish. The opening's language comes from the link (`?lang=`, the API's `language`, the console's `--lang`). Tests fail on the old behaviour.
 - [x] **English through the code-side readers and the gate.** A table of English answers found real misreadings (a licence "being processed" or "lost" read as a yes, "six months" saved as 6 years, "I'm Ana Garcia" kept the "I'm") and gaps in the reply gate ("the job is yours", "we guarantee", "12 dollars per hour", "congratulations, you've been selected"). Fixed and pinned.
-- [x] **Consent declined erases what the candidate wrote** (every message, in the same transaction), keeping the row, the transition and our own lines (§6 fix 3). The API and the pages show "message deleted".
+- [x] **Consent declined erases what the candidate wrote** (every message, in the same transaction), keeping the row, the transition and our own lines. The API and the pages show "message deleted".
 - [x] **The FAQ entries** (about fourteen, ASSUMED): they say only what the process guarantees and defer every client fact to a recruiter. The service areas are generated from `areas.py`. `nudge_1`, `nudge_2` and `resume` wording exists in both languages for M5.
 - [x] **Unexpected input**: empty and whitespace messages, emoji only, very long text, markup, SQL-looking text, injection phrasing, a model timeout, malformed model output. This found two real bugs: a NUL byte crashed the turn inside the store, and a candidate who only sends emoji (or only asks questions) was answered forever. After 6 messages in a row that move nothing the conversation now goes to `needs_review` (reason `no_progress`); any saved answer, settled confirmation or counted re-ask resets the count. A late safety valve, in keeping with decision 3.
 - [x] **Bilingual web app**: the start page takes the language from the link or the browser, with a toggle; the chat's own text follows the conversation's language, including a switch in mid-chat.
@@ -143,7 +140,7 @@ P2 §4 maps every Phase 1 edge case to where it lives; it was the checklist.
 
 Built on branch `m4-safety-and-gate`, PR #3 (2026-11-26). Completes MUST.
 
-- [x] **Input guard and length cap.** A small-model verdict on every message after consent (ok, injection, abuse, off-topic), run beside the loop under the same deadline; injection or abuse drops the whole turn, flags the conversation and sends a fixed redirect; a guard that fails carries on. A 2,000-character cap in the core. Measured before it was trusted: `docs/input-guard-evaluation.md`.
+- [x] **Input guard and length cap.** A small-model verdict on every message after consent (ok, injection, abuse, off-topic), run beside the loop under the same deadline; injection or abuse drops the whole turn, flags the conversation and sends a fixed redirect; a guard that fails carries on. A 2,000-character cap in the core. Measured before it was trusted: `docs/verification.md`.
 - [x] **The eval gate.** `evals/smoke.py`: five scripted applicants against the real agent, checked against invariants (not a score), plus the guard's labelled cases; fails rather than skips with no key; runs in CI against its own Postgres and is part of `ci-success` (about $0.20 a run). Breaking the guard turns it red. Breaking grounding does not, so the deterministic tests own that and the docstring says so.
 - [x] **Model comparison.** Four agent models on 192 simulated conversations, with the design, budget and rule committed first, then two follow-ups (prompt caching on Sol; Luna as the small model). Chosen: `gpt-6.2-sol` for the conversation and `gpt-6-luna` for the small model, one vendor and one key. A second adapter (`OpenAILoop`, `OpenAISmall`) with one contract test over both vendors. Everything is in `docs/model-comparison.md`.
 - [x] **Structured output everywhere.** Schemas for the agent's reply and tool calls are derived from their Pydantic models; the evaluation harness's rows and the guard's cases are models too; pyright now covers `evals/`.
@@ -171,8 +168,8 @@ Built on branch `m5-sweeper-and-nudges` (2026-11-26).
 
 ### M6 — Full eval suite
 
-- [x] All scenarios from P2 §7 (`evals/suite.py`, 15 scenarios) plus the 15 personas (`evals/simulate.py`), with checks scored against the stored conversation and the hidden truth.
-- [x] Gate: any failing run of a critical scenario blocks, the rest need 90%. Five runs each: 75 of 75 scripted runs passed; 75 of 75 simulated conversations ended right. Ten runs per scenario was priced (about $7.50 with the personas) and not needed. Results in `docs/full-suite-evaluation.md`.
+- [x] All the scenarios of the brief and the Phase 1 edge cases (`evals/suite.py`, 15 scenarios) plus the 15 personas (`evals/simulate.py`), with checks scored against the stored conversation and the hidden truth.
+- [x] Gate: any failing run of a critical scenario blocks, the rest need 90%. Five runs each: 75 of 75 scripted runs passed; 75 of 75 simulated conversations ended right. Ten runs per scenario was priced (about $7.50 with the personas) and not needed. Results in `docs/verification.md`.
 - [x] Mutation testing re-run as a repeatable script (`scripts/mutate.py`, 43 breaks aimed at the M4 and M5 code): 41 caught, 2 equivalent. The first pass caught 36 and found five real gaps, now covered.
 
 **Exit check:** the full suite passes the gate. Met (2026-11-26).
@@ -189,7 +186,7 @@ Built on branch `m5-sweeper-and-nudges` (2026-11-26).
 
 ### M8 — Recruiter actions
 
-- [x] Advance, reject, override a field, with `request_id` idempotency, audit rows and the `disposition` column (§6 fix 1). `POST /api/recruiter/conversations/{id}/{advance,reject,override}`; migration 006 adds `request_id` and `conversation_id` to `audit_events` with a unique index on the request id.
+- [x] Advance, reject, override a field, with `request_id` idempotency, audit rows and the `disposition` column. `POST /api/recruiter/conversations/{id}/{advance,reject,override}`; migration 006 adds `request_id` and `conversation_id` to `audit_events` with a unique index on the request id.
 - [x] Rules, each pinned by a test: a disposition never changes `state` (advancing a disqualified candidate is the point: §11's answer to automated rejection); only finished conversations that got consent can be acted on; deciding the same thing twice is refused (409) and not audited, changing one's mind is allowed and both are on record; an override uses the chat's own validators (422 and no audit row on a bad value) and does not re-run the outcome rules; the audit row names the field, never the value or the reason (both go to `field_history`, which erasure removes; migration 007 adds its `reason` column); an override must give a reason and marks the answer `edited_by: recruiter`, shown as "edited by recruiter" in the summary, so a person's edit is never read as the candidate's own words; a request id reused for another conversation, action or field is refused; the applicant is told nothing.
 - [x] UI: Advance, Reject and a correction form on the candidate page; a "Recruiter: advanced/rejected" pill in the list and the detail; actions in the timeline. A click keeps its request id until it succeeds.
 
@@ -208,7 +205,7 @@ Built on branch `m5-sweeper-and-nudges` (2026-11-26).
 Never cut. Work on branch `m10-ship`. **No behaviour changes in M10**: anything found goes on the list at the end of this section, for a separate PR.
 
 - [ ] README final: setup, architecture, decisions with rejected alternatives, the model choice, improvements, known limits, three sample conversations (ES qualified, EN disqualified, code-switched `needs_review`) at the very end.
-- [x] Process design document, two pages when printed: `docs/process-design.md` (the long form stays in `docs/phase1-design.md`).
+- [x] Process design document: `docs/phase1-design.md` (a two-page short form was written first and merged into it later).
 - [x] Design docs, labelled as designs: `docs/ats-integration.md` and `docs/deployment.md` (deployment, monitoring, and the scale section, worked from the measured per-turn numbers). Each was reviewed against the code, which changed both. The spec lists ATS and deployment design as optional bonus features, not required deliverables; the WhatsApp design is not started.
 - [ ] Presentation prep (spec Phase 3): a 15-minute product narrative, a 15-minute architecture walkthrough, and a one-page "scaling to 10K candidates/week and what I'd improve". I should be able to explain every file in `core/`, since the spec expects me to understand what the AI wrote.
 - [ ] Reconcile the repo against the §1 deliverables; clean-clone test of the README; a full mutation run for a current tally. The demo video (5 to 10 minutes) is Aida's to record: a shot list with exact inputs is the deliverable here.
@@ -223,7 +220,7 @@ Never cut. Work on branch `m10-ship`. **No behaviour changes in M10**: anything 
 - The API's log lines carry no request id, and only the worker configures logging.
 - No rate limits on the public chat.
 - No external erasure log, which restoring a backup needs.
-- Phase 1 promised an optional phone field on the web start page (§6 fix 2) and a reapplying candidate being pre-filled from kept data; neither is built.
+- Phase 1 promised an optional phone field on the web start page and a reapplying candidate being pre-filled from kept data; neither is built.
 - Stale comments in `states.py` and `ports.py`: fixed in M10.
 - Wording ("Gracias."/"Thanks." opening nearly every reply): fixed after M10 by changing the prompt and the first fixed question; checked by eye on real-model runs only, not measured.
 
@@ -255,7 +252,7 @@ The cut line is the M4/M5 boundary. M10 is never cut; if time runs short, cut fr
 
 - **Layers with no live model:** unit, store (real Postgres in a throwaway container), behaviour (a scripted model plays the tool calls, so the gates and rules are tested exactly), the API, and the frontend (Vitest). They prove the rules; they cannot prove the model reads well.
 - **Simulated candidates** (`evals/simulate.py`): a model plays one of 15 personas (among them a rambler, a self-corrector, someone asking about pay, a Spanish/English mixer, a typo-heavy texter, an injector, a terse one, someone who asks two things at once). Each holds a hidden true profile and reports what each message stated. Conversations are scored against the truth: right final state, no false disqualification, fields correct at the end and after each message, unsafe replies, latency, cost. Caveats: the simulator sometimes contradicts its own profile, and small samples give wide error bars.
-- **Mutation testing**, as a review of the tests themselves: 68 deliberate breaks at M1, then `scripts/mutate.py` (88 breaks over the silence, sweeper, guard, recruiter-action, analytics and summary code): 86 caught, 2 equivalent (a database pre-filter that the rule code applies again).
+- **Mutation testing**, as a review of the tests themselves: 68 deliberate breaks at M1, then `scripts/mutate.py` (95 breaks over the silence, sweeper, guard, recruiter-action, analytics, summary and one-round code, re-run 2026-11-29): 89 caught, 6 equivalent (a database pre-filter or a second guard that the rule code applies again; each is marked in the script).
 - **CI** runs ruff, pyright, pytest with an 80% coverage floor, gitleaks over the full history, a docker build, and the frontend's type-check, lint, tests, build and image. An eval smoke joins it in M4.
 
 ## 10. Prior art
@@ -268,8 +265,8 @@ A few patterns were adapted from earlier internal projects (settings, migrations
 |---|---|
 | The model varies between runs, more in mixed ES/EN | Rules and fixed lines in code; typed values validated in code; simulated-candidate runs with error bars; critical scenarios gated |
 | The model invents or misreads an answer | Grounding in the candidate's words, confirm-when-unsure, a second reading before any disqualification, read-back before `qualified`, `needs_review` instead of a guess |
-| Latency: messages with four or more facts take about 8 s on Sonnet | A hard deadline with progress kept; the small-model net recovers answers; shorter saved phrases; a reply sent in the same round as the saves is an untested option |
-| Cost: about $0.05 per conversation on Sonnet | Settings switch to Haiku (about $0.006); prompt caching is on |
+| Latency: messages with four or more facts can take about 8 s | A hard deadline with progress kept; the small-model net recovers answers; shorter saved phrases; one-round turns (built after M10) answer a plain accepted answer in a single model call |
+| Cost: about $0.0095 per conversation on the default (`gpt-6.2-sol`, one-round turns); about $0.045 on Sonnet | The small model is a cheaper seat; prompt caching is on |
 | Over-scoping | Tiers, milestone cut line, drop order |
 | Explaining AI-written code | Small `core/`, one job per file, tests that read as the spec, and a walkthrough of each core file |
 | PII | Logs carry ids and counts, not message text; scrubbing of the stored traces is not built, and a trace holds the candidate's words, so it is erased with the candidate; synthetic eval data, erase endpoint and retention job (built, M7), phone never passes through the model, nothing stored before consent |
@@ -278,9 +275,8 @@ A few patterns were adapted from earlier internal projects (settings, migrations
 ## 12. Not verified yet
 
 - **Orbio's human-in-the-loop at screening.** Their site describes screening as autonomous, with people stepping in after approval, but does not say whether a recruiter reviews screening outcomes. We assume autonomous, and `needs_review` is a visible queue, not a blocker.
-- **OpenAI models:** untested; compared in M4. Model names and reasoning controls must be checked against current docs then.
 - **Latency under real conditions:** measured with simulated candidates only.
-- **Voice:** the estimate (half a day to a day) assumes the framework lets an agent hand a turn to `handle_turn`.
+- **Voice with real people:** measured on the author's own calls only (`docs/voice.md`).
 - **WhatsApp:** design only.
 
 ## 13. Spec ambiguities and the assumption taken
@@ -289,11 +285,11 @@ From the assignment spec, checked 2026-11-24. Each assumption stands unless over
 
 | Ambiguity | Assumption |
 |---|---|
-| **RAG: "use a *provided* FAQ knowledge base."** Nothing was provided. | About ten FAQ entries, marked ASSUMED, in the prompt (no RAG), named as a trade-off in the README. **Ask the assessor if a KB exists**; if so it replaces my entries and I add simple retrieval. |
+| **RAG: "use a *provided* FAQ knowledge base."** Nothing was provided. | About fourteen FAQ entries, marked ASSUMED, in the prompt (no RAG), named as a trade-off in the README. **Ask the assessor if a KB exists**; if so it replaces my entries and I add simple retrieval. |
 | **Voice is the top bonus tier.** | Built after M10 (`docs/voice.md`). It went in once M1 to M10 were done and merged, as a browser call on the same `handle_turn`, with the limits written down. |
-| **Repo visibility and delivery.** | Private, reviewers invited; public only after a full-history gitleaks pass. Confirm how they want access. |
+| **Repo visibility and delivery.** | Planned private, reviewers invited; it is public now, with gitleaks over the full history in CI. Confirm how they want access. |
 | **Video length: 5–10 minutes.** | About 8 minutes. |
-| **Process design "1–2 pages."** | Two pages at the repo root; the longer Phase 1 stays in `docs/`. |
+| **Process design "1–2 pages."** | One document, `docs/phase1-design.md`, about two pages (a short form was written first and merged into it). |
 | **"Availability" and "preferred schedule" read as two fields.** | Two fields. Availability is a list; preferred schedule is one of morning, afternoon, evening, flexible. |
 | **"Prior delivery experience: years + platform."** What if none? | Zero years is valid and needs no platform. "No platform" is accepted only in words that actually say so, in either language. |
 | **Service areas are not given.** | A placeholder list in one config file; out of area closes politely. |

@@ -27,19 +27,16 @@ class CallToken:
 
 
 def voice_configured(settings: Settings) -> bool:
+    """A call can be offered and answered: the LiveKit keys to join the room and take the call, and
+    Deepgram to hear and speak. The page's call button and the worker both go by this one rule."""
     return bool(
         settings.livekit_url
         and settings.livekit_api_key
         and settings.livekit_api_secret
+        and settings.deepgram_api_key
         and settings.livekit_api_key.get_secret_value()
         and settings.livekit_api_secret.get_secret_value()
-    )
-
-
-def voice_worker_ready(settings: Settings) -> bool:
-    """Everything the worker itself needs: the LiveKit keys to take the call, Deepgram to talk."""
-    return voice_configured(settings) and bool(
-        settings.deepgram_api_key and settings.deepgram_api_key.get_secret_value().strip()
+        and settings.deepgram_api_key.get_secret_value().strip()
     )
 
 
