@@ -140,7 +140,7 @@ The Phase 1 edge cases (P1 §6) were the checklist.
 
 Built on branch `m4-safety-and-gate`, PR #3 (2026-11-26). Completes MUST.
 
-- [x] **Input guard and length cap.** A small-model verdict on every message after consent (ok, injection, abuse, off-topic), run beside the loop under the same deadline; injection or abuse drops the whole turn, flags the conversation and sends a fixed redirect; a guard that fails carries on. A 2,000-character cap in the core. Measured before it was trusted: `docs/input-guard-evaluation.md`.
+- [x] **Input guard and length cap.** A small-model verdict on every message after consent (ok, injection, abuse, off-topic), run beside the loop under the same deadline; injection or abuse drops the whole turn, flags the conversation and sends a fixed redirect; a guard that fails carries on. A 2,000-character cap in the core. Measured before it was trusted: `docs/verification.md`.
 - [x] **The eval gate.** `evals/smoke.py`: five scripted applicants against the real agent, checked against invariants (not a score), plus the guard's labelled cases; fails rather than skips with no key; runs in CI against its own Postgres and is part of `ci-success` (about $0.20 a run). Breaking the guard turns it red. Breaking grounding does not, so the deterministic tests own that and the docstring says so.
 - [x] **Model comparison.** Four agent models on 192 simulated conversations, with the design, budget and rule committed first, then two follow-ups (prompt caching on Sol; Luna as the small model). Chosen: `gpt-6.2-sol` for the conversation and `gpt-6-luna` for the small model, one vendor and one key. A second adapter (`OpenAILoop`, `OpenAISmall`) with one contract test over both vendors. Everything is in `docs/model-comparison.md`.
 - [x] **Structured output everywhere.** Schemas for the agent's reply and tool calls are derived from their Pydantic models; the evaluation harness's rows and the guard's cases are models too; pyright now covers `evals/`.
@@ -169,7 +169,7 @@ Built on branch `m5-sweeper-and-nudges` (2026-11-26).
 ### M6 — Full eval suite
 
 - [x] All the scenarios of the brief and the Phase 1 edge cases (`evals/suite.py`, 15 scenarios) plus the 15 personas (`evals/simulate.py`), with checks scored against the stored conversation and the hidden truth.
-- [x] Gate: any failing run of a critical scenario blocks, the rest need 90%. Five runs each: 75 of 75 scripted runs passed; 75 of 75 simulated conversations ended right. Ten runs per scenario was priced (about $7.50 with the personas) and not needed. Results in `docs/full-suite-evaluation.md`.
+- [x] Gate: any failing run of a critical scenario blocks, the rest need 90%. Five runs each: 75 of 75 scripted runs passed; 75 of 75 simulated conversations ended right. Ten runs per scenario was priced (about $7.50 with the personas) and not needed. Results in `docs/verification.md`.
 - [x] Mutation testing re-run as a repeatable script (`scripts/mutate.py`, 43 breaks aimed at the M4 and M5 code): 41 caught, 2 equivalent. The first pass caught 36 and found five real gaps, now covered.
 
 **Exit check:** the full suite passes the gate. Met (2026-11-26).

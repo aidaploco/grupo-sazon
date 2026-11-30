@@ -236,7 +236,7 @@ compose.yaml      db, api, worker, voice worker, web
 - [`docs/architecture.md`](docs/architecture.md): how it works in detail: the guards, recruiter actions, analytics, structured output and layering.
 - [`docs/voice.md`](docs/voice.md), [`docs/one-round.md`](docs/one-round.md): the voice channel and one-round turns, with what was measured.
 - [`docs/why-these-models.md`](docs/why-these-models.md), [`docs/model-comparison.md`](docs/model-comparison.md), [`docs/tool-loop-evaluation.md`](docs/tool-loop-evaluation.md): the model choice and why the agent is a tool loop.
-- [`docs/verification.md`](docs/verification.md), [`docs/full-suite-evaluation.md`](docs/full-suite-evaluation.md), [`docs/input-guard-evaluation.md`](docs/input-guard-evaluation.md): how it was tested.
+- [`docs/verification.md`](docs/verification.md): how it was tested: the test layers, the full evaluation suite and the input guard measurement.
 - [`docs/ats-integration.md`](docs/ats-integration.md), [`docs/deployment.md`](docs/deployment.md): the two designs (not built).
 - [`PLAN.md`](PLAN.md): the build plan, milestones, decisions, assumptions and open questions.
 - Demo video: *(link to be added)*
