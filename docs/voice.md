@@ -134,7 +134,7 @@ indicative, not a distribution.
 Place and platform names are given to recognition as keyterms (`voice/terms.py`). Measured on spoken
 lines, Spanish place names said inside an English sentence by a Spanish-voice speaker (the realistic
 Mexican applicant) were heard right 3 times in 10 without keyterms and 8 in 10 with them. "Glovo" stopped
-coming back as "Globo" or "Gluvo", in English and in Spanish. Synthetic voices, small sample.
+coming back as "Globo" or "Gluvo", in English and in Spanish. Synthetic voices, small sample. It is not free: Deepgram bills keyterm prompting as an add-on, about $0.0013 a minute against about $0.0048 for recognition itself (its pricing page when this was written, which labels the base rate as promotional), so roughly a quarter more per call minute.
 
 ## What is kept
 
