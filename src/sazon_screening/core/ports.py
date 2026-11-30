@@ -88,12 +88,6 @@ class Store(Protocol):
         ...
 
 
-class MessagingChannel(Protocol):
-    name: str
-
-    def send(self, conversation_id: UUID, text: str) -> None: ...
-
-
 # --- the tool loop -------------------------------------------------
 
 

@@ -5,7 +5,7 @@ Working plan for the project. It condenses two earlier documents, kept in `docs/
 - **Phase 1 design** (`docs/phase1-design.md`): how the conversation works. Cited as **P1 §n**.
 - **Phase 2 build plan** (`docs/phase2-build-plan.md`): architecture, data model, scope. Cited as **P2 §n**. Parts of it are superseded (the turn lifecycle, the LLM choice); see §2 and `docs/tool-loop-evaluation.md`.
 
-Status: **M1 to M9 are done and merged; M10 (shipping) is in progress** (see §7). Values marked ASSUMED are ours, not the client's.
+Status: **M1 to M10 are done and merged, and the voice channel and one-round turns were built after M10** (see §7 and `docs/voice.md`). What remains is the demo video and the presentation. Values marked ASSUMED are ours, not the client's.
 
 ---
 
@@ -218,7 +218,7 @@ Never cut. Work on branch `m10-ship`. **No behaviour changes in M10**: anything 
 **Found during M10, not fixed here (separate PR):**
 
 - Rolling back is unsafe: `ConversationRecord` and `FieldValue` reject unknown fields and the store reads `SELECT *`, so an older image fails on a newer column or on the `edited_by` key (migration 007). Make read-side records ignore unknown fields.
-- The compose file publishes the database on every interface (`5434`) with the default password. Bind to `127.0.0.1`.
+- ~~The compose file publishes the database on every interface (`5434`) with the default password.~~ Fixed: it is bound to `127.0.0.1` like the other two ports.
 - `/api/health` is liveness only; add a readiness check that queries the database.
 - The API's log lines carry no request id, and only the worker configures logging.
 - No rate limits on the public chat.

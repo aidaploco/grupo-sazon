@@ -558,7 +558,7 @@ def _apply(
             return
 
     if plan.reply_id is None:
-        _ask_next(plan, fields)
+        _ask_next(plan, fields, at_readback=record.pending_field == READBACK, resumed=plan.resumed)
 
 
 def _apply_one(
@@ -662,19 +662,29 @@ def _store(
     plan.reasks.pop(current.value, None)
 
 
-def _ask_next(plan: _Plan, fields: dict[Field, FieldValue], *, reminder: bool = False) -> None:
-    """Ask the first field we do not hold yet; when none is left, read everything back."""
+def _ask_next(
+    plan: _Plan,
+    fields: dict[Field, FieldValue],
+    *,
+    at_readback: bool = False,
+    resumed: bool = False,
+) -> None:
+    """Ask the first field we do not hold yet; when none is left, read everything back.
+
+    `at_readback`: the read-back was already on the screen when this message arrived. Only then is
+    a correction answered with just what changed, and only then does a message that settles nothing
+    get a short reminder. Someone who gives the last answer and changes an earlier one in the same
+    message has not seen the read-back yet, and must see all of it before they can be qualified.
+    """
     for current in FIELD_ORDER:
         if current not in fields:
             plan.pending_field = current.value
             plan.reply_id = ASK_LINE[current]
             return
     plan.pending_field = READBACK
-    # Someone who corrected an answer at the read-back has just heard all of it: say only what
-    # changed. The full read-back is for the first time, and after a silence.
-    corrected = any(w.source == "correction" for w in plan.writes)
-    # Already at the read-back and nothing in this message settled it (a fragment, a hesitation):
-    # a short reminder of the question, not the whole read-back again.
+    corrected = at_readback and any(w.source == "correction" for w in plan.writes)
+    # After a long silence the summary is shown in full again, so no reminder then.
+    reminder = at_readback and not resumed and not corrected
     plan.reply_id = (
         "readback_changed" if corrected else "readback_remind" if reminder else "readback"
     )

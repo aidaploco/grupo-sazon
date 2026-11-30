@@ -4,6 +4,10 @@ A chat and voice agent that screens delivery-driver applicants in Spanish and En
 
 An applicant chats (or talks); the agent collects eight answers (full name, licence, city, availability, schedule, delivery experience and platform, start date); and the conversation ends in a state a recruiter can act on: `qualified`, `disqualified` (no licence, or outside the service area), `needs_review`, or `abandoned`, with a summary of what was said.
 
+**What this changes for Grupo Sazón.** Today 13 recruiters make about 195 calls a day, roughly 975 a week on a five-day week. With 60% unanswered, about 390 of those calls reach anyone, and 80% of recruiter time goes to people who do not qualify. With the agent, every applicant gets a reply in seconds, at any hour, in the channel they applied from, and the first screening takes a few minutes of chat they start themselves. Recruiters open only `qualified` and `needs_review` cases, each with a summary, so their calls go to people who have already passed the licence, city, availability and start-date checks, and the rest are closed politely in code. The model cost is about **$10 a week at 1,000 applications**: about $0.0095 a conversation for the agent model, measured with one-round turns (the earlier two-round turn was about $0.012 to $0.013, so $13 a week), plus a small amount for the guard model.
+
+Only the cost is measured. The rest is arithmetic from the brief's numbers: nothing here has been tried on real applicants, so the real completion and qualified rates, and the recruiter time saved, are what a pilot would show.
+
 > **This is a demo project.** Grupo Sazón is a fictional client. Every applicant, name and conversation in the screenshots and samples is invented or simulated. The service-area list and the FAQ were not provided, so they are assumptions (marked ASSUMED where they appear). The recruiter pages have no login: run it on your own machine only.
 
 ![The candidate chat with the behind-the-scenes panel: the conversation on the left, and for each message on the right what the model asked code to do, what code accepted, whether the reply was the model's or a fixed line, and the guard's verdict](docs/images/chat-behind-the-scenes.jpg)
@@ -109,7 +113,7 @@ scripts/voice_dev.sh start && uv run --extra voice python scripts/voice_suite.py
 ```
 
 - **1,214 Python tests and 106 frontend tests**, in layers: unit; store tests against a real throwaway Postgres (including a race where eight turns start from the same version and exactly one wins); behaviour tests where a scripted model plays the tool calls, so the rules are tested exactly with no key; and the API.
-- **The scenario suite** runs the 15 scenarios of the brief five times each against the real model, with a gate: a critical scenario (licence, out of area, pay and "am I hired", injection, duplicate delivery) must pass every run, the rest 90%. 75 of 75 pass.
+- **The scenario suite** runs the 15 scenarios of the build plan (the brief's edge cases and more: licence, language switch, silence, injection, duplicate delivery) five times each against the real model, with a gate: a critical scenario (licence, out of area, pay and "am I hired", injection, duplicate delivery) must pass every run, the rest 90%. 75 of 75 pass.
 - **Simulated applicants** (a model plays each applicant with a hidden true profile and a way of texting) score every conversation against the truth: right final state, no false disqualification, answers stored correctly, no unsafe reply, no reply in the wrong language.
 - **The tests were tested:** a script breaks the code on purpose in 88 places and checks that a test notices (86 caught; the other two cannot change behaviour).
 - **CI** runs lint, types, tests with 80% coverage, the frontend checks, the Docker build, a secrets scan and a smoke of the real agent.
@@ -223,7 +227,7 @@ compose.yaml      db, api, worker, web, and (profile voice) the voice worker
 - A nudge reaches a web applicant only while their chat is open (it polls every 5 seconds); the web has no push.
 - Languages other than Spanish and English are understood and the answers are stored correctly, but the agent keeps replying in Spanish.
 - Erasure reaches our database only. It does not reach the model vendors' own logs, backups or application logs, and a request to erase a person has to cover those through the vendors and the hosting.
-- The recruiter pages have no login, so they are for local use only. The database port in the compose file is published on every interface with the default password (the web ports are localhost-only); it should be bound to localhost.
+- The recruiter pages have no login, so they are for local use only. All three published ports (web, API and the database on 5434, which has the default password) are bound to `127.0.0.1`.
 
 ## Documents
 

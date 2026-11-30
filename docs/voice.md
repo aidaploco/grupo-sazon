@@ -11,16 +11,18 @@ what was measured, and what is not done.
 1. The page creates the conversation as it always does (language and market chosen, opening sent).
 2. **Start a call** asks the API for a token: `POST /api/conversations/{id}/voice`. The API checks
    the conversation exists and is unfinished, that no call is already open about it, and that the
-   day's cap is not used up, then returns a one-hour-or-less LiveKit token. The key and secret never
+   day's cap is not used up, then returns a LiveKit token that is good for 15 minutes to join (`VOICE_TOKEN_TTL_S`). The key and secret never
    leave the server; the token's dispatch carries the conversation id.
 3. The browser joins the LiveKit room with `livekit-client` and publishes the microphone.
 4. Joining dispatches the voice worker (`python -m sazon_screening.voice`), which speaks the stored
    opening (or the last question, if the applicant is picking the chat back up).
-5. Deepgram turns speech into text. Each finished sentence is handed to `Call.hear`, which runs
+5. Deepgram turns speech into text (an answer given over the assistant's own sentence is skipped by LiveKit, so everything the caller said that has not been answered is read together at the next turn, and answered once the assistant stops if nothing follows). Each finished sentence is handed to `Call.hear`, which runs
    `handle_turn` once under a key taken from the database (the count of messages already stored), so a
    restarted worker cannot commit the same turn twice. The reply is spoken by Deepgram.
 6. Everything lands in the same message table, so the recruiter sees one transcript, and a **Channel**
    column says Voice or Text (Voice if anything was said on a call). No audio is stored by us, only text; see "What is kept" below.
+7. When the conversation ends the assistant says its closing line, leaves, and the worker deletes the
+   room. The page ends its call as soon as the assistant leaves, so nobody has to hang up.
 
 LiveKit's own model slot is unused: the session gets a placeholder model and the reply is produced by
 overriding `llm_node`. Without a placeholder LiveKit never answers, which cost a failed first run.
@@ -132,7 +134,7 @@ indicative, not a distribution.
 Place and platform names are given to recognition as keyterms (`voice/terms.py`). Measured on spoken
 lines, Spanish place names said inside an English sentence by a Spanish-voice speaker (the realistic
 Mexican applicant) were heard right 3 times in 10 without keyterms and 8 in 10 with them. "Glovo" stopped
-coming back as "Globo" or "Gluvo", in English and in Spanish. Synthetic voices, small sample.
+coming back as "Globo" or "Gluvo", in English and in Spanish. Synthetic voices, small sample. It is not free: Deepgram bills keyterm prompting as an add-on, about $0.0013 a minute against about $0.0048 for recognition itself (its pricing page when this was written, which labels the base rate as promotional), so roughly a quarter more per call minute.
 
 ## What is kept
 
