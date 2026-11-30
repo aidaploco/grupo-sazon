@@ -86,7 +86,7 @@ docker compose up --build                # http://127.0.0.1:3000
 
 Use made-up details. There is no login (the assignment does not ask for one), so both web ports are published on localhost only; do not expose them as they are.
 
-For a spoken call, add `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` and `DEEPGRAM_API_KEY` to `.env` and run `docker compose --profile voice up --build`. Use the computer's own microphone: Bluetooth earbuds drop to low quality when their microphone is on. Details in [`docs/voice.md`](docs/voice.md).
+For a spoken call, add `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` and `DEEPGRAM_API_KEY` to `.env` and run `docker compose up -d --build`. Use the computer's own microphone: Bluetooth earbuds drop to low quality when their microphone is on. Details in [`docs/voice.md`](docs/voice.md).
 
 To run it in a terminal, or natively against a database in Docker:
 
@@ -203,7 +203,7 @@ evals/            scenario suite, simulated applicants, the CI smoke, personas
 scripts/          mutation testing, the voice suite and its dev stack
 tests/            unit, store, behaviour, web
 docs/             design, evaluations, voice, ATS and deployment designs, sample conversations
-compose.yaml      db, api, worker, web, and (profile voice) the voice worker
+compose.yaml      db, api, worker, voice worker, web
 ```
 
 ## What I would do next

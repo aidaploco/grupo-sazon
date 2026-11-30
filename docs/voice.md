@@ -82,7 +82,7 @@ applicant can reopen the page and continue by typing.
 ## Running it
 
 ```bash
-docker compose --profile voice up --build       # the stack plus the voice worker
+docker compose up -d --build                    # the stack, voice worker included
 scripts/voice_dev.sh start                      # or: a separate dev API and worker on sazon_dev
 uv run --extra voice python scripts/voice_caller.py            # a scripted spoken call (macOS)
 ```

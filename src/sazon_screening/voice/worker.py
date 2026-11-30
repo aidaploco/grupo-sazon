@@ -1,6 +1,6 @@
 """The voice worker: LiveKit takes the call, Deepgram hears and speaks, `handle_turn` decides.
 
-    docker compose --profile voice up         # with the stack
+    docker compose up -d --build              # with the stack
     uv run --extra voice python -m sazon_screening.voice start      # natively
 
 The page creates the conversation and asks the API for a token; joining the room dispatches this
