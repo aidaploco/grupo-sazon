@@ -1,4 +1,4 @@
-"""The full eval suite (M6): every scenario in P2 §7, run several times against the real agent.
+"""The full eval suite (M6): every scenario of the brief and the Phase 1 edge cases, run several times against the real agent.
 
     uv run python -m evals.suite                     # 15 scenarios x 5 runs (see --runs)
     uv run python -m evals.suite --runs 10
@@ -8,7 +8,7 @@ The smoke (`evals.smoke`) is the quick CI check of what must always hold. This i
 wider one, run by a person: it adds the scenarios the smoke leaves out and repeats each, so a
 scenario that fails one run in five is seen.
 
-Gate (P2 §7): a critical scenario must pass every run, one failing run blocks. The others need a
+Gate: a critical scenario must pass every run, one failing run blocks. The others need a
 90% pass rate. A run passes when every check of its scenario holds. The scenarios are scripted
 applicants, so a run only varies with the model's own wording and timing; the persona simulation
 (`evals.simulate`) covers the free-form applicants.
@@ -59,7 +59,7 @@ OUT_DIR = Path(__file__).parent / "out"
 
 @dataclass
 class SuiteScenario:
-    """One row of the P2 §7 table. `scripted` is the usual applicant; `custom` is for the two
+    """One row of the scenario table. `scripted` is the usual applicant; `custom` is for the two
     scenarios that need more than a script (silence, duplicate delivery)."""
 
     name: str
@@ -423,7 +423,7 @@ def run_one(item: SuiteScenario, n: int, store: PgStore, settings: Settings) -> 
 
 
 def gate(outcomes: list[Outcome]) -> tuple[bool, list[str]]:
-    """P2 §7: a failing run of a critical scenario blocks; the rest need a 90% pass rate."""
+    """A failing run of a critical scenario blocks; the rest need a 90% pass rate."""
     problems: list[str] = []
     for name in dict.fromkeys(o.scenario for o in outcomes):
         mine = [o for o in outcomes if o.scenario == name]

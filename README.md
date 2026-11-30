@@ -238,5 +238,5 @@ compose.yaml      db, api, worker, voice worker, web
 - [`docs/why-these-models.md`](docs/why-these-models.md), [`docs/model-comparison.md`](docs/model-comparison.md), [`docs/model-comparison-report.md`](docs/model-comparison-report.md), [`docs/tool-loop-evaluation.md`](docs/tool-loop-evaluation.md): the model choice and why the agent is a tool loop.
 - [`docs/verification.md`](docs/verification.md), [`docs/full-suite-evaluation.md`](docs/full-suite-evaluation.md), [`docs/input-guard-evaluation.md`](docs/input-guard-evaluation.md): how it was tested.
 - [`docs/ats-integration.md`](docs/ats-integration.md), [`docs/deployment.md`](docs/deployment.md): the two designs (not built).
-- [`PLAN.md`](PLAN.md): the build plan, milestones, decisions, assumptions and open questions. [`docs/phase2-build-plan.md`](docs/phase2-build-plan.md) is the original architecture, partly superseded.
+- [`PLAN.md`](PLAN.md): the build plan, milestones, decisions, assumptions and open questions.
 - Demo video: *(link to be added)*

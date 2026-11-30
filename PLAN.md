@@ -1,9 +1,6 @@
 # Grupo Sazón — Driver Screening Agent: Build Plan
 
-Working plan for the project. It condenses two earlier documents, kept in `docs/`:
-
-- **Phase 1 design** (`docs/phase1-design.md`): how the conversation works. Cited as **P1 §n**.
-- **Phase 2 build plan** (`docs/phase2-build-plan.md`): architecture, data model, scope. Cited as **P2 §n**. Parts of it are superseded (the turn lifecycle, the LLM choice); see §2 and `docs/tool-loop-evaluation.md`.
+Working plan for the project. It builds on the **Phase 1 design** (`docs/phase1-design.md`): how the conversation works, cited as **P1 §n**. (An earlier Phase 2 build plan was folded into this document and removed; it is in the git history.)
 
 Status: **M1 to M10 are done and merged, and the voice channel and one-round turns were built after M10** (see §7 and `docs/voice.md`). What remains is the demo video and the presentation. Values marked ASSUMED are ours, not the client's.
 
@@ -80,7 +77,7 @@ evals/simulate.py: simulated candidates with a hidden true profile talk to the p
 ```
 grupo-sazon/
   PLAN.md, README.md, pyproject.toml (Python 3.13, uv), compose.yaml, Dockerfile, .env.example
-  docs/                     the design and the evidence: phase1-design.md, phase2-build-plan.md, the evaluation
+  docs/                     the design and the evidence: phase1-design.md, the evaluation
                             reports (tool-loop, model-comparison, input-guard, full-suite) and the design docs
   .github/workflows/ci.yml  gitleaks, ruff, pyright, pytest + coverage, docker build, the web job, an eval smoke
   src/sazon_screening/
@@ -123,7 +120,7 @@ grupo-sazon/
 
 Built on branch `m3-conversation-breadth` (2026-11-25 to 26).
 
-P2 §4 maps every Phase 1 edge case to where it lives; it was the checklist.
+The Phase 1 edge cases (P1 §6) were the checklist.
 
 - [x] **English and the Spain/Mexico overlay.** Every canonical line, the read-back and the confirmation summary exist natively in both languages. The overlay is a table of word swaps (carnet/licencia, licence/license, example cities); it cannot change a line id, a rule or a placeholder. Tests: every id exists in both languages with the same placeholders, every line fits the messaging rules in every language and market, the overlay is word swaps only.
 - [x] **One place decides a turn's language** (`core/language.py`): the model's own reply, else the safety-net read, else a small code detector that answers "cannot tell" for neutral messages ("ok", "Madrid", "2"), else the stored language. This closed a real gap: when the loop stops early (the read-back and every close) the adapter's empty reply says "es", which would have sent an English candidate those messages in Spanish. The opening's language comes from the link (`?lang=`, the API's `language`, the console's `--lang`). Tests fail on the old behaviour.
@@ -171,7 +168,7 @@ Built on branch `m5-sweeper-and-nudges` (2026-11-26).
 
 ### M6 — Full eval suite
 
-- [x] All scenarios from P2 §7 (`evals/suite.py`, 15 scenarios) plus the 15 personas (`evals/simulate.py`), with checks scored against the stored conversation and the hidden truth.
+- [x] All the scenarios of the brief and the Phase 1 edge cases (`evals/suite.py`, 15 scenarios) plus the 15 personas (`evals/simulate.py`), with checks scored against the stored conversation and the hidden truth.
 - [x] Gate: any failing run of a critical scenario blocks, the rest need 90%. Five runs each: 75 of 75 scripted runs passed; 75 of 75 simulated conversations ended right. Ten runs per scenario was priced (about $7.50 with the personas) and not needed. Results in `docs/full-suite-evaluation.md`.
 - [x] Mutation testing re-run as a repeatable script (`scripts/mutate.py`, 43 breaks aimed at the M4 and M5 code): 41 caught, 2 equivalent. The first pass caught 36 and found five real gaps, now covered.
 
