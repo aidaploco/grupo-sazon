@@ -49,7 +49,7 @@ stateDiagram-v2
 
 - **A bounded tool loop.** The model reads each message and acts through three tools (`save_answer`, `resolve_confirmation`, `flag_for_recruiter`). **Code decides:** it validates every value, makes every state change and every disqualification, and fixes the messages that matter (the opening, the read-back, the closes). "No licence" disqualifies in code, never on the model's judgement.
 - **Guards, each added because a real run showed the failure.** A saved answer's words must appear in the applicant's message (the model once invented a name); when unsure the agent asks to confirm; a model reply goes out only if it passes a gate (no job or pay promise, no leaked instructions); an input guard screens every message for injection and abuse. Details in [`docs/architecture.md`](docs/architecture.md).
-- **One-round turns.** A plain accepted answer is one model call; the code asks the next question. Median turn 3.0 s to 1.7 s at the same accuracy ([`docs/one-round.md`](docs/one-round.md)).
+- **One-round turns.** A plain accepted answer is one model call; the code asks the next question. Median turn 3.0 s to 1.7 s at the same accuracy ([`docs/architecture.md`](docs/architecture.md#one-round-turns)).
 - **Voice.** A call in the browser on LiveKit and Deepgram, through the same `handle_turn`, with call limits, a spoken read-back and a regression suite of scripted spoken calls ([`docs/voice.md`](docs/voice.md)).
 - **Follow-ups.** An applicant who goes quiet is stalled after 10 minutes, nudged at about 4 and 24 hours (never 21:00 to 08:00 local), and abandoned at 72 hours, by a small worker that reads only the database.
 - **Privacy.** Nothing is stored before consent; a candidate can be erased in one transaction (and is, automatically, after 180 days).
@@ -233,8 +233,8 @@ compose.yaml      db, api, worker, voice worker, web
 
 - [`docs/process-design.md`](docs/process-design.md): the process design, two pages (the Phase 1 document). [`docs/phase1-design.md`](docs/phase1-design.md) is the same design in full.
 - [`docs/sample-conversations.md`](docs/sample-conversations.md): five real runs, printed as stored.
-- [`docs/architecture.md`](docs/architecture.md): how it works in detail: the guards, recruiter actions, analytics, structured output and layering.
-- [`docs/voice.md`](docs/voice.md), [`docs/one-round.md`](docs/one-round.md): the voice channel and one-round turns, with what was measured.
+- [`docs/architecture.md`](docs/architecture.md): how it works in detail: the guards, recruiter actions, analytics, structured output, layering and one-round turns (with what was measured).
+- [`docs/voice.md`](docs/voice.md): the voice channel, with what was measured.
 - [`docs/why-these-models.md`](docs/why-these-models.md), [`docs/model-comparison.md`](docs/model-comparison.md), [`docs/tool-loop-evaluation.md`](docs/tool-loop-evaluation.md): the model choice and why the agent is a tool loop.
 - [`docs/verification.md`](docs/verification.md): how it was tested: the test layers, the full evaluation suite and the input guard measurement.
 - [`docs/ats-integration.md`](docs/ats-integration.md), [`docs/deployment.md`](docs/deployment.md): the two designs (not built).
