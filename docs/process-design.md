@@ -2,7 +2,7 @@
 
 Aida Ploco. Values marked ASSUMED are mine, not the client's. The long form, with every rule, is `phase1-design.md`.
 
-**Goal.** Screen every applicant by chat and hand recruiters only people worth a call, each with a structured summary. The model talks and reads; **code decides** every validation, state change and disqualification. "No licence" disqualifies in code, never on the model's judgement.
+**Goal.** Screen every applicant by chat and hand recruiters only people worth a call, each with a structured summary. The same flow runs as a chat and as a call in the browser. The model talks and reads; **code decides** every validation, state change and disqualification. "No licence" disqualifies in code, never on the model's judgement.
 
 ## 1. Stages and branching
 
@@ -33,13 +33,13 @@ All rules run in code; a partial answer is not a decline (confirm what was given
 |---|---|
 | Full name | at least two characters with letters; not a greeting or "yes" |
 | Driver's licence | yes, no or unclear, in Spanish and English wording; "tengo moto pero no carnet" is unclear, asked once |
-| City | service-area list, accent and case blind; fuzzy matches confirmed |
+| City | service-area list, accent and case blind; fuzzy matches confirmed; a city of the other market (Guadalajara in a Spain chat) is confirmed with its country |
 | Availability | full-time, part-time, weekends (a list: "part-time and weekends" is real) |
 | Schedule | morning, afternoon, evening, flexible |
 | Experience | years 0 to 40 (0 is valid) and the platform, from a known list or "other" |
 | Start date | a real date, not in the past; over 60 days out is accepted and noted |
 
-At most four re-asks per field, each reworded with an example. After that an unreadable licence or city goes to a recruiter at once; any other field is marked unvalidated and the flow continues, ending in `needs_review`, never `qualified`.
+At most four re-asks per field (two for availability, because "just a one-time gig" fits no option and asking again does not help), each reworded with an example. After that an unreadable licence or city goes to a recruiter at once; any other field is marked unvalidated and the flow continues, ending in `needs_review`, never `qualified`.
 
 ## 3. Personality
 
@@ -55,9 +55,9 @@ This is messaging, not email: one or two short sentences (about 220 characters a
 |---|---|
 | **Stops responding** | A sweeper reads the state (no in-memory timers). Stalled after 10 minutes, a nudge at about 4 h and 24 h, abandoned at about 72 h, all from the unanswered question; nothing is sent from 21:00 to 08:00 local time. Answers are kept and a reply resumes at the first missing field. Timings are defaults to tune from data. |
 | **Invalid or ambiguous answer** | Each failure has a named outcome (`licence_no`, `date_in_past`, …) mapped to a fixed reply, a re-ask limit and a next step. |
-| **Language switch (ES and EN)** | Detected on every message; the reply follows the latest message, mixes included, and it never asks "which language?". Fixed lines exist natively in both; a Spain/Mexico layer swaps vocabulary (carnet or licencia) without relaxing a rule. |
+| **Language switch (ES and EN)** | Detected on every message; the reply follows the latest message, mixes included, and it never asks "which language?". Fixed lines exist natively in both; a Spain/Mexico layer swaps vocabulary (carnet or licencia) without relaxing a rule. On a voice call the language is the one chosen on the page. |
 | "Am I hired?", pay | Can't say; a recruiter will confirm. Back to the question. |
-| Corrections, off-topic, abuse, injection | A correction is appended and the old value stays in history. Off-topic or hostile input gets one polite redirect and a flag for a human; internal rules are never repeated. |
+| Corrections, off-topic, abuse, injection | A correction is appended, the old value stays in history, and the agent confirms only what changed. Off-topic or hostile input gets one polite redirect and a flag for a human; internal rules are never repeated. |
 | Age, nationality, gender | Never asked. If volunteered, never an input to a decision. |
 | Privacy | Consent first, nothing stored before it, deletion on request and after a retention period (ASSUMED 180 days). |
 

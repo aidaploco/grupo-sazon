@@ -214,6 +214,8 @@ def test_recruiter_detail_has_summary_transcript_and_timeline(site):
     data = site.client.get(f"/api/recruiter/conversations/{cid}").json()
     assert data["summary"]["fields"]["Driver's licence"] == "Yes"
     assert "City was not collected" in data["summary"]["open_points"]
+    # the structured output: typed values with their status and the applicant's words
+    assert data["data"]["licence"] == {"value": True, "status": "valid", "said": "sí, tengo carnet"}
     assert [m["role"] for m in data["messages"]][-2:] == ["candidate", "agent"]
     texts = [e["text"] for e in data["timeline"]]
     assert any("new → in_progress" in t for t in texts) and any("licence" in t for t in texts)
