@@ -174,7 +174,7 @@ Set in `.env` (see `.env.example`). The defaults are what the evaluation chose.
 |---|---|---|
 | `DATABASE_URL` | none (required) | Postgres. `.env.example` uses `sazon_dev` (console, API run natively, evals). `docker compose up` sets its own `sazon_prod`, the only database the Docker web UI shows. The evals refuse `sazon_prod` |
 | `OPENAI_API_KEY` | none | Required with the defaults, which run everything on OpenAI |
-| `ANTHROPIC_API_KEY` | none | Only to run a model on Claude (either seat), and for the evaluation harness |
+| `ANTHROPIC_API_KEY` | none | Only to run a model on Claude (either seat), and for the simulated-applicant evaluation (`evals/simulate.py`), where Claude Haiku plays the applicant. The tests, the smoke gate, the scenario suite and CI need only the OpenAI key |
 | `AGENT_PROVIDER` / `AGENT_MODEL` / `AGENT_EFFORT` | `openai` / `gpt-6.2-sol` / `low` | Runs the conversation. `anthropic` / `claude-sonnet-5-5` is one setting away |
 | `SMALL_PROVIDER` / `SMALL_MODEL` / `SMALL_EFFORT` | `openai` / `gpt-6-luna` / `none` | Consent judge, the safety-net read and the input guard. `anthropic` / `claude-haiku-5-5` (effort unset) is one setting away |
 | `LOOP_DEADLINE_S` | `8` | Longest an applicant waits before a fixed line goes out |
