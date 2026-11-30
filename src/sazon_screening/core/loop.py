@@ -354,8 +354,12 @@ def _finalize(run: _Run) -> None:
     if plan.reply_id is None:
         if _repeat_pending_confirmation(run):
             return
-        at_readback = run.record.pending_field == READBACK and not plan.resumed
-        _ask_next(plan, run.fields, reminder=at_readback)
+        _ask_next(
+            plan,
+            run.fields,
+            at_readback=run.record.pending_field == READBACK,
+            resumed=plan.resumed,
+        )
 
 
 def _repeat_pending_confirmation(run: _Run) -> bool:

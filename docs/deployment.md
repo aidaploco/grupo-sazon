@@ -90,7 +90,7 @@ Today only the worker configures logging, and the API's own log lines do not car
 ## 7. Gaps found while writing this (to fix before production)
 
 - **Rollback is unsafe.** The record types (`ConversationRecord`, `FieldValue`) reject fields they do not know, and the store reads whole rows. A newer column on `conversations`, or the newer `edited_by` key on an answer (migration 007), makes an older image fail on those rows. Fix: let the read-side records ignore unknown fields, keep writes strict, and test an old image against a newer database.
-- **The database port is open.** In the compose file it is published on every interface (`5434`) with the default password. Fix: publish on `127.0.0.1` only, like the other two ports.
+- ~~The database port is open.~~ Fixed: it is bound to `127.0.0.1` like the other two ports. (In a deployed environment the database should still not be reachable from outside its network, with a real password.)
 - **`/api/health` is liveness only.** Add a readiness check that queries the database.
 - **API logs carry no request id**, and only the worker configures logging.
 - **No rate limits** on the public chat.

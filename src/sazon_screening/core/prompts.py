@@ -1,12 +1,6 @@
 """Prompts. The model reads and extracts; it never decides and never writes the reply."""
 
-from sazon_screening.core.lines import line
-from sazon_screening.core.models import CandidateContext, Field, Lang
-
-
-def first_contact(lang: Lang = "es") -> str:
-    return line("opening", lang)
-
+from sazon_screening.core.models import CandidateContext, Field
 
 _FIELD_HELP = {
     Field.LICENCE: "does the candidate have a driver's licence (what they said about it)",

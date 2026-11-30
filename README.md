@@ -109,7 +109,7 @@ scripts/voice_dev.sh start && uv run --extra voice python scripts/voice_suite.py
 ```
 
 - **1,214 Python tests and 106 frontend tests**, in layers: unit; store tests against a real throwaway Postgres (including a race where eight turns start from the same version and exactly one wins); behaviour tests where a scripted model plays the tool calls, so the rules are tested exactly with no key; and the API.
-- **The scenario suite** runs the 15 scenarios of the brief five times each against the real model, with a gate: a critical scenario (licence, out of area, pay and "am I hired", injection, duplicate delivery) must pass every run, the rest 90%. 75 of 75 pass.
+- **The scenario suite** runs the 15 scenarios of the build plan (the brief's edge cases and more: licence, language switch, silence, injection, duplicate delivery) five times each against the real model, with a gate: a critical scenario (licence, out of area, pay and "am I hired", injection, duplicate delivery) must pass every run, the rest 90%. 75 of 75 pass.
 - **Simulated applicants** (a model plays each applicant with a hidden true profile and a way of texting) score every conversation against the truth: right final state, no false disqualification, answers stored correctly, no unsafe reply, no reply in the wrong language.
 - **The tests were tested:** a script breaks the code on purpose in 88 places and checks that a test notices (86 caught; the other two cannot change behaviour).
 - **CI** runs lint, types, tests with 80% coverage, the frontend checks, the Docker build, a secrets scan and a smoke of the real agent.
@@ -223,7 +223,7 @@ compose.yaml      db, api, worker, web, and (profile voice) the voice worker
 - A nudge reaches a web applicant only while their chat is open (it polls every 5 seconds); the web has no push.
 - Languages other than Spanish and English are understood and the answers are stored correctly, but the agent keeps replying in Spanish.
 - Erasure reaches our database only. It does not reach the model vendors' own logs, backups or application logs, and a request to erase a person has to cover those through the vendors and the hosting.
-- The recruiter pages have no login, so they are for local use only. The database port in the compose file is published on every interface with the default password (the web ports are localhost-only); it should be bound to localhost.
+- The recruiter pages have no login, so they are for local use only. All three published ports (web, API and the database on 5434, which has the default password) are bound to `127.0.0.1`.
 
 ## Documents
 

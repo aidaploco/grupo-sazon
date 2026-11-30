@@ -4,8 +4,9 @@ true profile the simulated candidate was given.
     DATABASE_URL=... uv run python -m evals.simulate --smoke
     DATABASE_URL=... uv run python -m evals.simulate --convs 5 --max-usd 3
 
-Arms: `sonnet` is the production setup (see wiring.py); `haiku` is the same loop on the smaller
-model. Spends real API money, guarded by --max-usd (agents and simulated candidates). Everything is
+Arms: `sol_one` is the production setup (see wiring.py: gpt-6.2-sol, one-round turns); the others
+are comparison arms (`sol` is the same agent with the old two-round turn, `sonnet` and `haiku` run
+the loop on Claude), kept as they were measured. Spends real API money, guarded by --max-usd (agents and simulated candidates). Everything is
 synthetic. Rows are appended to evals/out/simulate-<stamp>.jsonl as conversations finish.
 """
 
@@ -76,7 +77,9 @@ SMALL_SWAPS: dict[str, tuple[str, str, str]] = {
 }
 ARMS = tuple(ARM_SPECS)
 QUIET = {p.name: p.quiet for p in PERSONAS}  # which personas go quiet, and how
-DEFAULT_ARMS = ["sonnet", "sol", "haiku", "luna"]
+# `sol_one` is what the product runs (one-round turns on gpt-6.2-sol). The others are the comparison
+# arms, measured with the two-round turn they ran with at the time, and are run only to compare.
+DEFAULT_ARMS = ["sol_one"]
 
 
 class Budget:

@@ -140,7 +140,9 @@ def prewarm(proc: JobProcess) -> None:
 server.setup_fnc = prewarm
 
 
-@server.rtc_session(agent_name=os.environ.get("VOICE_AGENT_NAME", "sazon-voice"))
+# The name comes from the settings, as it does for the API that asks for this worker: reading the
+# environment here missed a name set only in .env, and calls were then dispatched to nobody.
+@server.rtc_session(agent_name=get_settings().voice_agent_name)
 async def entry(ctx: JobContext) -> None:
     settings, store, deps = _runtime()
     try:

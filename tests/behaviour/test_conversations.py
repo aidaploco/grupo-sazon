@@ -421,9 +421,10 @@ def test_a_restatement_the_model_is_unsure_of_does_not_change_a_held_field(chat)
     result = chat.say(
         "sí, pero cerca del centro", [(Field.CITY, "cerca del centro")], confidence="low"
     )
-    # A low-confidence read is not a city: the held value stands and we read back again.
+    # A low-confidence read is not a city: the held value stands, and since the read-back is still
+    # on the screen the applicant gets the short reminder of the question, not all of it again.
     assert chat.values()[Field.CITY] == "Madrid"
-    assert result.state is State.IN_PROGRESS and result.reply and "Repasemos" in result.reply
+    assert result.state is State.IN_PROGRESS and result.line_id == "readback_remind"
 
 
 def test_answers_after_a_rejected_one_in_the_same_message_are_kept(chat):
@@ -539,3 +540,23 @@ def test_two_corrections_in_one_message_are_both_said_and_a_repeat_counts_once(c
 def test_the_full_read_back_is_still_what_comes_first_and_what_a_silence_brings_back(chat):
     _to_readback(chat)
     assert "Repasemos" in chat.store.all_messages(chat.id)[-1].body  # the first time: everything
+
+
+def test_correcting_an_earlier_answer_while_giving_the_name_still_shows_the_whole_read_back(chat):
+    # The short "only what changed" confirmation is for someone who has just heard the read-back.
+    # Here the read-back was never shown: the last answer (the name) and a change to the city came
+    # together, so the applicant must still see everything before they can be qualified.
+    chat.say("sí")
+    chat.say("sí tengo carnet", [(Field.LICENCE, "sí tengo carnet")])
+    chat.say("Madrid", [(Field.CITY, "Madrid")])
+    chat.say("tiempo completo", [(Field.AVAILABILITY, "tiempo completo")])
+    chat.say("por la mañana", [(Field.SCHEDULE, "por la mañana")])
+    chat.say("2 años", [(Field.EXPERIENCE_YEARS, "2 años")])
+    chat.say("Glovo", [(Field.EXPERIENCE_PLATFORM, "Glovo")])
+    chat.say("el lunes", [(Field.START_DATE, "el lunes")])
+    result = chat.say(
+        "me llamo Ana Ruiz, y por cierto vivo en Valencia",
+        [(Field.NAME, "Ana Ruiz"), (Field.CITY, "Valencia")],
+    )
+    assert result.line_id == "readback"  # the full one, not "Vale, entonces vives en Valencia"
+    assert result.reply and "Repasemos" in result.reply and "Ana Ruiz" in result.reply
